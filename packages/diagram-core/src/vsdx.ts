@@ -91,7 +91,7 @@ function pageSheet(p: Page): string {
   const sc = scaleCells(p.units, scale);
   const length = (name: string, px: number) => cell(name, inch(px, scale), undefined, sc.drawing[1]);
   // the units are always noted: Visio gives its own to a drawing that does not say any
-  const mine = { units: p.units ?? 'px', ...(p.theme ? { theme: p.theme } : {}), ...(p.scale ? { scale: p.scale } : {}), ...(p.print ? { print: p.print } : {}), ...(p.background !== '#ffffff' ? { background: p.background } : {}) };
+  const mine = { units: p.units ?? 'px', ...(p.theme ? { theme: p.theme } : {}), ...(p.scale ? { scale: p.scale } : {}), ...(p.print ? { print: p.print } : {}), ...(p.background !== '#ffffff' ? { background: p.background } : {}), ...(p.dataLink ? { dataLink: p.dataLink } : {}), ...(p.graphics?.length ? { graphics: p.graphics } : {}), ...(p.ignored?.some((x) => x.endsWith(':*')) ? { ignored: p.ignored.filter((x) => x.endsWith(':*')) } : {}) };
   const note = `<Section N="User"><Row N="${NOVA.page}">${cell('Value', JSON.stringify(mine), undefined, 'STR')}</Row></Section>`;
   return [
     length('PageWidth', p.width),

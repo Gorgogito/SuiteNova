@@ -5,6 +5,7 @@ import { isGlued, type Connector, type DataField, type Font, type Page, type Sha
 import { compartmentRanges, segments, sliceSpans } from './richtext';
 import { connectorRender, resolveText } from './render';
 import { fieldNamed, fieldValue, type FieldContext, type FieldName } from './fields';
+import { graphicsOf, painted } from './graphics';
 import { stencilOf, type PathDef } from './stencils';
 import { escXml } from './svg';
 import { NOVA, VISIO_ARROW } from './vsdx-nova';
@@ -557,6 +558,13 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
   const layers = page.layers?.length ? layersOf(page) : [];
   const member = (item: { layer?: string }): string[] => (layers.length ? [cell('LayerMember', layers.findIndex((l) => l.id === layerIdOf(page, item)))] : []);
   const targets = new Map<string, Sheet>();
+  // Visio has no data graphics of ours: the colours and the marks they give are written as they are seen
+  const graphics = graphicsOf(page);
+  const originals = new Map(page.shapes.map((s) => [s.id, s]));
+  const marks = [...graphics.values()].flatMap((g) => g.marks);
+  const markIds = new Set(marks.map((m) => m.id));
+  if (graphics.size) page = { ...page, shapes: [...page.shapes.map((s) => painted(s, graphics.get(s.id))), ...marks] };
+  const aside = (id: string) => (page.ignored ?? []).filter((x) => x.endsWith(`:${id}`)).map((x) => x.slice(0, -id.length - 1));
   /** The sheets of the lanes, by pool and lane id. */
   const lanes: Lanes = new Map();
 
@@ -598,7 +606,12 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
     targets.set(s.id, t);
     t.cells = [...xform(s, frame), ...member(s)];
     if (!free) t.user.push([NOVA.stencil, s.stencil]);
-    if (s.quick) t.user.push([NOVA.quick, JSON.stringify([s.quick.color, s.quick.kind, s.style.fill, s.style.stroke, s.font.color, s.style.gradient?.color ?? ''])]);
+    const own = originals.get(s.id) ?? s;
+    if (s.quick) t.user.push([NOVA.quick, JSON.stringify([s.quick.color, s.quick.kind, own.style.fill, own.style.stroke, own.font.color, own.style.gradient?.color ?? ''])]);
+    if (markIds.has(s.id)) t.user.push([NOVA.mark, '1']);
+    if (own !== s && own.style.fill !== s.style.fill) t.user.push([NOVA.paint, JSON.stringify([s.style.fill, own.style.fill, own.style.gradient ?? null])]);
+    if (s.row !== undefined) t.user.push([NOVA.row, JSON.stringify(s.row)]);
+    if (aside(s.id).length) t.user.push([NOVA.ignored, JSON.stringify(aside(s.id))]);
     if (s.deco) t.user.push([NOVA.deco, s.deco]);
     const whole = { x: 0, y: 0, w: s.w, h: s.h };
 
@@ -742,6 +755,8 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
   const lines = page.connectors.map((c) => {
     const k = sheet('Shape', 'Connector');
     connector(k, c, page, sheetIds, connects, ctx.fields);
+    if (c.linked) k.user.push([NOVA.linked, '1']);
+    if (aside(c.id).length) k.user.push([NOVA.ignored, JSON.stringify(aside(c.id))]);
     k.cells.push(...member(c));
     return k;
   });

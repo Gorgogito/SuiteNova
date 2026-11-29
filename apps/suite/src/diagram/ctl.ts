@@ -4,7 +4,7 @@ import { getUser } from '../comments/identity';
 import { fromCore, toCore, type ShapeAnchor } from './comments-ops';
 import { addLane, layersOf as layersOfPage, removeLane, renameLane, resizeLane, setContainerProps, settleContainers, withMembers, wrapInContainer } from '@suitenova/diagram-core';
 import {
-  addConnector, addDataField, addItems, addLayer, addPage, assignLayer, expandSelection, groupShapes, isItemLocked, isItemVisible, moveLayer, removeLayer, setActiveLayer, ungroupShapes, updateLayer, flipShapes, setShapeData, setShapeImage, setShapeLink, addShape, alignShapes, cloneItems, deleteItems, deletePage, distributeShapes, duplicatePage, fontShapes, isGlued, matchSize, moveConnectorEnds, moveShapes, movePage, newConnector, newDiagram, reorder, rotateBy,
+  arrangeData, contentBounds, insertTable, legendShapes, newId, type DataGraphic, type Issue, type ReportTable, addConnector, addDataField, addItems, addLayer, addPage, assignLayer, expandSelection, groupShapes, isItemLocked, isItemVisible, moveLayer, removeLayer, setActiveLayer, ungroupShapes, updateLayer, flipShapes, setShapeData, setShapeImage, setShapeLink, addShape, alignShapes, cloneItems, deleteItems, deletePage, distributeShapes, duplicatePage, fontShapes, isGlued, matchSize, moveConnectorEnds, moveShapes, movePage, newConnector, newDiagram, reorder, rotateBy,
   styleShapes, withFormats, updateConnectors, updatePage, updateShapes, type AlignMode, type Arrow, type Layer, type DataField, type ShapeImage, type ShapeLink, type Connector, type Diagram, type Dash, type End, type Font, type Page, type Routing, type Shape, type Style,
 } from '@suitenova/diagram-core';
 import { addGuide, applyLook, autoConnect, boundsOf, changeStencil, followBends, insertIntoConnector, toggleShapeBullets, createShape, lookOf, moveGuide, removeGuide, unionRects, type ClipContent, type Guide, type Look, type Side } from '@suitenova/diagram-core';
@@ -62,6 +62,21 @@ function readDrawOptions(): DrawOptions {
   }
   return all;
 }
+
+/** Copies do not stand for rows of the data (unless `keeps` says so), nor do the lines between them. */
+function asCopies(shapes: Shape[], connectors: Connector[], keeps: (row: string) => boolean): { shapes: Shape[]; connectors: Connector[] } {
+  const out = shapes.map((s): Shape => (s.row === undefined || keeps(s.row) ? s : (({ row: _r, ...rest }) => rest)(s)));
+  const rows = new Set(out.filter((s) => s.row !== undefined).map((s) => s.id));
+  const stays = (e: End) => isGlued(e) && rows.has(e.shape);
+  return { shapes: out, connectors: connectors.map((c): Connector => (!c.linked || (stays(c.from) && stays(c.to)) ? c : (({ linked: _l, ...rest }) => rest)(c))) };
+}
+
+/** The page made larger when what was put on it sticks out. */
+const grown = (page: Page, added: Shape[]): Page => ({
+  ...page,
+  width: Math.max(page.width, Math.ceil(Math.max(0, ...added.map((s) => s.x + s.w)) + 30)),
+  height: Math.max(page.height, Math.ceil(Math.max(0, ...added.map((s) => s.y + s.h)) + 30)),
+});
 
 export class DiagramCtl {
   diagram: Diagram = newDiagram();
@@ -140,7 +155,7 @@ export class DiagramCtl {
   /** Set by the app: pictures dropped on the canvas. */
   onImageFiles?: (files: File[], at: { x: number; y: number }) => void;
   /** Pane shown at the right of the canvas. */
-  pane: 'none' | 'data' | 'layers' | 'comments' | 'size' = 'none';
+  pane: 'none' | 'data' | 'layers' | 'comments' | 'size' | 'check' = 'none';
   /** The search bar, when it is open: with or without the replace row. */
   finding: { replace: boolean } | null = null;
   options: DrawOptions = readDrawOptions();
@@ -624,8 +639,11 @@ export class DiagramCtl {
   }
   cut(): void {
     this.copy();
+    // what is cut keeps its row of the data if it is pasted back on this page
+    this.cutRows = { page: this.pageId, rows: new Set(this.selectedShapes().flatMap((s) => (s.row === undefined ? [] : [s.row]))) };
     this.deleteSelection();
   }
+  private cutRows: { page: string; rows: Set<string> } | null = null;
   get canPaste(): boolean {
     return !!this.clip && this.clip.shapes.length + this.clip.connectors.length > 0;
   }
@@ -662,8 +680,8 @@ export class DiagramCtl {
     // they go to the active layer of this page
     const layer = page.activeLayer;
     const placed = <T extends { layer?: string }>(i: T): T => (layer && !(i.layer && page.layers?.some((l) => l.id === i.layer)) ? { ...i, layer } : i);
-    const shapes = copy.shapes.map(placed);
-    const connectors = copy.connectors.map(placed);
+    const cut = this.cutRows?.page === page.id ? this.cutRows.rows : null;
+    const { shapes, connectors } = asCopies(copy.shapes.map(placed), copy.connectors.map(placed), (row) => !!cut?.has(row) && !page.shapes.some((s) => s.row === row));
     this.edit((p) => addItems(p, shapes, connectors, copy.groups));
     this.setSelection(shapes.map((s) => s.id), connectors.map((c) => c.id));
   }
@@ -763,8 +781,8 @@ export class DiagramCtl {
   setBox(ids: string[], patch: Partial<Box>): void {
     this.edit((p) =>
       updateShapes(p, ids.filter((id) => !this.isFrozen(p.shapes.find((s) => s.id === id)!)), (s) => {
-        const w = Math.min(20000, Math.max(8, patch.w ?? s.w));
-        const h = Math.min(20000, Math.max(8, patch.h ?? s.h));
+        const w = Math.min(Math.max(20000, s.w), Math.max(8, patch.w ?? s.w));
+        const h = Math.min(Math.max(20000, s.h), Math.max(8, patch.h ?? s.h));
         const cx = patch.cx ?? s.x + s.w / 2;
         const cy = patch.cy ?? s.y + s.h / 2;
         const rot = patch.rot === undefined ? s.rot : (((patch.rot % 360) + 360) % 360);
@@ -774,7 +792,8 @@ export class DiagramCtl {
   }
   duplicate(): void {
     if (!this.hasSelection) return;
-    const copy = cloneItems(this.basePage, this.selShapes, this.selConnectors, 24, 24);
+    const cloned = cloneItems(this.basePage, this.selShapes, this.selConnectors, 24, 24);
+    const copy = { ...cloned, ...asCopies(cloned.shapes, cloned.connectors, () => false) };
     this.edit((p) => addItems(p, copy.shapes, copy.connectors, copy.groups));
     this.setSelection(copy.shapes.map((s) => s.id), copy.connectors.map((c) => c.id));
   }
@@ -1096,7 +1115,7 @@ export class DiagramCtl {
     this.past.splice(this.past.length - 1, 1);
   }
 
-  togglePane(p: 'data' | 'layers' | 'comments' | 'size'): void {
+  togglePane(p: Exclude<DiagramCtl['pane'], 'none'>): void {
     this.pane = this.pane === p ? 'none' : p;
     this.touch();
   }
@@ -1136,6 +1155,83 @@ export class DiagramCtl {
     this.preview = null;
     if (apply && pv && pv !== this.basePage) this.commit(updatePage(this.diagram, this.pageId, () => settleContainers(pv)));
     else this.touch();
+  }
+
+  // ---------- data
+
+  /** The drawing made from a file: on the page on screen while it is empty, else on a page of its own after it. */
+  addDataPage(made: Page): void {
+    this.finishText();
+    const here = this.basePage;
+    const empty = !here.shapes.length && !here.connectors.length && !here.isBackground && !here.threads?.length && !here.backPage;
+    const taken = new Set(this.diagram.pages.filter((p) => !empty || p.id !== here.id).map((p) => p.name.toLowerCase()));
+    let name = made.name;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${made.name} (${n})`;
+    // the new page takes the theme of the one it follows
+    const page: Page = { ...(here.theme ? setPageTheme(made, here.theme) : made), id: empty ? here.id : made.id, name };
+    const i = this.diagram.pages.findIndex((p) => p.id === here.id);
+    const pages = empty ? this.diagram.pages.map((p) => (p.id === here.id ? page : p)) : [...this.diagram.pages.slice(0, i + 1), page, ...this.diagram.pages.slice(i + 1)];
+    // a diagram that was empty takes the name of what it shows
+    const rename = this.pristine;
+    this.commit({ ...this.diagram, ...(rename ? { name } : {}), pages });
+    this.goToPage(page.id);
+  }
+  /** The page on screen, changed as a whole in one step. */
+  replacePage(next: Page): void {
+    this.finishText();
+    if (next === this.basePage) return;
+    this.commit(updatePage(this.diagram, this.pageId, () => next));
+  }
+  setGraphics(list: DataGraphic[], arrange = false): void {
+    if (!arrange && JSON.stringify(list) === JSON.stringify(this.basePage.graphics ?? [])) return;
+    this.edit(({ graphics: _g, ...p }) => {
+      const next: Page = list.length ? { ...p, graphics: list } : p;
+      return arrange ? arrangeData(next) : next;
+    });
+  }
+  /** A legend of the colours of a graphic, at the right of the drawing. */
+  insertLegend(id: string): void {
+    const page = this.basePage;
+    const g = page.graphics?.find((x) => x.id === id);
+    if (!g) return;
+    const all = contentBounds(page);
+    const group = newId('g');
+    const shapes = legendShapes(page, g, all ? all.x + all.w + 30 : 40, all ? all.y : 40, group);
+    if (!shapes.length) return;
+    this.edit((p) => grown(addItems(p, shapes, [], [{ id: group }]), shapes));
+    this.setSelection(this.basePage.shapes.slice(-shapes.length).map((s) => s.id));
+  }
+  /** Puts a report under the drawing; says how many rows did not fit in the table. */
+  insertReport(table: ReportTable, title: string): number {
+    const page = this.basePage;
+    const all = contentBounds(page);
+    const r = insertTable(page, table, title, all ? all.x : 40, all ? all.y + all.h + 40 : 40);
+    const before = new Set(page.shapes.map((s) => s.id));
+    this.edit(() => grown(r.page, r.page.shapes.filter((s) => !before.has(s.id))));
+    this.setSelection(this.basePage.shapes.filter((s) => !before.has(s.id)).map((s) => s.id));
+    return r.left;
+  }
+
+  // ---------- the check
+
+  showIssue(issue: Issue): void {
+    if (this.pageId !== issue.page) this.goToPage(issue.page);
+    const id = issue.shape ?? issue.connector;
+    if (!id) return;
+    this.setSelection(issue.shape ? [issue.shape] : [], issue.connector ? [issue.connector] : []);
+    this.revealItem(id);
+  }
+  ignoreIssue(issue: Issue, wholeRule: boolean): void {
+    const key = wholeRule ? `${issue.rule}:*` : issue.id;
+    this.commit(updatePage(this.diagram, issue.page, (p) => ({ ...p, ignored: [...new Set([...(p.ignored ?? []), key])] })));
+  }
+  restoreIssue(issue: Issue): void {
+    this.commit(
+      updatePage(this.diagram, issue.page, ({ ignored, ...p }) => {
+        const left = (ignored ?? []).filter((x) => x !== issue.id && x !== `${issue.rule}:*`);
+        return left.length ? { ...p, ignored: left } : p;
+      }),
+    );
   }
 
   // ---------- pages

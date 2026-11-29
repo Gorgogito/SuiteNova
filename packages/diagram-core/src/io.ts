@@ -1,6 +1,6 @@
 import { PAPERS } from './print';
 import { UNITS } from './units';
-import type { PageTheme, PrintSetup, QuickStyle, CommentMessage, CommentThread, ContainerProps, DataField, Group, Guide, Lane, Layer, ShapeImage, ShapeLink } from './model';
+import type { DataGraphic, DataLink, PageTheme, PrintSetup, QuickStyle, CommentMessage, CommentThread, ContainerProps, DataField, Group, Guide, Lane, Layer, ShapeImage, ShapeLink } from './model';
 import { defaultFont, defaultStyle, newId, type Outline, type Arrow, type Connector, type Dash, type Diagram, type End, type Font, type Page, type Routing, type Shape, type Style, type TextSpan } from './model';
 import { normalizeSpans } from './richtext';
 import { hasStencil } from './stencils';
@@ -34,7 +34,7 @@ function readStyle(r: any): Style {
 
 const QUICK_COLORS = ['dk1', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'] as const;
 const QUICK_KINDS = ['outline', 'subtle', 'gradient', 'filled', 'intense'] as const;
-const DECO = ['background', 'border', 'title'] as const;
+const DECO = ['background', 'border', 'title', 'legend', 'report'] as const;
 
 /** A quick style, checked. */
 export function readQuick(q: any): QuickStyle | undefined {
@@ -109,7 +109,7 @@ export function readContainer(r: any): ContainerProps | undefined {
     for (const l of Array.isArray(r.lanes) ? r.lanes.slice(0, 100) : []) {
       let id = str(l?.id).slice(0, 60) || newId('ln');
       while (lanes.some((x) => x.id === id)) id = newId('ln');
-      lanes.push({ id, title: str(l?.title).slice(0, 200), size: Math.min(10000, Math.max(20, num(l?.size, 100))) });
+      lanes.push({ id, title: str(l?.title).slice(0, 200), size: Math.min(1_000_000, Math.max(20, num(l?.size, 100))) });
     }
     if (!lanes.length) return undefined;
   }
@@ -123,6 +123,7 @@ export function readContainer(r: any): ContainerProps | undefined {
 }
 
 const FIELD_TYPES = ['text', 'number', 'date', 'bool'] as const;
+const MAX_SIZE = 1_000_000;
 
 /** Picture, link and data of a shape, checked: a damaged file cannot put odd values into the editor. */
 /** Comments of a page: damaged ones are dropped, and one on a shape that is not there goes to the page. */
@@ -173,6 +174,41 @@ function readExtras(s: any): { image?: ShapeImage; link?: ShapeLink; data?: Data
   return out;
 }
 
+const DATA_KINDS = ['org', 'flow', 'shapes', 'attach'] as const;
+const LINK_COLUMNS = ['sheet', 'text', 'title', 'parent', 'next', 'label', 'lane', 'type', 'stencil', 'match'] as const;
+
+/** The data link of a page, checked. */
+export function readDataLink(l: any): DataLink | undefined {
+  const kind = oneOf(l?.kind, [...DATA_KINDS, ''] as const, '');
+  const file = str(l?.file).slice(0, 260);
+  const key = str(l?.key).slice(0, 80);
+  if (!kind || !file || !key) return undefined;
+  const extra = Object.fromEntries(LINK_COLUMNS.filter((k) => typeof l[k] === 'string' && l[k]).map((k) => [k, (l[k] as string).slice(0, 80)]));
+  const columns = Array.isArray(l.columns) ? l.columns.filter((c: unknown): c is string => typeof c === 'string').slice(0, 200) : undefined;
+  return { file, kind, key, ...extra, ...(columns ? { columns } : {}), updated: str(l.updated).slice(0, 40) };
+}
+
+/** The data graphics of a page, checked. */
+export function readGraphics(list: any): DataGraphic[] | undefined {
+  const out: DataGraphic[] = [];
+  for (const g of Array.isArray(list) ? list.slice(0, 50) : []) {
+    const kind = oneOf(g?.kind, ['text', 'bar', 'icons', 'color', ''] as const, '');
+    const field = str(g?.field).slice(0, 80);
+    if (!kind || !field) continue;
+    let id = str(g.id).slice(0, 60) || newId('dg');
+    while (out.some((x) => x.id === id)) id = newId('dg');
+    const numbers = Object.fromEntries((['min', 'max', 'low', 'high'] as const).filter((k) => typeof g[k] === 'number' && Number.isFinite(g[k])).map((k) => [k, g[k] as number]));
+    const icons = oneOf(g.icons, ['lights', 'arrows', 'checks', ''] as const, '');
+    out.push({ id, field, kind, ...numbers, ...(icons ? { icons } : {}), ...(g.reverse === true ? { reverse: true } : {}), ...(g.hideName === true ? { hideName: true } : {}) });
+  }
+  return out.length ? out : undefined;
+}
+
+export const readIgnored = (list: any): string[] | undefined => {
+  const out = Array.isArray(list) ? list.filter((x: unknown): x is string => typeof x === 'string').slice(0, 5000).map((x) => x.slice(0, 120)) : [];
+  return out.length ? out : undefined;
+};
+
 export interface ParseResult {
   diagram: Diagram;
   warnings: string[];
@@ -209,8 +245,8 @@ export function parseDiagram(text: string): ParseResult {
         stencil: hasStencil(stencil) ? stencil : 'rect',
         x: num(s?.x),
         y: num(s?.y),
-        w: Math.min(20000, Math.max(1, num(s?.w, 100))),
-        h: Math.min(20000, Math.max(1, num(s?.h, 60))),
+        w: Math.min(MAX_SIZE, Math.max(1, num(s?.w, 100))),
+        h: Math.min(MAX_SIZE, Math.max(1, num(s?.h, 60))),
         rot: ((num(s?.rot) % 360) + 360) % 360,
         text,
         style: readStyle(s?.style),
@@ -222,6 +258,7 @@ export function parseDiagram(text: string): ParseResult {
         ...(s?.flipV === true ? { flipV: true } : {}),
         ...(readQuick(s?.quick) ? { quick: readQuick(s?.quick) } : {}),
         ...(DECO.includes(s?.deco) ? { deco: s.deco } : {}),
+        ...(typeof s?.row === 'string' && s.row ? { row: s.row.slice(0, 2100) } : {}),
         ...readExtras(s),
       };
     });
@@ -303,13 +340,15 @@ export function parseDiagram(text: string): ParseResult {
         ...(Array.isArray(c?.bends) && c.bends.length ? { bends: c.bends.slice(0, 200).map((b: any) => ({ x: num(b?.x), y: num(b?.y) })) } : {}),
         ...(c?.labelOffset && (num(c.labelOffset.x) || num(c.labelOffset.y)) ? { labelOffset: { x: num(c.labelOffset.x), y: num(c.labelOffset.y) } } : {}),
         ...(layers.length && typeof c?.layer === 'string' && layerSet.has(c.layer) ? { layer: c.layer } : {}),
+        ...(c?.linked === true ? { linked: true } : {}),
       });
     }
     return {
       id: pid,
       name: str(rp?.name, `Página ${pi + 1}`).slice(0, 100) || `Página ${pi + 1}`,
-      width: Math.min(50000, Math.max(100, num(rp?.width, 1123))),
-      height: Math.min(50000, Math.max(100, num(rp?.height, 794))),
+      // drawings made from large tables are very wide
+      width: Math.min(MAX_SIZE, Math.max(100, num(rp?.width, 1123))),
+      height: Math.min(MAX_SIZE, Math.max(100, num(rp?.height, 794))),
       grid: Math.min(200, Math.max(0, num(rp?.grid, 8))),
       background: color(rp?.background, '#ffffff'),
       shapes,
@@ -325,6 +364,9 @@ export function parseDiagram(text: string): ParseResult {
       ...(UNITS.includes(rp?.units) && rp.units !== 'px' ? { units: rp.units } : {}),
       ...(typeof rp?.scale === 'number' && Number.isFinite(rp.scale) && rp.scale !== 1 ? { scale: Math.min(100000, Math.max(0.001, rp.scale)) } : {}),
       ...(readPrint(rp?.print) ? { print: readPrint(rp?.print) } : {}),
+      ...(readDataLink(rp?.dataLink) ? { dataLink: readDataLink(rp?.dataLink) } : {}),
+      ...(readGraphics(rp?.graphics) ? { graphics: readGraphics(rp?.graphics) } : {}),
+      ...(readIgnored(rp?.ignored) ? { ignored: readIgnored(rp?.ignored) } : {}),
       ...(typeof rp?.spread === 'number' && Number.isFinite(rp.spread) ? { spread: Math.min(60, Math.max(0, rp.spread)) } : {}),
     };
   });

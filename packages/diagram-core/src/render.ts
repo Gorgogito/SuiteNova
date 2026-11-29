@@ -1,10 +1,11 @@
 import { boundsOf, unionRects, type Rect } from './geometry';
+import { drawnShapes } from './graphics';
 import type { Connector, DataField, Dash, Font, Gradient, Page, Shape, TextSpan } from './model';
 import { fieldText, type FieldContext } from './fields';
 import { compartmentRanges, resolveRich, segments, sliceSpans } from './richtext';
 import { arrowPath, routeOf, type Route } from './route';
 import { stencilOf, type PathDef } from './stencils';
-import { visibleConnectors, visibleShapes } from './layers';
+import { visibleConnectors } from './layers';
 import { containerParts } from './container';
 
 // ------------------------------------------------------------ text layout
@@ -427,7 +428,8 @@ export function connectorRender(c: Connector, page: Page, fields?: FieldContext)
 // ------------------------------------------------------------ content bounds
 
 export function contentBounds(page: Page): Rect | null {
-  const rects: Rect[] = visibleShapes(page).map(boundsOf);
+  const drawn = drawnShapes(page);
+  const rects: Rect[] = [...drawn.shapes, ...drawn.marks].map(boundsOf);
   for (const c of visibleConnectors(page)) {
     const pts = routeOf(c, page).points;
     const xs = pts.map((p) => p.x);

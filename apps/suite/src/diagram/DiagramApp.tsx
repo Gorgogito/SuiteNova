@@ -19,6 +19,11 @@ import './messages-look';
 import './messages-templates';
 import { openGallery } from './galleries';
 import { TemplatesDialog, Welcome, say, welcomeWanted } from './Templates';
+import { CheckPane } from './CheckPane';
+import { DataDialog } from './dlg-data';
+import { GraphicsDialog } from './dlg-graphics';
+import { ReportDialog } from './dlg-report';
+import './messages-data';
 import { templateOf } from '@suitenova/diagram-core';
 import { PageSetup, PrintForm } from './dlg-page';
 import { DiagramSpellDialog } from './dlg-spell';
@@ -667,9 +672,13 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
         {ctl.pane === 'layers' && <LayersPane ctl={ctl} />}
         {ctl.pane === 'comments' && <CommentsPanel ctl={ctl} />}
         {ctl.pane === 'size' && <SizePane ctl={ctl} />}
+        {ctl.pane === 'check' && <CheckPane ctl={ctl} />}
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/bmp" multiple hidden aria-hidden="true" tabIndex={-1} data-testid="dg-image-input" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; void onImageFiles(fs); }} />
       </div>
       {dialog === 'templates' && <TemplatesDialog onPick={startFrom} onClose={close} />}
+      {(dialog === 'dataNew' || dialog === 'dataAttach' || dialog === 'dataUpdate') && <DataDialog ctl={ctl} mode={dialog === 'dataNew' ? 'new' : dialog === 'dataAttach' ? 'attach' : 'update'} onClose={close} />}
+      {dialog === 'dataGraphics' && <GraphicsDialog ctl={ctl} onClose={close} />}
+      {dialog === 'report' && <ReportDialog ctl={ctl} onClose={close} />}
       {dialog === 'spelling' && <DiagramSpellDialog ctl={ctl} onClose={close} />}
       {dialog === 'macros' && <MacroListDialog ctl={ctl} onClose={close} onEdit={() => setDialog('macroEditor')} />}
       {dialog === 'macroEditor' && <MacroEditorDialog ctl={ctl} onClose={close} />}

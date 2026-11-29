@@ -39,7 +39,7 @@ Node 20+, pnpm 12, Rust estable, WebView2 y Visual Studio Build Tools (Windows).
 pnpm install
 pnpm dev            # solo frontend en http://localhost:1420  (?app=calc, writer, slides, base, notes, mail, plan, diagram, forms)
 pnpm tauri dev      # aplicación de escritorio (usa el puerto 1420; cierra antes `pnpm dev`)
-pnpm test           # pruebas unitarias (2904); cd apps/suite/src-tauri && cargo test: 74 más de Rust (4 se omiten)
+pnpm test           # pruebas unitarias (2943); cd apps/suite/src-tauri && cargo test: 74 más de Rust (4 se omiten)
 pnpm typecheck
 pnpm tauri build    # instaladores NSIS/MSI
 node scripts/e2e-calc.mjs --shots dir        # pruebas de extremo a extremo en Edge (necesita `pnpm dev`)
@@ -61,9 +61,11 @@ node scripts/e2e-diagram-draw.mjs --shots dir  # Diagram: ayudas para dibujar, p
 node scripts/e2e-diagram-text.mjs --shots dir  # Diagram: conectores, formato del texto y ortografía (11)
 node scripts/e2e-diagram-look.mjs --shots dir  # Diagram: temas, fondos, campos, unidades e impresión (9)
 node scripts/e2e-diagram-templates.mjs --shots dir # Diagram: plantillas, formas nuevas y galerías de Visio (7)
+node scripts/e2e-diagram-data.mjs --shots dir # Diagram: datos, gráficos de datos, informes y comprobación (9)
 node scripts/e2e-forms.mjs --shots dir       # ídem para Nova Forms (64 comprobaciones)
 node scripts/e2e-forms-collect.mjs           # recoger por la red local y desde Nova Mail (13)
 node scripts/e2e-forms-native.mjs            # la aplicación compilada: servidor solo en 127.0.0.1, correo y gráficos (10)
+node scripts/e2e-diagram-native.mjs          # la aplicación compilada: Diagram con datos, plantillas y galerías (6)
 node scripts/e2e-mail-compose.mjs --shots dir # Mail: escribir en el panel, borradores, destinatarios y adjuntos (10 comprobaciones)
 node scripts/e2e-mail-format.mjs --shots dir # Mail: formato, original de las respuestas, firmas, plantillas e importancia (10)
 node scripts/e2e-mail-list.mjs --shots dir  # Mail: orden, filtros, conversaciones, selección, menús, arrastrar, deshacer, carpetas, imprimir y adjuntos (11)
@@ -110,8 +112,8 @@ Los instaladores se generan con `pnpm --filter @suitenova/suite tauri build` (un
 
 | Archivo | Para qué |
 |---|---|
-| `SuiteNova_0.0.16_x64-setup.exe` | Instalador normal (NSIS). Instala **solo para tu usuario**, sin permisos de administrador, y crea acceso directo y desinstalador. |
-| `SuiteNova_0.0.16_x64_es-ES.msi` / `..._en-US.msi` | Paquete MSI (por ejemplo para despliegues). |
+| `SuiteNova_0.0.17_x64-setup.exe` | Instalador normal (NSIS). Instala **solo para tu usuario**, sin permisos de administrador, y crea acceso directo y desinstalador. |
+| `SuiteNova_0.0.17_x64_es-ES.msi` / `..._en-US.msi` | Paquete MSI (por ejemplo para despliegues). |
 
 - **Aviso de Windows SmartScreen:** los instaladores **no están firmados** (no hay certificado de firma de código), así que
   Windows mostrará «Windows protegió su PC»: *Más información → Ejecutar de todas formas*. Los hashes de `instaladores/SHA256.txt`

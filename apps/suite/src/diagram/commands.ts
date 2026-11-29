@@ -7,7 +7,7 @@ import { COLOR_NAME, FIELD_LABEL, GRADIENTS, GRADIENT_LABEL, KIND_NAME, TRANSPAR
 import type { DiagramCtl } from './ctl';
 import { resetPicture } from './pichost';
 
-export type DiagramDialog = 'templates' | 'printSetup' | 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
+export type DiagramDialog = 'dataNew' | 'dataAttach' | 'dataUpdate' | 'dataGraphics' | 'report' | 'templates' | 'printSetup' | 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
 
 export interface DiagramUI {
   ctl: DiagramCtl;
@@ -257,6 +257,12 @@ export function diagramCommands(ui: DiagramUI): CommandDef[] {
   add({ id: 'diagram.data.pane', label: 'Datos de forma', icon: 'table', description: 'Muestra y edita los datos de la forma seleccionada. En el texto de una forma, {{nombre}} se sustituye por el dato de ese nombre.', checked: () => c.pane === 'data', run: () => c.togglePane('data') });
   add({ id: 'diagram.data.show', label: 'Mostrar los datos bajo la forma', icon: 'text', enabled: () => c.selectedShapes().some((s) => s.data?.length), checked: () => !!c.selectedShapes()[0]?.showData, run: () => c.setShowData(!c.selectedShapes()[0]?.showData) });
   add({ id: 'diagram.data.export', label: 'Exportar los datos de las formas (CSV)…', icon: 'exportFile', run: () => void ui.exportData() });
+  add({ id: 'diagram.data.new', label: 'Diagrama desde datos…', icon: 'table', description: 'Dibuja un organigrama, un diagrama de flujo o una forma por fila a partir de un libro de Excel o un CSV.', run: () => ui.openDialog('dataNew') });
+  add({ id: 'diagram.data.attach', label: 'Vincular datos a las formas…', icon: 'link', description: 'Añade a las formas de la página los datos de la fila que se llame como ellas.', enabled: () => c.basePage.shapes.length > 0, run: () => ui.openDialog('dataAttach') });
+  add({ id: 'diagram.data.update', label: 'Actualizar desde el archivo…', icon: 'redo', description: 'Vuelve a leer el archivo de esta página y pone el dibujo al día.', enabled: () => !!c.basePage.dataLink, run: () => ui.openDialog('dataUpdate') });
+  add({ id: 'diagram.data.graphics', label: 'Gráficos de datos…', icon: 'palette', description: 'Muestra los datos de las formas como textos, barras, iconos o colores.', checked: () => !!c.basePage.graphics?.length, run: () => ui.openDialog('dataGraphics') });
+  add({ id: 'diagram.data.report', label: 'Informe de formas…', icon: 'table', description: 'Lista y cuenta las formas con sus datos, para Excel, CSV o la propia página.', run: () => ui.openDialog('report') });
+  add({ id: 'diagram.check', label: 'Comprobar el diagrama', icon: 'spell', description: 'Busca conectores sueltos y errores de diagramas de flujo, BPMN y carriles.', checked: () => c.pane === 'check', run: () => c.togglePane('check') });
 
   // ---- insert
   for (const s of STENCILS) add({ id: `diagram.add.${s.id}`, label: s.name, icon: 'shapes', run: () => void c.addStencil(s.id) });

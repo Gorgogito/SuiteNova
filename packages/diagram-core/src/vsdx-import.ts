@@ -3,7 +3,7 @@ import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentT
 import { MAX_MASTERS, masterOf, type StencilMaster, type VssxResult } from './masters';
 import { fieldNamed } from './fields';
 import { printCells, printFrom, unitFromVisio } from './vsdx-page';
-import { readPrint, readQuick, readTheme } from './io';
+import { readDataLink, readGraphics, readIgnored, readPrint, readQuick, readTheme } from './io';
 import { normalizeSpans, type SpanStyle } from './richtext';
 import { midOf, routeOf } from './route';
 import { distToPolyline } from './geometry';
@@ -561,8 +561,16 @@ function novaText(e: Item, shape: Shape, seen: string): string {
 /** What a shape of Nova has that Visio has no cell for. */
 function restore(shape: Shape, e: Item): void {
   if (userRow(e, NOVA.showData)) shape.showData = true;
+  const row = note(e, NOVA.row);
+  if (typeof row === 'string' && row) shape.row = row;
+  const coat = note(e, NOVA.paint);
+  // the colour of a data graphic gives way to the shape's own while Visio shows the one written
+  if (Array.isArray(coat) && String(coat[0]).toLowerCase() === shape.style.fill.toLowerCase() && /^(none|#[0-9a-fA-F]{3,8})$/.test(String(coat[1]))) {
+    const gradient = coat[2] as Gradient | null;
+    shape.style = { ...shape.style, fill: String(coat[1]), ...(gradient && /^#[0-9a-fA-F]{3,8}$/.test(String(gradient.color)) ? { gradient: { color: String(gradient.color), angle: Number(gradient.angle) || 0, ...(gradient.radial === true ? { radial: true } : {}) } } : {}) };
+  }
   const deco = userValue(e, NOVA.deco);
-  if (deco === 'background' || deco === 'border' || deco === 'title') shape.deco = deco;
+  if (deco === 'background' || deco === 'border' || deco === 'title' || deco === 'legend' || deco === 'report') shape.deco = deco;
   const container = readContainer(note(e, NOVA.container));
   if (container) shape.container = container;
 }
@@ -738,6 +746,14 @@ function composite(r: Reading, e: Item, m: Matrix): Shape {
   return shape;
 }
 
+/** The rules of the check left aside on a shape or a connector, under its new id. */
+function leaveAside(page: Page, e: Item, id: string): void {
+  const rules = note(e, NOVA.ignored);
+  if (!Array.isArray(rules)) return;
+  const more = readIgnored(rules.map((rule) => `${String(rule)}:${id}`));
+  if (more) page.ignored = [...(page.ignored ?? []), ...more];
+}
+
 /** Puts on the connectors the labels that were moved and the turns that Nova would not choose by itself. */
 function settleLines(page: Page, lines: LineRead[]): void {
   for (const line of lines) {
@@ -888,6 +904,8 @@ function visit(r: Reading, own: Raw, parent: Matrix, context: Master | undefined
   if (own.attrs.Type === 'Guide' || depth > 30) return [];
   if (--r.doc.budget < 0) throw new Error('El dibujo tiene demasiadas formas.');
   const e = itemOf(r.doc, own, context);
+  // the marks of the data graphics are worked out again from the data
+  if (userRow(e, NOVA.mark)) return [];
   // Visio writes the parts of an instance; a file that does not takes those of the master, stretched
   const virtual = !own.kids.length && own.attrs.Master !== undefined ? (e.master?.kids ?? []) : [];
   const kids = own.kids.length ? own.kids : virtual;
@@ -1082,10 +1100,12 @@ function addConnectors(r: Reading, connects: Node[]): void {
       text,
       font: { ...fontOf(r, e, t, raw.row), align: 'center', valign: 'middle' },
       ...(layer ? { layer } : {}),
+      ...(userRow(e, NOVA.linked) ? { linked: true } : {}),
       // dynamic connectors of Visio go around the shapes
       ...((ours ? userRow(e, NOVA.avoid) : num(r.doc.cascade.cell(e, 'ObjType', 'LineStyle'), 0) === 2) ? { avoid: true } : {}),
     });
     r.lines.push({ id, drawn, pin: text ? pin : undefined, kept: note(e, NOVA.bends), ours: ours !== undefined });
+    leaveAside(r.page, e, id);
   }
 }
 
@@ -1163,6 +1183,7 @@ function buildPage(doc: Doc, p: RawPage, id: string, pageNames: Map<string, stri
     addConnectors(r, q.contents?.Connects?.Connect ?? []);
   };
   read(p);
+  for (const { shape, item } of sheetsOnPage.values()) leaveAside(page, item, shape.id);
 
   settleLanes(page, lanes);
 
@@ -1332,7 +1353,7 @@ function pageSetup(page: Page, p: RawPage, scale: number): void {
     const n = v === undefined ? NaN : Number(v);
     return Number.isFinite(n) ? n : undefined;
   };
-  let mine: { theme?: unknown; print?: unknown; background?: unknown; units?: unknown } = {};
+  let mine: { theme?: unknown; print?: unknown; background?: unknown; units?: unknown; dataLink?: unknown; graphics?: unknown; ignored?: unknown } = {};
   try {
     mine = JSON.parse(p.sheet.sections.get('User')?.rows.get(NOVA.page)?.cells.get('Value')?.v ?? '{}') ?? {};
   } catch {
@@ -1353,6 +1374,12 @@ function pageSetup(page: Page, p: RawPage, scale: number): void {
   else if (print) page.print = print;
   const theme = readTheme(mine.theme);
   if (theme) page.theme = theme;
+  const link = readDataLink(mine.dataLink);
+  if (link) page.dataLink = link;
+  const graphics = readGraphics(mine.graphics);
+  if (graphics) page.graphics = graphics;
+  const ignored = readIgnored(mine.ignored);
+  if (ignored) page.ignored = ignored;
   if (typeof mine.background === 'string' && /^#[0-9a-fA-F]{6}$/.test(mine.background)) page.background = mine.background;
 }
 

@@ -1,6 +1,6 @@
 import { t } from '@suitenova/core-ui';
 import {
-  boundsOf, centerOf, connectorRender, hitContainerFrame, laneBoxes, withMembers, expandSelection, rotateBlock, scaleShapes, topGroupId, visibleConnectors, visibleShapes, contentBounds, cornersOf, hitConnector, hitShape, isGlued, newConnector, normalizeAngle, portsOf, resizeShape, resolveEnd, referencePoint, rotatePoint, shapeRender, shapesInRect, snap, unionRects, updateConnectors, updateShapes,
+  boundsOf, centerOf, connectorRender, hitContainerFrame, laneBoxes, withMembers, expandSelection, rotateBlock, scaleShapes, topGroupId, visibleConnectors, visibleShapes, drawnShapes, contentBounds, cornersOf, hitConnector, hitShape, isGlued, newConnector, normalizeAngle, portsOf, resizeShape, resolveEnd, referencePoint, rotatePoint, shapeRender, shapesInRect, snap, unionRects, updateConnectors, updateShapes,
   type Connector, type End, type Handle, type Page, type Point, type Shape, type TextRun,
 } from '@suitenova/diagram-core';
 import { addGuide, distToPolyline, insertIntoConnector, jumpPaths, moveGuide, moveSegment, quickShapes, routeOf, snapBox, stencilOf, type Side, type SnapLine } from '@suitenova/diagram-core';
@@ -148,13 +148,17 @@ const ConnectorView = memo(
 /** A background page, drawn behind and out of reach. */
 const Behind = memo(function Behind({ page, fields, paper }: { page: Page; fields: FieldContext; paper: string }) {
   const hops = jumpPaths(page);
+  const drawn = drawnShapes(page);
   return (
     <g data-background={page.id}>
-      {visibleShapes(page).map((s) => (
+      {drawn.shapes.map((s) => (
         <ShapeView key={s.id} shape={s} fields={fields} />
       ))}
       {visibleConnectors(page).map((c) => (
         <ConnectorView key={c.id} c={c} page={page} d={hops.get(c.id) ?? routeOf(c, page).d} fields={fields} paper={paper} />
+      ))}
+      {drawn.marks.map((s) => (
+        <ShapeView key={s.id} shape={s} fields={fields} />
       ))}
     </g>
   );
@@ -184,6 +188,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   const page = ctl.page;
   const scale = ctl.zoom / 100;
   const content = contentBounds(page);
+  const drawn = drawnShapes(page);
   const ext = unionRects([{ x: 0, y: 0, w: page.width, h: page.height }, ...(content ? [content] : [])])!;
   const ox = Math.min(0, ext.x) - MARGIN;
   const oy = Math.min(0, ext.y) - MARGIN;
@@ -941,7 +946,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
             <line key={gd.id} className={`dg-guidehit dg-guidehit--${gd.axis}`} {...guideLine(gd)} strokeWidth={7 / scale} data-guide={gd.id} data-guide-axis={gd.axis} />
           ))}
           <g className="dg-shapes">
-            {visibleShapes(page).map((s) => (
+            {drawn.shapes.map((s) => (
               <ShapeView key={s.id} shape={s} fields={fields} />
             ))}
           </g>
@@ -950,6 +955,14 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
               <ConnectorView key={c.id} c={c} page={page} d={c.id === insertAt && insertPath ? insertPath : (jumps.get(c.id) ?? routeOf(c, page).d)} fields={fields} paper={paper} />
             ))}
           </g>
+          {/* the data graphics: drawn, never grabbed */}
+          {drawn.marks.length > 0 && (
+            <g className="dg-marks" pointerEvents="none">
+              {drawn.marks.map((s) => (
+                <ShapeView key={s.id} shape={s} fields={fields} />
+              ))}
+            </g>
+          )}
 
           {guides.map((gd) => (
             <line key={gd.id} className={`dg-guide${ctl.selGuide === gd.id ? ' is-sel' : ''}`} {...guideLine(gd)} strokeWidth={1 / scale} strokeDasharray={`${6 / scale} ${4 / scale}`} data-guide-line={gd.axis} />

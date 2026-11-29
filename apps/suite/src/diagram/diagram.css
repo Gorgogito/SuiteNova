@@ -657,3 +657,32 @@
     outline: 1px solid CanvasText;
   }
 }
+
+/* data: files, graphics, reports and the check */
+.dg-datafile { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; font-size: 13px; }
+.dg-datafile span { color: var(--colorNeutralForeground2); }
+.dg-error { color: var(--colorPaletteRedForeground1); font-size: 13px; margin: 6px 0; }
+.dg-notes { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.dg-check { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 3px 0; }
+.dg-preview { overflow: auto; max-height: 170px; border: 1px solid var(--colorNeutralStroke2); border-radius: 4px; }
+.dg-preview--tall { max-height: 280px; margin-top: 10px; }
+.dg-preview table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.dg-preview th, .dg-preview td { border: 1px solid var(--colorNeutralStroke2); padding: 2px 8px; text-align: left; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.dg-preview th { position: sticky; top: 0; background: var(--colorNeutralBackground3); }
+.dg-preview tr.is-strong td { font-weight: 600; background: var(--colorNeutralBackground2); }
+.dg-checks { border: 1px solid var(--colorNeutralStroke2); border-radius: 4px; display: flex; flex-wrap: wrap; column-gap: 16px; margin: 8px 0 0; font-size: 13px; }
+.dg-graphic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--colorNeutralStroke2); border-radius: 4px; margin: 0 0 10px; padding: 6px 10px 8px; font-size: 13px; }
+.dg-graphic__actions { margin-left: auto; display: flex; gap: 6px; }
+.dg-bound { display: flex; align-items: center; gap: 4px; }
+.dg-bound input { width: 76px; font: inherit; padding: 2px 4px; }
+.dg-issues { list-style: none; margin: 8px 0; padding: 0; }
+.dg-issue { border: 1px solid var(--colorNeutralStroke2); border-radius: 4px; background: var(--colorNeutralBackground1); margin-bottom: 6px; }
+.dg-issue__what { display: flex; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 6px 8px 2px; cursor: pointer; }
+.dg-issue__what:hover { background: var(--colorNeutralBackground1Hover); }
+.dg-issue__mark { flex: none; width: 14px; font-weight: 700; text-align: center; }
+.dg-issue--error .dg-issue__mark { color: var(--colorPaletteRedForeground1); }
+.dg-issue--warning .dg-issue__mark { color: var(--colorPaletteDarkOrangeForeground1); }
+.dg-issue__page { color: var(--colorNeutralForeground3); }
+.dg-issue__actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 8px 5px; }
+.dg-issue__actions button { border: 0; background: transparent; color: var(--colorBrandForegroundLink); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.dg-issues--aside { opacity: 0.85; }

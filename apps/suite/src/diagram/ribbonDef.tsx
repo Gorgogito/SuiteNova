@@ -388,16 +388,36 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
           { kind: 'button', command: 'diagram.link.remove', size: 'small', keytip: 'VQ' },
         ],
       },
+    ],
+  };
+
+  const data: RibbonTab = {
+    id: 'datatab',
+    label: 'Datos',
+    keytip: 'T',
+    groups: [
       {
-        id: 'data',
-        label: 'Datos',
+        id: 'external',
+        label: 'Datos externos',
         icon: 'table',
+        items: [
+          { kind: 'button', command: 'diagram.data.new', size: 'large', keytip: 'DN' },
+          { kind: 'button', command: 'diagram.data.update', size: 'large', keytip: 'DU' },
+          { kind: 'button', command: 'diagram.data.attach', size: 'large', keytip: 'DV' },
+        ],
+      },
+      {
+        id: 'shapeData',
+        label: 'Datos de forma',
+        icon: 'text',
         items: [
           { kind: 'button', command: 'diagram.data.pane', size: 'large', keytip: 'DF' },
           { kind: 'button', command: 'diagram.data.show', size: 'small', keytip: 'DM' },
           { kind: 'button', command: 'diagram.data.export', size: 'small', keytip: 'DE' },
         ],
       },
+      { id: 'graphics', label: 'Gráficos de datos', icon: 'palette', items: [{ kind: 'button', command: 'diagram.data.graphics', size: 'large', keytip: 'GD' }] },
+      { id: 'reports', label: 'Informes', icon: 'table', items: [{ kind: 'button', command: 'diagram.data.report', size: 'large', keytip: 'IF' }] },
     ],
   };
 
@@ -572,6 +592,7 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
     keytip: 'RV',
     groups: [
       { id: 'proof', label: 'Revisión', icon: 'spell', items: [{ kind: 'button', command: 'diagram.spelling', size: 'large', keytip: 'OR' }] },
+      { id: 'check', label: 'Diagrama', icon: 'spell', items: [{ kind: 'button', command: 'diagram.check', size: 'large', keytip: 'CD' }] },
       { id: 'find', label: 'Buscar', icon: 'search', items: [{ kind: 'button', command: 'diagram.find', size: 'large', keytip: 'BF' }, { kind: 'button', command: 'diagram.replace', size: 'large', keytip: 'BR' }] },
       {
         id: 'imgOcr',
@@ -599,6 +620,6 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
       },
     ],
   };
-  return [home, arrange, insert, content, structure, design, review, view, developer, helpTab()];
+  return [home, arrange, insert, content, data, structure, design, review, view, developer, helpTab()];
 }
 

@@ -1,4 +1,5 @@
 import { boundsOf, unionRects, type Rect } from './geometry';
+import { graphicsOf } from './graphics';
 import { blend, diagramThemes } from './look';
 import { isGlued, newId, newPage, type Diagram, type Page, type PageTheme, type Shape } from './model';
 import { createShape } from './ops';
@@ -149,7 +150,7 @@ export const FIT_MARGIN = 38;
 
 /** The page cut or grown to its drawing, which moves to the margin; an empty page stays as it is. */
 export function fitPage(page: Page, margin = FIT_MARGIN): Page {
-  const boxes: Rect[] = page.shapes.map(boundsOf);
+  const boxes: Rect[] = [...page.shapes, ...[...graphicsOf(page).values()].flatMap((g) => g.marks)].map(boundsOf);
   for (const c of page.connectors) {
     const pts = routeOf(c, page).points;
     const xs = pts.map((p) => p.x);

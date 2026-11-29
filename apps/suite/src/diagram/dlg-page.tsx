@@ -37,7 +37,9 @@ export function PageSetup({ ctl, onClose }: { ctl: DiagramCtl; onClose: () => vo
     const W = Math.round(size.width);
     const H = Math.round(size.height);
     const G = Math.round(size.grid * 100) / 100;
-    if (!(W >= 100 && W <= 20000 && H >= 100 && H <= 20000)) return setErr(t('El ancho y el alto deben estar entre {a} y {b} {u}.', { a: showUnit(measure, 100), b: showUnit(measure, 20000), u: units }));
+    // a page that is already larger (a drawing from a large table) can stay as it is
+    const fits = (v: number, now: number) => v >= 100 && (v <= 20000 || v === Math.round(now));
+    if (!(fits(W, p.width) && fits(H, p.height))) return setErr(t('El ancho y el alto deben estar entre {a} y {b} {u}.', { a: showUnit(measure, 100), b: showUnit(measure, 20000), u: units }));
     if (!(G >= 0 && G <= 200)) return setErr(t('La cuadrícula debe estar entre 0 y {b} {u}.', { b: showUnit(measure, 200), u: units }));
     const S = num(spread);
     if (!(S >= 0 && S <= 60)) return setErr('La separación de conectores debe estar entre 0 y 60 px.');

@@ -32,6 +32,16 @@ export const NOVA = {
   deco: 'NovaDeco',
   /** Theme, units, print setup and paper colour of a page (JSON, on its sheet). */
   page: 'NovaPage',
+  /** The row of the page's data a shape shows (JSON). */
+  row: 'NovaRow',
+  /** A connector drawn from the data of the page. */
+  linked: 'NovaLinked',
+  /** A mark of a data graphic: drawn for Visio, worked out again by Nova. */
+  mark: 'NovaMark',
+  /** The colour a data graphic gave a shape, and its own (JSON). */
+  paint: 'NovaPaint',
+  /** The rules of the check left aside on this thing (JSON). */
+  ignored: 'NovaIgnored',
   /** The data of the shape is shown under it. */
   showData: 'NovaShowData',
   /** Properties of a container or pool (JSON). */

@@ -1,5 +1,6 @@
 import { descendantsOf, settleContainers } from './container';
 import { boundsOf, unionRects, type Rect } from './geometry';
+import { graphicsOf } from './graphics';
 import { topGroupId, groupMembers } from './groups';
 import { isGlued, type Page } from './model';
 
@@ -46,6 +47,7 @@ function graphOf(page: Page, ids?: string[]): { nodes: Node[]; edges: [string, s
     return cur.id;
   };
   const nodes = new Map<string, Node>();
+  const graphics = graphicsOf(page);
   for (const s of page.shapes) {
     const top = byId.get(root(s.id))!;
     const g = topGroupId(page, top);
@@ -60,7 +62,8 @@ function graphOf(page: Page, ids?: string[]): { nodes: Node[]; edges: [string, s
     if (n.id.startsWith('g:')) for (const m of groupMembers(page, n.id.slice(2))) ms.add(m.id);
     for (const m of [...ms]) if (byId.get(m)?.container) for (const d of descendantsOf(page, m)) ms.add(d.id);
     n.members = [...ms];
-    n.rect = unionRects(n.members.map((m) => boundsOf(byId.get(m)!)))!;
+    // the data graphics beside a shape take room too
+    n.rect = unionRects(n.members.flatMap((m) => [byId.get(m)!, ...(graphics.get(m)?.marks ?? [])].map(boundsOf)))!;
   }
   let list = [...nodes.values()];
   if (wanted) list = list.filter((n) => n.members.some((m) => wanted.has(m)));

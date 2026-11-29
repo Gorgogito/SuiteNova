@@ -191,8 +191,10 @@ export interface Shape {
   group?: string;
   /** The quick style its colours come from. */
   quick?: QuickStyle;
-  /** Part of a drawn background, border or title (what choosing another replaces). */
-  deco?: 'background' | 'border' | 'title';
+  /** Part of a drawn background, border or title (what choosing another replaces), or of a legend or a report put on the page: not a shape of the diagram to count or check. */
+  deco?: 'background' | 'border' | 'title' | 'legend' | 'report';
+  /** The row of the page's data link this shape shows (its identifier). */
+  row?: string;
   /** Present on containers and pools. */
   container?: ContainerProps;
   /** The container (or pool) this shape is inside, and its lane when that is a pool. */
@@ -222,6 +224,59 @@ export interface Connector {
   bends?: { x: number; y: number }[];
   /** How far the label was dragged from the middle of the line. */
   labelOffset?: { x: number; y: number };
+  /** Drawn from the data of the page: updating from the data may remove it. */
+  linked?: boolean;
+}
+
+/** What a page drawn from a table is: an organization chart, a flowchart, loose shapes, or data put on shapes that were there. */
+export type DataKind = 'org' | 'flow' | 'shapes' | 'attach';
+
+/** The file a page takes its data from and which of its columns play a part. */
+export interface DataLink {
+  /** Name of the file, without folders. */
+  file: string;
+  sheet?: string;
+  kind: DataKind;
+  /** The column that names each row. */
+  key: string;
+  /** The column shown in the shape, and a second line under it. */
+  text?: string;
+  title?: string;
+  /** org: who each row depends on. */
+  parent?: string;
+  /** flow: the rows that follow, the label of those lines, and who does each step. */
+  next?: string;
+  label?: string;
+  lane?: string;
+  /** The column that says which shape each row is. */
+  type?: string;
+  /** shapes: the stencil of the rows that do not say. */
+  stencil?: string;
+  /** attach: the data field of a shape compared with the key; its text when none. */
+  match?: string;
+  /** The columns the file had the last time. */
+  columns?: string[];
+  /** When it was last read (ISO). */
+  updated: string;
+}
+
+/** One way of showing a data field on the drawing. */
+export interface DataGraphic {
+  id: string;
+  field: string;
+  /** A text, a bar or an icon beside each shape, or the shape painted by its value. */
+  kind: 'text' | 'bar' | 'icons' | 'color';
+  /** bar: the values of the empty and the full bar. */
+  min?: number;
+  max?: number;
+  /** icons and colours of numbers: where the middle band starts and ends. */
+  low?: number;
+  high?: number;
+  icons?: 'lights' | 'arrows' | 'checks';
+  /** Less is better. */
+  reverse?: boolean;
+  /** Only the value, without the name of the field. */
+  hideName?: boolean;
 }
 
 /** One message of a comment: the comment itself or a reply. */
@@ -283,6 +338,10 @@ export interface Page {
   /** Real units for each unit of paper (a plan at 1:100 has 100). */
   scale?: number;
   print?: PrintSetup;
+  dataLink?: DataLink;
+  graphics?: DataGraphic[];
+  /** Issues of the check left aside: the id of one, or `rule:*`. */
+  ignored?: string[];
 }
 
 export interface Diagram {

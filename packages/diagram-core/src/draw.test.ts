@@ -162,7 +162,7 @@ describe('the clipboard', () => {
     for (const bad of ['', 'hola', '{"format":"otro"}', '{"format":"nova-diagram-clip","shapes":[],"connectors":[]}', '{"format":"nova-diagram-clip","shapes":1}']) expect(readClip(bad), bad).toBeNull();
     // what a file could not hold does not get in through the clipboard either
     const evil = readClip(JSON.stringify({ format: 'nova-diagram-clip', shapes: [{ stencil: 'no-existe', w: 1e12, link: { url: 'javascript:alert(1)' }, style: { fill: 'url(x)' } }], connectors: [] }))!;
-    expect(evil.shapes[0]).toMatchObject({ stencil: 'rect', w: 20000, style: { fill: '#ffffff' } });
+    expect(evil.shapes[0]).toMatchObject({ stencil: 'rect', w: 1_000_000, style: { fill: '#ffffff' } });
     expect(evil.shapes[0]!.link).toBeUndefined();
   });
 });

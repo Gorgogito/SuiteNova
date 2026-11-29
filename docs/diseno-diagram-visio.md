@@ -261,3 +261,24 @@ la aplicación, `Templates.tsx` y `galleries.ts`.
   plantillas, en Visio real, y las 362 galerías del Visio instalado (se abren 359; las otras no dibujan nada).
 
 Sin probar: la aplicación de escritorio compilada y galerías de terceros.
+
+### Fase 8 (hecha, 2026-11-29): datos, comprobación y cierre
+En la biblioteca, `datalink.ts`, `graphics.ts`, `report.ts`, `validate.ts` y `values.ts`; en la aplicación,
+`data-read.ts`, `dlg-data.tsx`, `dlg-graphics.tsx`, `dlg-report.tsx` y `CheckPane.tsx`.
+
+- **Diagrama desde datos** (Excel o CSV): organigrama, flujo (con carriles) y una forma por fila; **actualizar** diciendo
+  antes lo que cambia; **vincular datos** a formas que ya están.
+- **Gráficos de datos** (texto, barra, iconos, color y leyenda), **informes** (a Excel, CSV o la página) y **comprobar
+  el diagrama** (18 reglas, con omitir y volver a avisar).
+- Los gráficos se calculan al dibujar, como formas sencillas: así SVG, PNG, impresión y Visio no necesitan saber de
+  ellos. En Visio se escriben como formas y colores, con notas para recomponerlos.
+- **Cambios de comportamiento:** pestaña nueva **Datos** (los datos de forma salen de «Contenido»); una página o un carril
+  puede medir hasta 1 000 000 px (antes 50 000 y 20 000), para los dibujos de tablas grandes.
+- Fallos encontrados al revisar y corregidos: copiar una forma vinculada duplicaba su fila; un archivo rechazado al
+  actualizar dejaba pulsar «Actualizar»; con 2000 formas los gráficos tardaban 3 s; los dibujos muy anchos se
+  recortaban al abrirlos; los gráficos tapaban formas y sus textos largos se partían.
+- **Cierre:** versión 0.0.17 e instaladores. **Pruebas:** 29 nuevas en la biblioteca, 10 de la aplicación,
+  `e2e-diagram-data.mjs` (9) y, en la aplicación compilada, `e2e-diagram-native.mjs` (6); ida y vuelta con Visio real.
+
+Sin probar: elegir archivos con las ventanas de Windows en la aplicación compilada, libros de Excel real e instalar los
+instaladores.

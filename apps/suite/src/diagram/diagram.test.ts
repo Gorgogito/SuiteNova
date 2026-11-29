@@ -13,6 +13,7 @@ import './messages-draw';
 import './messages-text';
 import './messages-look';
 import './messages-templates';
+import './messages-data';
 import '../themes/messages';
 import { diagramTabs } from './ribbonDef';
 

@@ -659,6 +659,7 @@ await check('mirror, pictures, links and shape data (panel, {{name}} in text, CS
   assert.equal(await ev(() => window.__novaDiagram.ctl.pageId), link.page, 'a page link goes to that page');
   await ev(() => { const c = window.__novaDiagram.ctl; c.goToPage(c.diagram.pages[0].id); c.setSelection([c.basePage.shapes[0].id]); });
   // data
+  await tab('Datos');
   await press('Datos de forma');
   const pane = page.locator('[data-testid=data-pane]');
   await pane.getByLabel('Nombre del dato nuevo').fill('Costo');

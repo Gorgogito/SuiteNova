@@ -1,8 +1,9 @@
 import { unionRects, type Rect } from './geometry';
-import type { Diagram, Font, Page } from './model';
+import type { Diagram, Font, Page, Shape } from './model';
 import { printablePage } from './layers';
 import { connectorRender, contentBounds, shapeRender, type DrawnGradient, type TextRun } from './render';
 import { fieldsOf, type FieldContext } from './fields';
+import { drawnShapes } from './graphics';
 import { backgroundChain } from './pages';
 import { printLayout } from './print';
 import { jumpPaths } from './route';
@@ -107,7 +108,7 @@ export function printDocument(d: Pick<Diagram, 'name' | 'pages'>, now: Date = ne
 /** The shapes and connectors of one page (a background, or the page itself). */
 function contentSvg(page: Page, fields: FieldContext | undefined, paper: string): string[] {
   const parts: string[] = [];
-  for (const s of page.shapes) {
+  const shape = (s: Shape) => {
     const r = shapeRender(s, fields);
     const g = [`transform="${r.transform}"`, r.opacity < 1 ? `opacity="${r.opacity}"` : '', r.shadow ? 'filter="url(#sh)"' : ''].filter(Boolean).join(' ');
     if (s.link?.url) parts.push(`<a href="${escXml(s.link.url)}"${s.link.tip ? ` xlink:title="${escXml(s.link.tip)}"` : ''}>`);
@@ -121,7 +122,9 @@ function contentSvg(page: Page, fields: FieldContext | undefined, paper: string)
     if (r.caption) parts.push(textSvg(r.caption));
     parts.push('</g>');
     if (s.link?.url) parts.push('</a>');
-  }
+  };
+  const drawn = drawnShapes(page);
+  drawn.shapes.forEach(shape);
   const hops = jumpPaths(page);
   for (const c of page.connectors) {
     const r = connectorRender(c, page, fields);
@@ -134,6 +137,7 @@ function contentSvg(page: Page, fields: FieldContext | undefined, paper: string)
     }
     parts.push('</g>');
   }
+  drawn.marks.forEach(shape);
   return parts;
 }
 

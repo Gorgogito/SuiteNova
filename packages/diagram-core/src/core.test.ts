@@ -289,7 +289,7 @@ describe('.novadiagram', () => {
     expect(pg.shapes.map((s) => s.stencil)).toEqual(['rect', 'rect']);
     expect(new Set(pg.shapes.map((s) => s.id)).size).toBe(2);
     expect(pg.shapes[0]!.w).toBe(1);
-    expect(pg.shapes[0]!.h).toBe(20000);
+    expect(pg.shapes[0]!.h).toBe(1_000_000);
     expect(pg.shapes[0]!.rot).toBe(5);
     expect(pg.shapes[0]!.style.fill).toBe('#ffffff');
     expect(pg.shapes[0]!.style.strokeWidth).toBe(40);
