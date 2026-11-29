@@ -11,6 +11,8 @@ import './messages-image';
 import './messages-comments';
 import './messages-draw';
 import './messages-text';
+import './messages-look';
+import '../themes/messages';
 import { diagramTabs } from './ribbonDef';
 
 function setup() {

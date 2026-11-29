@@ -226,3 +226,22 @@ En la biblioteca, `avoid.ts` (búsqueda de camino ortogonal), `route.ts` (tramos
 
 Sin probar: la aplicación de escritorio compilada, teclas muertas y métodos de entrada de otros idiomas en el editor
 nuevo, y pantallas táctiles.
+
+### Fase 6 (hecha, 2026-11-28): aspecto y página
+En la biblioteca, `look.ts` (temas y estilos rápidos, con `theme-core`), `fields.ts`, `pages.ts` (fondos, bordes y
+ajustar), `units.ts`, `print.ts` y `vsdx-page.ts`; en la aplicación, `LookControls.tsx` y `dlg-page.tsx`.
+
+- **Temas y estilos rápidos**, degradados y transparencia; **páginas de fondo** de verdad, con fondos y bordes con
+  título; **campos**; **unidades y escala**; **ajustar la página** e **imprimir en varias hojas**.
+- Una forma guarda sus colores y, si sigue un estilo rápido, cuál: así el tema los puede recalcular y todo lo demás
+  (SVG, Visio) no necesita saber de temas.
+- **Visio:** degradados (`FillGradient`), transparencia, `Background`/`BackPage`, campos, `PageScale`/`DrawingScale`
+  con sus unidades, celdas de impresión y sombra suave; temas y estilos como notas de Nova. Visio guarda las páginas
+  de fondo primero, omite el papel cuando es el de su impresora y pone sus unidades a lo que no las dice.
+- **Cambios de comportamiento:** un dibujo de Visio con fondo ya no lo mete en una capa «Fondo», sino que trae la
+  página de fondo; los degradados dejan de quedar de un color; en Visio las sombras salen suaves y no negras.
+- **Pruebas:** 23 nuevas en la biblioteca y `scripts/e2e-diagram-look.mjs` (9 comprobaciones); impresión en mosaico
+  comprobada con el PDF de Edge.
+
+Sin probar: la aplicación de escritorio compilada, impresoras reales y dibujos de Visio de terceros con temas,
+degradados o escalas.

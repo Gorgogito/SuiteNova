@@ -1,5 +1,8 @@
 import JSZip from 'jszip';
 import { layersOf } from './layers';
+import { fieldsOf } from './fields';
+import { printCells, scaleCells } from './vsdx-page';
+import { NOVA } from './vsdx-nova';
 import type { Diagram, Page } from './model';
 import { escXml } from './svg';
 import { attr, cell, inch, pageXml, pictureInfo, type PictureInfo } from './vsdx-write';
@@ -82,6 +85,26 @@ function layerSheet(page: Page): string {
   return `<Section N="Layer">${rows.join('')}</Section>`;
 }
 
+/** Size, scale, line jumps, printing and layers of a page, with the note of what Visio has no cell for. */
+function pageSheet(p: Page): string {
+  const scale = p.scale ?? 1;
+  const sc = scaleCells(p.units, scale);
+  const length = (name: string, px: number) => cell(name, inch(px, scale), undefined, sc.drawing[1]);
+  // the units are always noted: Visio gives its own to a drawing that does not say any
+  const mine = { units: p.units ?? 'px', ...(p.theme ? { theme: p.theme } : {}), ...(p.scale ? { scale: p.scale } : {}), ...(p.print ? { print: p.print } : {}), ...(p.background !== '#ffffff' ? { background: p.background } : {}) };
+  const note = `<Section N="User"><Row N="${NOVA.page}">${cell('Value', JSON.stringify(mine), undefined, 'STR')}</Row></Section>`;
+  return [
+    length('PageWidth', p.width),
+    length('PageHeight', p.height),
+    cell('PageScale', sc.page[0], undefined, sc.page[1]),
+    cell('DrawingScale', sc.drawing[0], undefined, sc.drawing[1]),
+    cell('LineJumpCode', p.jumps === false ? 0 : 1),
+    ...(p.print ? printCells(p.print).map(([n, v, u]) => cell(n, v, undefined, u)) : []),
+    note,
+    layerSheet(p),
+  ].join('');
+}
+
 export async function exportVsdx(d: Diagram): Promise<Uint8Array> {
   const zip = new JSZip();
   const mediaExts = new Set<PictureInfo['ext']>();
@@ -100,7 +123,10 @@ export async function exportVsdx(d: Diagram): Promise<Uint8Array> {
   zip.file(
     'visio/pages/pages.xml',
     `${HEAD}<Pages xmlns="${NS}" xmlns:r="${NS_R}" xml:space="preserve">${d.pages
-      .map((p, i) => `<Page ID="${i}" NameU="${attr(names[i]!)}" Name="${attr(names[i]!)}"><PageSheet>${cell('PageWidth', inch(p.width))}${cell('PageHeight', inch(p.height))}${cell('PageScale', 1)}${cell('DrawingScale', 1)}${cell('LineJumpCode', p.jumps === false ? 0 : 1)}${layerSheet(p)}</PageSheet><Rel r:id="rId${i + 1}"/></Page>`)
+      .map((p, i) => {
+        const back = p.backPage ? d.pages.findIndex((x) => x.id === p.backPage && x.isBackground) : -1;
+        return `<Page ID="${i}" NameU="${attr(names[i]!)}" Name="${attr(names[i]!)}"${p.isBackground ? ' Background="1"' : ''}${back >= 0 ? ` BackPage="${back}"` : ''}><PageSheet>${pageSheet(p)}</PageSheet><Rel r:id="rId${i + 1}"/></Page>`;
+      })
       .join('')}</Pages>`,
   );
   zip.file('visio/pages/_rels/pages.xml.rels', `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${d.pages.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page${i + 1}.xml"/>`).join('')}</Relationships>`);
@@ -111,6 +137,8 @@ export async function exportVsdx(d: Diagram): Promise<Uint8Array> {
     const rels: string[] = [];
     const written = pageXml(page, {
       pageNames,
+      // a background shows the number of the page it is behind; Visio works it out again for each
+      fields: fieldsOf(d, page.isBackground ? (d.pages.find((p) => p.backPage === page.id)?.id ?? page.id) : page.id),
       picture: (info) => {
         const name = `image${++mediaCount}.${info.ext}`;
         zip.file(`visio/media/${name}`, info.data);

@@ -26,6 +26,12 @@ export const NOVA = {
   /** A connector that goes around shapes, and the turns made by hand (JSON, with its ends). */
   avoid: 'NovaAvoid',
   bends: 'NovaBends',
+  /** The quick style of a shape with the colours it gave it (JSON). */
+  quick: 'NovaQuick',
+  /** The part of a drawn background, border or title. */
+  deco: 'NovaDeco',
+  /** Theme, units, print setup and paper colour of a page (JSON, on its sheet). */
+  page: 'NovaPage',
   /** The data of the shape is shown under it. */
   showData: 'NovaShowData',
   /** Properties of a container or pool (JSON). */

@@ -2,11 +2,12 @@ import { t, type CommandDef } from '@suitenova/core-ui';
 import { ocrCommands } from './commands-ocr';
 import '../ocr/messages';
 import { neighbor } from '@suitenova/comment-core';
-import { STENCILS, canChangeStencil, type Arrow, type Dash, type Routing } from '@suitenova/diagram-core';
+import { BACKGROUNDS, BORDERS, FIELDS, QUICK_COLORS, QUICK_KINDS, STENCILS, canChangeStencil, diagramThemes, type Arrow, type BackgroundKind, type BorderKind, type Dash, type Routing } from '@suitenova/diagram-core';
+import { COLOR_NAME, FIELD_LABEL, GRADIENTS, GRADIENT_LABEL, KIND_NAME, TRANSPARENCIES } from './LookControls';
 import type { DiagramCtl } from './ctl';
 import { resetPicture } from './pichost';
 
-export type DiagramDialog = 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
+export type DiagramDialog = 'printSetup' | 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
 
 export interface DiagramUI {
   ctl: DiagramCtl;
@@ -41,6 +42,9 @@ export const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 6];
 export const DASHES: [Dash, string][] = [['solid', 'Continua'], ['dash', 'Guiones'], ['dot', 'Puntos'], ['dashdot', 'Guion y punto']];
 export const ROUTINGS: [Routing, string][] = [['straight', 'Recto'], ['elbow', 'En ángulo'], ['curve', 'Curvo']];
 export const ARROWS: [Arrow, string][] = [['none', 'Sin flecha'], ['arrow', 'Flecha'], ['open', 'Flecha abierta'], ['diamond', 'Rombo'], ['diamondOpen', 'Rombo vacío'], ['oval', 'Círculo'], ['bar', 'Barra']];
+
+export const BACKGROUND_LABEL: Record<BackgroundKind, string> = { gradient: 'Fondo degradado', band: 'Fondo con bandas', corner: 'Fondo con círculos', stripes: 'Fondo con franjas' };
+export const BORDER_LABEL: Record<BorderKind, string> = { frame: 'Borde con fecha y número', title: 'Borde con título arriba', footer: 'Título al pie' };
 
 export function diagramCommands(ui: DiagramUI): CommandDef[] {
   const c = ui.ctl;
@@ -129,6 +133,32 @@ export function diagramCommands(ui: DiagramUI): CommandDef[] {
   add({ id: 'diagram.connector.centerLabel', label: 'Centrar el rótulo', icon: 'alignCenter', description: 'Devuelve el texto del conector al medio de la línea.', enabled: () => lines().some((k) => k.labelOffset), run: () => c.centerLabel() });
   add({ id: 'diagram.page.jumps', label: 'Saltos de línea', icon: 'connector', description: 'Donde dos conectores se cruzan, el horizontal salta sobre el otro (en esta página).', checked: () => c.basePage.jumps !== false, run: () => c.toggleJumps() });
   add({ id: 'diagram.spelling', label: 'Ortografía…', icon: 'spell', shortcut: 'F7', description: 'Revisa la ortografía de las formas, las líneas y los carriles de todas las páginas.', run: () => { c.finishText(); ui.openDialog('spelling'); } });
+
+  // ---- themes, quick styles, shading
+  const themed = () => c.basePage.theme;
+  add({ id: 'diagram.theme.none', label: 'Sin tema', icon: 'palette', description: 'Quita el tema de la página: lo que solo seguía el tema vuelve a su formato de origen.', checked: () => !themed(), run: () => c.setTheme(null) });
+  diagramThemes().forEach((th, i) => add({ id: `diagram.theme.${i}`, label: th.name, icon: 'palette', description: 'Da los colores del tema a lo que no tiene formato propio y vuelve a calcular los estilos rápidos.', checked: () => themed()?.name === th.name, run: () => c.setTheme(th) }));
+  add({ id: 'diagram.theme.everywhere', label: 'Aplicar el tema a todas las páginas', icon: 'palette', run: () => c.themeEverywhere() });
+  for (const font of FONT_NAMES) add({ id: `diagram.themefont.${font}`, label: font, icon: 'text', enabled: () => !!themed(), checked: () => themed()?.font === font, run: () => c.setThemeFont(font) });
+  for (const kind of QUICK_KINDS) {
+    for (const color of QUICK_COLORS) {
+      add({ id: `diagram.quick.${kind}.${color}`, get label() { return `${t(KIND_NAME[kind])}, ${t(COLOR_NAME[color])}`; }, icon: 'quickStyles', enabled: hasShapes, checked: () => { const q = c.selectedShapes()[0]?.quick; return q?.kind === kind && q.color === color; }, run: () => c.applyQuick({ color, kind }) });
+    }
+  }
+  for (const k of GRADIENTS) add({ id: `diagram.gradient.${k}`, label: GRADIENT_LABEL[k], icon: 'fillColor', enabled: hasShapes, run: () => c.setGradient(k) });
+  for (const n of TRANSPARENCIES) add({ id: `diagram.transparency.${n}`, get label() { return t('Transparencia: {n} %', { n }); }, icon: 'fillColor', enabled: hasShapes, checked: () => { const s = c.selectedShapes()[0]; return !!s && Math.round((1 - s.style.opacity) * 100) === n; }, run: () => c.setOpacity(1 - n / 100) });
+
+  // ---- pages: backgrounds, borders, fit, fields
+  const front = () => !c.basePage.isBackground;
+  const decorated = (d: 'background' | 'border') => front() && !!c.diagram.pages.find((p) => p.id === c.basePage.backPage)?.shapes.some((s) => (d === 'background' ? s.deco === 'background' : s.deco === 'border' || s.deco === 'title'));
+  add({ id: 'diagram.background.none', label: 'Sin fondo dibujado', icon: 'image', enabled: () => decorated('background'), run: () => c.setBackdrop(null) });
+  for (const k of BACKGROUNDS) add({ id: `diagram.background.${k}`, label: BACKGROUND_LABEL[k], icon: 'image', description: 'Pone el dibujo en la página de fondo de esta página (la crea si no tiene).', enabled: front, run: () => c.setBackdrop(k) });
+  add({ id: 'diagram.background.everywhere', label: 'Usar este fondo en todas las páginas', icon: 'image', enabled: () => front() && !!c.basePage.backPage, run: () => c.backgroundEverywhere() });
+  add({ id: 'diagram.border.none', label: 'Sin borde ni título', icon: 'guides', enabled: () => decorated('border'), run: () => c.setBorder(null) });
+  for (const k of BORDERS) add({ id: `diagram.border.${k}`, label: BORDER_LABEL[k], icon: 'guides', description: 'Pone un borde con campos en la página de fondo de esta página (la crea si no tiene).', enabled: front, run: () => c.setBorder(k) });
+  add({ id: 'diagram.page.fit', label: 'Ajustar la página al dibujo', icon: 'fitPage', description: 'Cambia el tamaño de la página al de su dibujo, con un margen.', enabled: () => c.basePage.shapes.length + c.basePage.connectors.length > 0, run: () => c.fitPageToDrawing() });
+  for (const f of FIELDS) add({ id: `diagram.field.${f}`, get label() { return t('Insertar campo: {name}', { name: t(FIELD_LABEL[f]) }); }, icon: 'field', run: () => c.insertField(f) });
+  add({ id: 'diagram.print.setup', label: 'Configurar impresión…', icon: 'settings', description: 'Papel, orientación, escala o número de hojas y márgenes de esta página.', run: () => { c.finishText(); ui.openDialog('printSetup'); } });
 
   // ---- shape and line
   add({ id: 'diagram.shadow', label: 'Sombra', icon: 'shadow', enabled: hasShapes, checked: () => !!c.selectedShapes()[0]?.style.shadow, run: () => c.setStyle({ shadow: !c.selectedShapes()[0]?.style.shadow }) });

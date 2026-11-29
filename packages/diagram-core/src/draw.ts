@@ -323,11 +323,13 @@ export interface Look {
   style?: Style;
   line: Pick<Style, 'stroke' | 'strokeWidth' | 'dash'>;
   font: Font;
+  /** The quick style of the shape copied. */
+  quick?: Shape['quick'];
 }
 
 export function lookOf(page: Page, id: string): Look | null {
   const s = page.shapes.find((x) => x.id === id);
-  if (s) return { from: 'shape', style: { ...s.style }, line: { stroke: s.style.stroke, strokeWidth: s.style.strokeWidth, dash: s.style.dash }, font: { ...s.font } };
+  if (s) return { from: 'shape', ...(s.quick ? { quick: s.quick } : {}), style: { ...s.style }, line: { stroke: s.style.stroke, strokeWidth: s.style.strokeWidth, dash: s.style.dash }, font: { ...s.font } };
   const c = page.connectors.find((x) => x.id === id);
   return c ? { from: 'connector', line: { stroke: c.stroke, strokeWidth: c.strokeWidth, dash: c.dash }, font: { ...c.font } } : null;
 }
@@ -340,6 +342,7 @@ export function applyLook(page: Page, shapeIds: string[], connectorIds: string[]
     font: look.from === 'shape' ? { ...look.font } : { ...look.font, align: s.font.align, valign: s.font.valign },
     // the whole text takes the font copied
     spans: undefined,
+    quick: look.from === 'shape' ? look.quick : undefined,
   }));
   return updateConnectors(next, connectorIds, (c) => ({
     stroke: look.line.stroke === 'none' ? c.stroke : look.line.stroke,

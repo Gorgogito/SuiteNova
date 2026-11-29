@@ -125,7 +125,7 @@ describe('geometry', () => {
 
 describe('text', () => {
   it('keeps the formatting most of the characters use, and counts the formats', () => {
-    expect(flattenText('<Text><cp IX="0"/><pp IX="1"/>Re<cp IX="1"/> y &amp; mucho <fld IX="0">más</fld></Text>')).toBe('<Text cp="1" runs="2" map="0:0,2:1" pmap="0:1">Re y &amp; mucho más</Text>');
+    expect(flattenText('<Text><cp IX="0"/><pp IX="1"/>Re<cp IX="1"/> y &amp; mucho <fld IX="0">más</fld></Text>')).toBe('<Text cp="1" runs="2" map="0:0,2:1" pmap="0:1" fmap="13:16:0">Re y &amp; mucho más</Text>');
   });
 });
 
@@ -292,19 +292,44 @@ describe('what shapes carry', () => {
     expect(parseDiagram(serializeDiagram(diagram)).warnings).toEqual([]);
   });
 
-  it('puts the background page behind, on a locked layer', async () => {
+  it('keeps background pages as such, each drawn behind the pages that use it', async () => {
     const { diagram, warnings } = await read({
       pages: [
         { name: 'Fondo', attrs: 'Background="1"', shapes: `<Shape ID="1">${box(5, 7, 8, 1)}${rect(8, 1)}<Text>Título</Text></Shape>` },
         { name: 'Hoja', attrs: 'BackPage="0"', shapes: `<Shape ID="1">${box(2, 2, 1, 1)}${rect(1, 1)}<Text>Delante</Text></Shape>` },
+        // a background cannot be behind itself
+        { name: 'Bucle', attrs: 'Background="1" BackPage="2"', shapes: '' },
       ],
     });
-    expect(diagram.pages.map((p) => p.name)).toEqual(['Hoja']);
+    // the backgrounds go last, as in the tabs of Visio
+    const [front, back, loop] = diagram.pages;
+    expect([front!.isBackground, back!.isBackground, loop!.isBackground]).toEqual([undefined, true, true]);
+    expect(front!.backPage).toBe(back!.id);
+    expect(loop!.backPage).toBeUndefined();
+    expect(front!.shapes.map((s) => s.text)).toEqual(['Delante']);
+    expect(back!.shapes.map((s) => s.text)).toEqual(['Título']);
+    expect(warnings).toEqual([]);
+  });
+
+  it('turns the fields of Visio about the page into fields of Nova, keeping the formats where they were', async () => {
+    const rows = ['PAGENUMBER()', 'PAGECOUNT()', 'NOW()', 'NOW()', 'USER.x'].map((f, i) => `<Row IX="${i}"><Cell N="Value" V="9" F="${f}"/><Cell N="Format" V="${i === 3 ? 'HH:mm' : 'dd/MM/yyyy'}"/></Row>`).join('');
+    const p = await one(`<Shape ID="1">${box(3, 3, 4, 2)}${rect(4, 2)}${section('Character', { '0': { Size: 0.125 }, '1': { Size: 0.125, Style: 1 } })}<Section N="Field">${rows}</Section><Text>Hoja <fld IX="0">1</fld> de <fld IX="1">12</fld>, <fld IX="2">28/11/2026</fld> <fld IX="3">09:00</fld> <cp IX="1"/>por <fld IX="4">alguien</fld></Text></Shape>`);
+    const s = p.shapes[0]!;
+    expect(s.text).toBe('Hoja {{página}} de {{páginas}}, {{fecha}} {{hora}} por alguien');
+    expect(s.spans).toEqual([{ from: s.text.indexOf('por'), to: s.text.length, bold: true }]);
+  });
+
+  it('reads shadings of two colours, transparent shapes, units, scale, printing and theme', async () => {
+    const grad = `${cells({ FillGradientEnabled: 1, FillGradientDir: 0, FillGradientAngle: Math.PI / 4 })}<Section N="FillGradient"><Row IX="0"><Cell N="GradientStopColor" V="#ff0000"/><Cell N="GradientStopPosition" V="0"/></Row><Row IX="1"><Cell N="GradientStopColor" V="#0000ff"/><Cell N="GradientStopPosition" V="1"/></Row></Section>`;
+    const sheet = '<Cell N="PageScale" V="0.3937007874015748" U="CM"/><Cell N="DrawingScale" V="39.37007874015748" U="M"/><Cell N="OnPage" V="1"/><Cell N="PagesX" V="2"/><Cell N="PrintPageOrientation" V="2"/><Cell N="PaperKind" V="8"/>';
+    const { diagram, warnings } = await read({ pages: [{ name: 'Plano', sheet, shapes: `<Shape ID="1">${box(100, 100, 200, 100)}${rect(200, 100)}${grad}</Shape><Shape ID="2">${box(400, 100, 100, 100)}${rect(100, 100)}${cells({ FillForegnd: '#ff8000', FillForegndTrans: 0.4, LineColorTrans: 0.4 })}</Shape>` }] });
     const p = diagram.pages[0]!;
-    expect(p.shapes.map((s) => s.text)).toEqual(['Título', 'Delante']);
-    expect(p.layers!.map((l) => [l.name, l.locked])).toEqual([['Capa 1', false], ['Fondo', true]]);
-    expect(byText(p, 'Título').layer).toBe(p.layers![1]!.id);
-    expect(warnings.join(' ')).toMatch(/fondo/);
+    expect(p.shapes[0]!.style).toMatchObject({ fill: '#ff0000', gradient: { color: '#0000ff', angle: 45 } });
+    expect(p.shapes[1]!.style).toMatchObject({ fill: '#ff8000', opacity: 0.6 });
+    expect(p.units).toBe('m');
+    expect(p.scale).toBe(100);
+    expect(p.print).toMatchObject({ paper: 'A3', landscape: true, mode: 'fit', across: 2, down: 1 });
+    expect(warnings).toEqual([]);
   });
 
   it('brings pictures, and marks the place of those it cannot show', async () => {

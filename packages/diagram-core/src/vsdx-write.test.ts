@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { XMLValidator } from 'fast-xml-parser';
 import { describe, expect, it } from 'vitest';
 import {
-  addConnector, addShape, exportVsdx, groupShapes, importVsdx, newConnector, newDiagram, newPage, parseDiagram, serializeDiagram, setShapeImage, settleContainers,
+  addConnector, addShape, applyBackground, applyBorder, applyQuickStyle, diagramThemes, exportVsdx, groupShapes, importVsdx, newConnector, newDiagram, newPage, parseDiagram, serializeDiagram, setPageTheme, setShapeImage, settleContainers, styleShapes, updateShapes,
   type Diagram, type Page, type Shape,
 } from './index';
 
@@ -98,6 +98,57 @@ async function expectSame(d: Diagram) {
   diagram.pages.forEach((p, i) => expect(plain(p)).toEqual(plain(d.pages[i]!)));
   return diagram;
 }
+
+describe('appearance and pages', () => {
+  const theme = diagramThemes()[1]!;
+  const base = builder('Hoja')
+    .do((p) => setPageTheme(p, theme))
+    .put('temado', 'process', 150, 150)
+    .put('degradado', 'rect', 400, 150)
+    .put('claro', 'rect', 150, 350)
+    .put('campos', 'rect', 400, 350, { w: 280, h: 80 })
+    .do((p) => applyQuickStyle(p, [p.shapes[1]!.id], { color: 'accent3', kind: 'gradient' }))
+    .do((p) => styleShapes(p, [p.shapes[2]!.id], { fill: '#ff8000', gradient: { color: '#ffffff', angle: 0, radial: true }, opacity: 0.6 }))
+    .do((p) => updateShapes(p, [p.shapes[3]!.id], { text: '{{página}} de {{páginas}} · {{nombre de página}} · {{fecha}} {{hora}} · {{Page}}' }));
+  const page: Page = { ...base.page, units: 'm', scale: 50, background: '#f7f7f7', print: { paper: 'A3', landscape: true, mode: 'fit', scale: 100, across: 2, down: 1, margin: 20 } };
+  let d = applyBorder(applyBackground(diagramOf(page), page.id, 'band'), page.id, 'title');
+
+  it('says them to Visio in its own terms', async () => {
+    const { page: xml, pages } = await written(d);
+    expect(pages).toContain('Background="1"');
+    expect(pages).toContain('BackPage="1"');
+    const scale = /<Cell N="DrawingScale" V="([^"]*)" U="M"\/>/.exec(pages)!;
+    expect(Number(scale[1])).toBeCloseTo((96 / 2.54 / 96) * 50, 6);
+    expect(pages).toContain('<Cell N="PaperKind" V="8"/>');
+    expect(xml).toContain('<Cell N="FillGradientEnabled" V="1"/>');
+    expect(xml).toContain('<Cell N="FillForegndTrans" V="0.4"/>');
+    for (const f of ['PAGENUMBER()', 'PAGECOUNT()', 'PAGENAME()', 'NOW()']) expect(xml).toContain(`F="${f}"`);
+    // the drawing is fifty times the paper; the letters are not
+    const first = sheetWith(xml, 'temado');
+    expect(Number(cellOf(first, 'Width')![1])).toBeCloseTo((page.shapes[0]!.w / 96) * 50, 3);
+    expect(Number(/<Cell N="Size" V="([^"]*)"/.exec(first)![1])).toBeCloseTo(13 / 96, 5);
+  });
+
+  it('brings them back', async () => {
+    const back = await expectSame(d);
+    const [front, behind] = back.pages;
+    expect(front).toMatchObject({ theme, units: 'm', scale: 50, background: '#f7f7f7', print: page.print, width: page.width, height: page.height });
+    expect(behind!.isBackground).toBe(true);
+    expect(front!.backPage).toBe(behind!.id);
+    expect(behind!.shapes.map((s) => s.deco)).toEqual(['background', 'background', 'border', 'title', 'title']);
+  });
+
+  it('keeps a paper of the size of the page, and drops a quick style changed in Visio', async () => {
+    d = { ...d, pages: [{ ...d.pages[0]!, scale: undefined, units: undefined, print: { paper: 'page', landscape: false, mode: 'scale', scale: 100, across: 1, down: 1, margin: 0 } }, d.pages[1]!] };
+    const { diagram } = await readAfter(d, (x) => x.replace(sheetWith(x, 'temado'), sheetWith(x, 'temado').replace(/<Cell N="FillForegnd" V="[^"]*"/, '<Cell N="FillForegnd" V="#123456"')));
+    const p = diagram.pages[0]!;
+    expect(p.print).toEqual(d.pages[0]!.print);
+    expect(p.units).toBeUndefined();
+    const changed = p.shapes.find((s) => s.text === 'temado')!;
+    expect(changed.style.fill).toBe('#123456');
+    expect(changed.quick).toBeUndefined();
+  });
+});
 
 describe('connectors', () => {
   const b = builder()

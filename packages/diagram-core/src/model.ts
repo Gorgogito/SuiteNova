@@ -13,6 +13,49 @@ export interface Style {
   /** 0–1. */
   opacity: number;
   shadow: boolean;
+  /** The fill shades from `fill` to another colour. */
+  gradient?: Gradient;
+}
+
+export interface Gradient {
+  color: string;
+  /** Degrees, clockwise: 0 goes left to right, 90 top to bottom. */
+  angle: number;
+  /** From the middle outwards. */
+  radial?: boolean;
+}
+
+export type QuickColor = 'dk1' | 'accent1' | 'accent2' | 'accent3' | 'accent4' | 'accent5' | 'accent6';
+export type QuickKind = 'outline' | 'subtle' | 'gradient' | 'filled' | 'intense';
+/** A quick style: a colour of the theme and a way of using it. */
+export interface QuickStyle {
+  color: QuickColor;
+  kind: QuickKind;
+}
+
+/** The colours and the font that the quick styles of a page are made of. */
+export interface PageTheme {
+  name: string;
+  colors: Record<QuickColor | 'lt1' | 'dk2' | 'lt2', string>;
+  font: string;
+}
+
+/** Units a page shows its measures in. */
+export type Unit = 'px' | 'mm' | 'cm' | 'in' | 'm' | 'ft';
+
+/** How a page goes onto paper. */
+export interface PrintSetup {
+  /** `page`: paper of the size of the page. */
+  paper: string;
+  landscape: boolean;
+  /** At a scale (taking the sheets it needs) or fitted into a number of sheets. */
+  mode: 'scale' | 'fit';
+  /** Percent. */
+  scale: number;
+  across: number;
+  down: number;
+  /** Pixels left around each sheet. */
+  margin: number;
 }
 
 export interface Font {
@@ -146,6 +189,10 @@ export interface Shape {
   showData?: boolean;
   layer?: string;
   group?: string;
+  /** The quick style its colours come from. */
+  quick?: QuickStyle;
+  /** Part of a drawn background, border or title (what choosing another replaces). */
+  deco?: 'background' | 'border' | 'title';
   /** Present on containers and pools. */
   container?: ContainerProps;
   /** The container (or pool) this shape is inside, and its lane when that is a pool. */
@@ -226,6 +273,16 @@ export interface Page {
   guides?: Guide[];
   /** Where connectors cross, the level one hops over the other; only `false` turns it off. */
   jumps?: boolean;
+  theme?: PageTheme;
+  /** A page drawn behind others: not printed nor numbered by itself. */
+  isBackground?: boolean;
+  /** The background page drawn behind this one. */
+  backPage?: string;
+  /** Units of the rulers and measures (pixels when none). */
+  units?: Unit;
+  /** Real units for each unit of paper (a plan at 1:100 has 100). */
+  scale?: number;
+  print?: PrintSetup;
 }
 
 export interface Diagram {

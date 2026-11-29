@@ -1,9 +1,9 @@
 import { t } from '@suitenova/core-ui';
-import { isGlued, updateConnectors, type Connector } from '@suitenova/diagram-core';
+import { fromUnit, isGlued, showUnit, toUnit, unitOf, updateConnectors, type Connector } from '@suitenova/diagram-core';
 import { useState, useSyncExternalStore } from 'react';
 import type { Box, DiagramCtl } from './ctl';
 
-const round = (v: number) => Math.round(v * 100) / 100;
+const round = (v: number) => Math.round(v * 1000) / 1000;
 
 /** A number that is applied when Enter is pressed or the field is left; what is not a number goes back. */
 function NumberField({ id, label, value, disabled, onSet }: { id: string; label: string; value: number | null; disabled?: boolean; onSet: (v: number) => void }) {
@@ -43,7 +43,11 @@ export function SizePane({ ctl }: { ctl: DiagramCtl }) {
   const ids = shapes.map((s) => s.id);
   const frozen = shapes.length > 0 && shapes.every((s) => ctl.isFrozen(s));
   const common = (f: (s: (typeof shapes)[number]) => number) => (shapes.every((s) => round(f(s)) === round(f(shapes[0]!))) ? f(shapes[0]!) : null);
+  const page = ctl.basePage;
+  // measures are shown and typed in the units of the page
+  const inUnits = (v: number | null) => (v === null ? null : toUnit(page, v));
   const set = (patch: Partial<Box>) => ctl.setBox(ids, patch);
+  const px = (v: number) => fromUnit(page, v);
   const end = (c: Connector, which: 'from' | 'to', axis: 'x' | 'y', v: number) => {
     const e = c[which];
     if (!isGlued(e)) ctl.edit((p) => updateConnectors(p, [c.id], { [which]: { ...e, [axis]: v } }));
@@ -59,12 +63,12 @@ export function SizePane({ ctl }: { ctl: DiagramCtl }) {
         <div className="dg-numbers" key={ids.join()}>
           {shapes.length === 1 && (
             <>
-              <NumberField id="dg-cx" label={t('X (centro)')} value={shapes[0]!.x + shapes[0]!.w / 2} disabled={frozen} onSet={(cx) => set({ cx })} />
-              <NumberField id="dg-cy" label={t('Y (centro)')} value={shapes[0]!.y + shapes[0]!.h / 2} disabled={frozen} onSet={(cy) => set({ cy })} />
+              <NumberField id="dg-cx" label={t('X (centro)')} value={inUnits(shapes[0]!.x + shapes[0]!.w / 2)} disabled={frozen} onSet={(cx) => set({ cx: px(cx) })} />
+              <NumberField id="dg-cy" label={t('Y (centro)')} value={inUnits(shapes[0]!.y + shapes[0]!.h / 2)} disabled={frozen} onSet={(cy) => set({ cy: px(cy) })} />
             </>
           )}
-          <NumberField id="dg-w" label={t('Ancho')} value={common((s) => s.w)} disabled={frozen} onSet={(w) => set({ w })} />
-          <NumberField id="dg-h" label={t('Alto')} value={common((s) => s.h)} disabled={frozen} onSet={(h) => set({ h })} />
+          <NumberField id="dg-w" label={t('Ancho')} value={inUnits(common((s) => s.w))} disabled={frozen} onSet={(w) => set({ w: px(w) })} />
+          <NumberField id="dg-h" label={t('Alto')} value={inUnits(common((s) => s.h))} disabled={frozen} onSet={(h) => set({ h: px(h) })} />
           <NumberField id="dg-rot" label={t('Ángulo (grados)')} value={common((s) => s.rot)} disabled={frozen} onSet={(rot) => set({ rot })} />
         </div>
       )}
@@ -83,14 +87,18 @@ export function SizePane({ ctl }: { ctl: DiagramCtl }) {
             }
             return (
               <div key={which} style={{ display: 'contents' }}>
-                <NumberField id={`dg-${which}-x`} label={`${name} X`} value={e.x} onSet={(v) => end(line, which, 'x', v)} />
-                <NumberField id={`dg-${which}-y`} label={`${name} Y`} value={e.y} onSet={(v) => end(line, which, 'y', v)} />
+                <NumberField id={`dg-${which}-x`} label={`${name} X`} value={inUnits(e.x)} onSet={(v) => end(line, which, 'x', px(v))} />
+                <NumberField id={`dg-${which}-y`} label={`${name} Y`} value={inUnits(e.y)} onSet={(v) => end(line, which, 'y', px(v))} />
               </div>
             );
           })}
         </div>
       )}
-      <p className="dg-side__note">{t('Medidas en píxeles (96 por pulgada), desde la esquina superior izquierda de la página.')}</p>
+      <p className="dg-side__note">
+        {unitOf(page) === 'px' && !page.scale
+          ? t('Medidas en píxeles (96 por pulgada), desde la esquina superior izquierda de la página.')
+          : t('Medidas en {u}{s}, desde la esquina superior izquierda de la página. 1 {u} son {p} px de la página.', { u: unitOf(page), s: page.scale ? t(' a escala 1 : {n}', { n: page.scale }) : '', p: showUnit({}, fromUnit(page, 1)) })}
+      </p>
     </aside>
   );
 }

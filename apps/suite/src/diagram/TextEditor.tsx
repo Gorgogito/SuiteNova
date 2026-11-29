@@ -85,6 +85,11 @@ export function TextEditor({ ctl, id, rich, initial, font, style, scale, onLeave
     });
     view.current = v;
     if (seed !== null) report(v);
+    ctl.editorInsert = (text) => {
+      readSelection(v);
+      v.dispatch(v.state.tr.insertText(text));
+      v.focus();
+    };
     if (rich) {
       ctl.textEditor = {
         format: (patch) => {
@@ -127,6 +132,7 @@ export function TextEditor({ ctl, id, rich, initial, font, style, scale, onLeave
       const had = v.hasFocus();
       typing.done();
       ctl.textEditor = null;
+      ctl.editorInsert = null;
       view.current = null;
       v.destroy();
       if (had) leave.current();

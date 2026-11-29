@@ -16,6 +16,8 @@ import { DiagramRuntime } from './macros';
 import { recordChange } from './recorder';
 import type { TextStyle, Written } from './text-pm';
 import { rewrite, type Place } from './places';
+import { applyBackground, applyBorder, applyQuickStyle, backgroundChain, backgroundEverywhere, blend, diagramThemes, fieldsOf, fitPage, setBackPage, setBackground, setPageTheme, type BackgroundKind, type BorderKind, type FieldContext, type PageTheme, type PrintSetup, type QuickStyle } from '@suitenova/diagram-core';
+import type { GradientKind } from './LookControls';
 import { DiagramImageOcr } from './ocr-images';
 
 const MAX_UNDO = 100;
@@ -773,6 +775,122 @@ export class DiagramCtl {
       return q;
     });
   }
+  // ---------- appearance and pages
+
+  /** What the fields on the page on screen show. */
+  fields(): FieldContext {
+    return fieldsOf(this.diagram, this.pageId, new Date(), (this.fileName ?? this.diagram.name).replace(/\.[^.]+$/, ''));
+  }
+  /** What goes with a page when it is drawn elsewhere: the pages behind it and its fields. */
+  svgOptions(page: Page = this.basePage): { backgrounds: Page[]; fields: FieldContext } {
+    return { backgrounds: backgroundChain(this.diagram, page), fields: this.fields() };
+  }
+
+  setTheme(theme: PageTheme | null): void {
+    this.edit((p) => setPageTheme(p, theme && { ...theme, font: p.theme?.font ?? theme.font }));
+  }
+  setThemeFont(family: string): void {
+    this.edit((p) => (p.theme ? setPageTheme(p, { ...p.theme, font: family }) : p));
+  }
+  /** The theme of this page, or none, on every page. */
+  themeEverywhere(): void {
+    const theme = this.basePage.theme ?? null;
+    this.commit({ ...this.diagram, pages: this.diagram.pages.map((p) => settleContainers(setPageTheme(p, theme))) });
+  }
+  applyQuick(q: QuickStyle): void {
+    if (this.selShapes.length) this.edit((p) => applyQuickStyle(p, this.selShapes, q));
+  }
+  setGradient(kind: GradientKind): void {
+    if (!this.selShapes.length) return;
+    this.edit((p) => {
+      let q = p;
+      for (const s of p.shapes) {
+        if (!this.selShapes.includes(s.id) || s.locked) continue;
+        if (kind === 'none') {
+          if (s.style.gradient) q = styleShapes(q, [s.id], { gradient: undefined });
+          continue;
+        }
+        const fill = s.style.fill === 'none' ? '#ffffff' : s.style.fill;
+        // towards white, or from white towards a colour of the theme
+        const pale = blend(fill, '#ffffff', 0.7);
+        const other = s.style.gradient?.color ?? (blend(fill, '#ffffff', 0.5) === '#ffffff' || fill === '#ffffff' ? blend((p.theme ?? diagramThemes()[0]!).colors.accent1, '#ffffff', 0.5) : pale);
+        q = styleShapes(q, [s.id], { fill, gradient: { color: other, angle: kind === 'down' ? 90 : kind === 'diagonal' ? 45 : 0, ...(kind === 'radial' ? { radial: true } : {}) } });
+      }
+      return q;
+    });
+  }
+  setGradientColor(color: string): void {
+    this.edit((p) => {
+      let q = p;
+      for (const s of p.shapes) if (this.selShapes.includes(s.id) && !s.locked && s.style.gradient) q = styleShapes(q, [s.id], { gradient: { ...s.style.gradient, color } });
+      return q;
+    });
+  }
+  setOpacity(opacity: number): void {
+    if (this.selShapes.length) this.edit((p) => styleShapes(p, this.selShapes, { opacity }));
+  }
+  private backdrop(next: (d: Diagram) => Diagram): void {
+    this.finishText();
+    if (this.basePage.isBackground) return this.say('Esta página es un fondo: elige una de las demás.');
+    this.commit(next(this.diagram));
+  }
+  setBackdrop(kind: BackgroundKind | null): void {
+    this.backdrop((d) => applyBackground(d, this.pageId, kind));
+  }
+  setBorder(kind: BorderKind | null): void {
+    this.backdrop((d) => applyBorder(d, this.pageId, kind));
+  }
+  backgroundEverywhere(): void {
+    this.backdrop((d) => backgroundEverywhere(d, this.pageId));
+  }
+  fitPageToDrawing(): void {
+    this.edit((p) => fitPage(p));
+  }
+  /** Size, units and background of the page, in one step; says why when it cannot. */
+  setupPage(patch: Partial<Page>, back: { back: string | null; isBackground: boolean }): string | null {
+    let d = updatePage(this.diagram, this.pageId, (p) => {
+      const next = { ...p, ...patch };
+      if (patch.units === undefined && 'units' in patch) delete next.units;
+      if (patch.scale === undefined && 'scale' in patch) delete next.scale;
+      return settleContainers(next);
+    });
+    if (back.isBackground !== !!this.basePage.isBackground) {
+      const after = setBackground(d, this.pageId, back.isBackground);
+      if (after === d) return 'El diagrama necesita al menos una página que no sea de fondo.';
+      d = after;
+    }
+    const now = d.pages.find((p) => p.id === this.pageId)!;
+    if ((now.backPage ?? null) !== back.back) {
+      const after = setBackPage(d, this.pageId, back.back);
+      if (after === d) return 'Esa página no puede ir detrás: quedarían una detrás de otra en círculo.';
+      d = after;
+    }
+    this.commit(d);
+    return null;
+  }
+  setPrint(print: PrintSetup | undefined): void {
+    this.edit(({ print: _p, ...page }) => (print ? { ...page, print } : page));
+  }
+  /** A field of the page, where the text is being written, or after the text of what is selected. */
+  insertField(name: string): void {
+    const token = `{{${name}}}`;
+    if (this.editing && this.editorInsert) return this.editorInsert(token);
+    const add = (text: string) => (text ? `${text} ${token}` : token);
+    if (this.hasSelection) {
+      this.edit((p) => {
+        const q = updateShapes(p, this.selShapes.filter((id) => !p.shapes.find((s) => s.id === id)?.locked), (s) => ({ text: add(s.text) }));
+        return updateConnectors(q, this.selConnectors, (c) => ({ text: add(c.text) }));
+      });
+      return;
+    }
+    // nothing selected: a text box of its own
+    const box = this.addStencil('text');
+    this.edit((p) => updateShapes(p, [box.id], { text: token }));
+    this.mergeLastUndo();
+  }
+  /** Set by the open text editor: puts something where the cursor is. */
+  editorInsert: ((text: string) => void) | null = null;
+
   /** The format the ribbon shows: that at the cursor while writing, else that of the first selected thing. */
   currentFont(): Font | null {
     const f = this.selectedShapes()[0]?.font ?? this.selectedConnectors()[0]?.font ?? null;

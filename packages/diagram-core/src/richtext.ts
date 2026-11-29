@@ -1,4 +1,5 @@
 import type { DataField, TextSpan } from './model';
+import { fieldText, type FieldContext } from './fields';
 
 /*
  * Formatting of parts of the text of a shape. The text stays a plain string (what is searched, replaced and read by
@@ -101,18 +102,18 @@ export function sliceSpans(spans: readonly TextSpan[] | undefined, from: number,
 }
 
 /** The text with `{{name}}` replaced by the shape data, and the spans moved with it. */
-export function resolveRich(text: string, spans: readonly TextSpan[] | undefined, data?: DataField[]): { text: string; spans: TextSpan[] } {
-  if (!data?.length || !text.includes('{{')) return { text, spans: [...(spans ?? [])] };
+export function resolveRich(text: string, spans: readonly TextSpan[] | undefined, data?: DataField[], fields?: FieldContext): { text: string; spans: TextSpan[] } {
+  if ((!data?.length && !fields) || !text.includes('{{')) return { text, spans: [...(spans ?? [])] };
   let out = '';
   let from = 0;
   /** Where each change starts and ends in the original, and where it lands. */
   const moved: { a: number; b: number; x: number; y: number }[] = [];
   for (const m of text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
-    const f = data.find((d) => d.name.toLowerCase() === m[1]!.toLowerCase());
-    if (!f) continue;
+    const value = fieldText(m[1]!, data, fields);
+    if (value === undefined) continue;
     out += text.slice(from, m.index);
-    moved.push({ a: m.index, b: m.index + m[0].length, x: out.length, y: out.length + f.value.length });
-    out += f.value;
+    moved.push({ a: m.index, b: m.index + m[0].length, x: out.length, y: out.length + value.length });
+    out += value;
     from = m.index + m[0].length;
   }
   out += text.slice(from);

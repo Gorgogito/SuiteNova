@@ -1,7 +1,7 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, DialogTrigger, Input } from '@fluentui/react-components';
 import { useImageSources } from '../images/useSources';
 import { AppFrame, CommandRegistry, clampZoom, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
-import { PAGE_SIZES, dataToCsv, exportArea, exportVsdx, importVsdx, setShapeImage, vsdxPicturesLost, pageToSvg, parseDiagram, printDocument, serializeDiagram, type Page, type Point } from '@suitenova/diagram-core';
+import { dataToCsv, exportArea, exportVsdx, importVsdx, setShapeImage, vsdxPicturesLost, pageToSvg, parseDiagram, printDocument, serializeDiagram, type Page, type Point } from '@suitenova/diagram-core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { zoomCommands } from '../common';
 import { pickAndRead, readPath, saveBytes } from '../fileio';
@@ -15,6 +15,8 @@ import { contextMenu } from './menu';
 import { SizePane } from './SizePane';
 import './messages-draw';
 import './messages-text';
+import './messages-look';
+import { PageSetup, PrintForm } from './dlg-page';
 import { DiagramSpellDialog } from './dlg-spell';
 import type { ModuleInfo } from '../modules';
 import { backstageEntries, fileCommands } from '../options';
@@ -103,74 +105,6 @@ async function svgToPng(svg: string, w: number, h: number, scale: number): Promi
   }
 }
 
-function PageSetup({ ctl, onClose }: { ctl: DiagramCtl; onClose: () => void }) {
-  const p = ctl.basePage;
-  const [w, setW] = useState(String(p.width));
-  const [h, setH] = useState(String(p.height));
-  const [grid, setGrid] = useState(String(p.grid));
-  const [spread, setSpread] = useState(String(p.spread ?? 10));
-  const [bg, setBg] = useState(p.background);
-  const [err, setErr] = useState('');
-  const preset = Object.entries(PAGE_SIZES).find(([, [a, b]]) => (a === p.width && b === p.height) || (b === p.width && a === p.height))?.[0] ?? '';
-  const ok = () => {
-    const W = Number(w);
-    const H = Number(h);
-    const G = Number(grid);
-    if (!(W >= 100 && W <= 20000 && H >= 100 && H <= 20000)) return setErr('El ancho y el alto deben estar entre 100 y 20000 px.');
-    if (!(G >= 0 && G <= 200)) return setErr('La cuadrícula debe estar entre 0 y 200 px.');
-    const S = Number(spread);
-    if (!(S >= 0 && S <= 60)) return setErr('La separación de conectores debe estar entre 0 y 60 px.');
-    ctl.setPageProps({ width: W, height: H, grid: G, background: bg, spread: S });
-    onClose();
-  };
-  return (
-    <>
-      <DialogTitle>{t('Configurar página')}</DialogTitle>
-      <DialogContent>
-        <div className="dg-form">
-          <label htmlFor="dg-pg-preset">{t('Tamaño predefinido')}</label>
-          <select
-            id="dg-pg-preset"
-            className="nv-select"
-            value={preset}
-            onChange={(e) => {
-              const [a, b] = PAGE_SIZES[e.target.value] ?? [Number(w), Number(h)];
-              // keep the current orientation
-              const land = p.width >= p.height;
-              setW(String(land ? Math.max(a, b) : Math.min(a, b)));
-              setH(String(land ? Math.min(a, b) : Math.max(a, b)));
-            }}
-          >
-            <option value="">{t('Personalizado')}</option>
-            {Object.keys(PAGE_SIZES).map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="dg-pg-w">{t('Ancho (px)')}</label>
-          <Input id="dg-pg-w" value={w} onChange={(_e, d) => setW(d.value)} />
-          <label htmlFor="dg-pg-h">{t('Alto (px)')}</label>
-          <Input id="dg-pg-h" value={h} onChange={(_e, d) => setH(d.value)} />
-          <label htmlFor="dg-pg-grid">{t('Cuadrícula (px, 0 = ninguna)')}</label>
-          <Input id="dg-pg-grid" value={grid} onChange={(_e, d) => setGrid(d.value)} />
-          <label htmlFor="dg-pg-spread">{t('Separación de conectores en un mismo punto (px, 0 = juntos)')}</label>
-          <Input id="dg-pg-spread" value={spread} onChange={(_e, d) => setSpread(d.value)} />
-          <label htmlFor="dg-pg-bg">{t('Color de fondo')}</label>
-          <input id="dg-pg-bg" type="color" value={/^#[0-9a-f]{6}$/i.test(bg) ? bg : '#ffffff'} onChange={(e) => setBg(e.target.value)} />
-        </div>
-        {err && <p role="alert" className="dg-error">{t(err)}</p>}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>{t('Cancelar')}</Button>
-        <Button appearance="primary" onClick={ok}>
-          {t('Aceptar')}
-        </Button>
-      </DialogActions>
-    </>
-  );
-}
-
 function RenameForm({ ctl, onClose }: { ctl: DiagramCtl; onClose: () => void }) {
   const [name, setName] = useState(ctl.basePage.name);
   const ok = () => {
@@ -237,8 +171,9 @@ function PngForm({ ctl, onClose }: { ctl: DiagramCtl; onClose: () => void }) {
     setBusy(true);
     try {
       const page: Page = ctl.basePage;
-      const a = exportArea(page, { area });
-      const png = await svgToPng(pageToSvg(page, { area, transparent }), a.w, a.h, Number(scale));
+      const opts = { area, transparent, ...ctl.svgOptions(page) };
+      const a = exportArea(page, opts);
+      const png = await svgToPng(pageToSvg(page, opts), a.w, a.h, Number(scale));
       await saveBytes(`${safeName(page.name)}.png`, png, [{ name: 'PNG', extensions: ['png'] }]);
       onClose();
     } catch (e) {
@@ -431,7 +366,7 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
       exportSvg: async () => {
         ctl.flushTyping();
         const page = ctl.basePage;
-        await saveBytes(`${safeName(page.name)}.svg`, new TextEncoder().encode(pageToSvg(page)), [{ name: 'SVG', extensions: ['svg'] }]);
+        await saveBytes(`${safeName(page.name)}.svg`, new TextEncoder().encode(pageToSvg(page, ctl.svgOptions(page))), [{ name: 'SVG', extensions: ['svg'] }]);
       },
       exportVsdx: async () => {
         try {
@@ -494,7 +429,8 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
           const page = ctl.basePage;
           const some = ctl.hasSelection;
           const shown: Page = some ? { ...page, layers: undefined, shapes: page.shapes.filter((s) => ctl.selShapes.includes(s.id)), connectors: page.connectors.filter((c) => ctl.selConnectors.includes(c.id)) } : page;
-          const opts = { area: 'content' as const, margin: 8, transparent: false };
+          // a selection goes alone; the whole page, with what is behind it
+          const opts = { area: 'content' as const, margin: 8, transparent: false, fields: ctl.fields(), ...(some ? {} : { backgrounds: ctl.svgOptions(page).backgrounds }) };
           const a = exportArea(shown, opts);
           const png = svgToPng(pageToSvg(shown, opts), a.w, a.h, 2).then((b) => new Blob([b.buffer as ArrayBuffer], { type: 'image/png' }));
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
@@ -638,6 +574,8 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
             {p.shapes.length === 1 ? t('1 forma') : t('{n} formas', { n: p.shapes.length })} · {p.connectors.length === 1 ? t('1 conector') : t('{n} conectores', { n: p.connectors.length })}
           </span>
           {selCount > 0 && <span>{t('{n} seleccionados', { n: selCount })}</span>}
+          {p.scale && <span>{t('Escala 1 : {n}', { n: p.scale })}</span>}
+          {p.isBackground && <span role="status">{t('Página de fondo')}</span>}
           {ctl.tool === 'connector' && <span role="status">{t('Herramienta Conector: arrastra de una forma a otra')}</span>}
           {ctl.recording && <RecordingStatus name={ctl.recording.name} paused={ctl.recording.paused} onPause={() => ctl.pauseRecording()} onStop={() => ctl.stopRecording()} />}
           {ctl.message && <span role="alert">{t(ctl.message)}</span>}
@@ -664,13 +602,15 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
           )}
           <Stage ctl={ctl} onMenu={(at, target) => setMenu({ ...at, label: t('Menú de lo seleccionado'), items: contextMenu(ui, registry, target) })} />
           <div className="dg-pagebar" role="tablist" aria-label={t('Páginas')}>
-            {ctl.diagram.pages.map((pg) => (
+            {/* the background pages go last, apart */}
+            {[...ctl.diagram.pages.filter((x) => !x.isBackground), ...ctl.diagram.pages.filter((x) => x.isBackground)].map((pg) => (
               <button
                 key={pg.id}
                 type="button"
                 role="tab"
                 aria-selected={pg.id === ctl.pageId}
-                className={`dg-pagetab${pg.id === ctl.pageId ? ' is-active' : ''}`}
+                className={`dg-pagetab${pg.id === ctl.pageId ? ' is-active' : ''}${pg.isBackground ? ' is-back' : ''}`}
+                title={pg.isBackground ? t('Página de fondo') : undefined}
                 onClick={() => ctl.goToPage(pg.id)}
                 onDoubleClick={() => setDialog('rename')}
               >
@@ -701,6 +641,9 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
       </StickyDialog>
       <StickyDialog open={dialog === 'page'} onClose={close}>
         {dialog === 'page' && <PageSetup ctl={ctl} onClose={close} />}
+      </StickyDialog>
+      <StickyDialog open={dialog === 'printSetup'} onClose={close}>
+        {dialog === 'printSetup' && <PrintForm ctl={ctl} onClose={close} onPrint={() => ui.print()} />}
       </StickyDialog>
       {dialog === 'pictureCorrections' && <FormatPictureDialog host={diagramPictureHost(ctl)} tab="corrections" onClose={close} />}
       {dialog === 'pictureColor' && <FormatPictureDialog host={diagramPictureHost(ctl)} tab="color" onClose={close} />}

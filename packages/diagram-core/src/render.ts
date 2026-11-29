@@ -1,5 +1,6 @@
 import { boundsOf, unionRects, type Rect } from './geometry';
-import type { Connector, DataField, Dash, Font, Page, Shape, TextSpan } from './model';
+import type { Connector, DataField, Dash, Font, Gradient, Page, Shape, TextSpan } from './model';
+import { fieldText, type FieldContext } from './fields';
 import { compartmentRanges, resolveRich, segments, sliceSpans } from './richtext';
 import { arrowPath, routeOf, type Route } from './route';
 import { stencilOf, type PathDef } from './stencils';
@@ -234,7 +235,28 @@ export interface ImageRender {
   /** Alternative text. */
   alt?: string;
 }
+/** The shading of a fill, in the coordinates of the shape. */
+export interface DrawnGradient {
+  id: string;
+  from: string;
+  to: string;
+  linear?: { x1: number; y1: number; x2: number; y2: number };
+  radial?: { cx: number; cy: number; r: number };
+}
+
+export function gradientOf(id: string, w: number, h: number, from: string, g: Gradient): DrawnGradient {
+  const base = { id: `dg-grad-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`, from, to: g.color };
+  if (g.radial) return { ...base, radial: { cx: r2(w / 2), cy: r2(h / 2), r: r2(Math.hypot(w, h) / 2) } };
+  const a = (g.angle * Math.PI) / 180;
+  const dx = Math.cos(a);
+  const dy = Math.sin(a);
+  // from one side of the box to the other, along the angle
+  const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
+  return { ...base, linear: { x1: r2(w / 2 - dx * half), y1: r2(h / 2 - dy * half), x2: r2(w / 2 + dx * half), y2: r2(h / 2 + dy * half) } };
+}
+
 export interface ShapeRender {
+  gradient?: DrawnGradient;
   /** Position and rotation of the whole shape. */
   transform: string;
   /** Mirroring of the drawing (paths and picture) inside the box; empty when the shape is not mirrored. The text is never mirrored. */
@@ -249,12 +271,9 @@ export interface ShapeRender {
 }
 
 /** Text with {{name}} replaced by the value of the shape datum of that name (unknown names stay as written). */
-export function resolveText(text: string, data?: DataField[]): string {
-  if (!data?.length || !text.includes('{{')) return text;
-  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => {
-    const f = data.find((d) => d.name.toLowerCase() === String(name).toLowerCase());
-    return f ? f.value : m;
-  });
+export function resolveText(text: string, data?: DataField[], fields?: FieldContext): string {
+  if ((!data?.length && !fields) || !text.includes('{{')) return text;
+  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => fieldText(String(name), data, fields) ?? m);
 }
 
 export const dashArray = (dash: Dash, width: number): string | undefined => {
@@ -267,7 +286,8 @@ export const dashArray = (dash: Dash, width: number): string | undefined => {
   }
 };
 
-const r2 = (v: number) => Math.round(v * 100) / 100;
+// (adding zero turns -0 into 0)
+const r2 = (v: number) => Math.round(v * 100) / 100 + 0;
 
 /**
  * Free-form outlines scaled to the shape's current size. As in Visio, the filled outlines of one shape that overlap
@@ -287,17 +307,19 @@ function outlinePaths(s: Shape): PathDef[] {
   return out;
 }
 
-export function shapeRender(s: Shape): ShapeRender {
+export function shapeRender(s: Shape, fields?: FieldContext): ShapeRender {
   const st = stencilOf(s.stencil);
   const parts = s.container ? containerParts(s) : null;
   const defs: PathDef[] = s.geometry?.length ? outlinePaths(s) : parts ? parts.paths : st.paths(s.w, s.h);
+  const gradient = s.style.gradient && s.style.fill !== 'none' ? gradientOf(s.id, s.w, s.h, s.style.fill, s.style.gradient) : undefined;
+  const main = gradient ? `url(#${gradient.id})` : s.style.fill;
   const paths: DrawnPath[] = defs.map((p) => {
     const sw = s.style.strokeWidth * (p.width ?? 1);
     const hasStroke = p.stroke !== false && s.style.stroke !== 'none';
     return {
       d: p.d,
       ...(p.evenOdd ? { evenOdd: true } : {}),
-      fill: p.fill === 'main' ? s.style.fill : p.fill === 'stroke' ? (s.style.stroke === 'none' ? s.style.fill : s.style.stroke) : p.fill === 'light' ? 'rgba(255,255,255,0.55)' : 'none',
+      fill: p.fill === 'main' ? main : p.fill === 'stroke' ? (s.style.stroke === 'none' ? s.style.fill : s.style.stroke) : p.fill === 'light' ? 'rgba(255,255,255,0.55)' : 'none',
       stroke: hasStroke ? s.style.stroke : 'none',
       strokeWidth: sw,
       dasharray: p.dashed ? `${Math.max(1, sw) * 4} ${Math.max(1, sw) * 3}` : dashArray(s.style.dash, sw),
@@ -305,8 +327,8 @@ export function shapeRender(s: Shape): ShapeRender {
   });
   const texts: TextRun[] = [];
   const rich = !!(s.spans?.length || s.bullets?.length);
-  const resolved = resolveRich(s.text, s.spans, s.data);
-  const label = resolveText(s.text, s.data);
+  const resolved = resolveRich(s.text, s.spans, s.data, fields);
+  const label = resolveText(s.text, s.data, fields);
   const spec = st.text ? st.text(s.w, s.h) : { x: 0, y: 0, w: s.w, h: s.h };
   if (st.sections) {
     const parts = label.split(/\n-{3,}\n?/);
@@ -360,6 +382,7 @@ export function shapeRender(s: Shape): ShapeRender {
     transform: `translate(${s.x} ${s.y})${s.rot ? ` rotate(${s.rot} ${s.w / 2} ${s.h / 2})` : ''}`,
     flip,
     paths,
+    ...(gradient ? { gradient } : {}),
     image,
     texts,
     caption,
@@ -379,7 +402,7 @@ export interface ConnectorRender {
   label: { run: TextRun; box: Rect } | null;
 }
 
-export function connectorRender(c: Connector, page: Page): ConnectorRender {
+export function connectorRender(c: Connector, page: Page, fields?: FieldContext): ConnectorRender {
   const route = routeOf(c, page);
   const size = Math.max(10, c.strokeWidth * 5);
   const arrows: { d: string; fill: boolean }[] = [];
@@ -388,8 +411,9 @@ export function connectorRender(c: Connector, page: Page): ConnectorRender {
   if (a) arrows.push(a);
   if (b) arrows.push(b);
   let label: ConnectorRender['label'] = null;
-  if (c.text.trim()) {
-    const lines = wrapLines(c.text, 160, c.font, true, 320);
+  const said = resolveText(c.text, undefined, fields);
+  if (said.trim()) {
+    const lines = wrapLines(said, 160, c.font, true, 320);
     const w = Math.max(...lines.map((l) => textWidth(l, c.font.size, c.font.bold, c.font.family))) + 8;
     const h = lines.length * c.font.size * LINE_H + 4;
     const box = { x: route.mid.x - w / 2, y: route.mid.y - h / 2, w, h };

@@ -105,11 +105,11 @@ await check('opens the drawing and tells what did not come in', async () => {
   await chooser.setFiles(file);
   await settle(800);
   first = await current();
-  assert.deepEqual(first.pages, ['Pedido', 'Anexo']);
+  // the background page stays a page, after the others
+  assert.deepEqual(first.pages, ['Pedido', 'Anexo', 'Marco']);
   assert.deepEqual([first.w, first.h], [1056, 672]);
   const message = dialogs.at(-1) ?? '';
   assert.match(message, /1 imagen\(es\) u objetos incrustados/);
-  assert.match(message, /fondo/);
   await shot('dibujo-abierto');
 });
 
@@ -141,15 +141,16 @@ await check('the connector stays glued and follows its shape', async () => {
   await ev(() => window.__novaDiagram.ctl.undo());
 });
 
-await check('groups, the locked background, layers and pictures', async () => {
+await check('groups, the background page behind, layers and pictures', async () => {
   assert.equal(first.groups.length, 1);
   const a = first.shapes.find((s) => s.text === 'Grupo A');
   assert.ok(Math.abs(a.rot - 339.9) < 0.2, `rot ${a.rot}`);
-  assert.deepEqual(first.layers.map((l) => [l.name, l.locked]), [['Sin capa', false], ['Avisos', false], ['Fondo', true]]);
+  assert.deepEqual(first.layers.map((l) => [l.name, l.locked]), [['Sin capa', false], ['Avisos', false]]);
   // a click on the background selects nothing; one on a member of the group selects the group
   await ev(() => window.__novaDiagram.ctl.clearSelection());
   const mid = async (t) => { const b = await page.locator(`[data-shape-id="${first.shapes.find((s) => s.text === t).id}"] path`).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-  await page.mouse.click(...(await mid('Título del fondo')));
+  const behind = await page.locator('.dg-back text', { hasText: 'Título del fondo' }).boundingBox();
+  await page.mouse.click(behind.x + behind.width / 2, behind.y + behind.height / 2);
   await settle();
   assert.equal(await ev(() => window.__novaDiagram.ctl.selShapes.length), 0);
   await page.mouse.click(...(await mid('Grupo A')));
@@ -202,7 +203,7 @@ await check('saved for Visio it keeps glue, containers, data, links and layers, 
   assert.match(one, /N="Address" V="https:\/\/example\.org\/pedido"/);
   assert.match(one, /V="Container" U="STR"/);
   assert.match(one, /DEPENDSON\(4,/);
-  assert.match(await zip.file('visio/pages/pages.xml').async('string'), /N="Name" V="Fondo"/);
+  assert.match(await zip.file('visio/pages/pages.xml').async('string'), /Name="Pedido" BackPage="2"[\s\S]*Name="Marco" Background="1"/);
   const seen = dialogs.length;
   await ev(() => window.__novaDiagram.ctl.flushTyping());
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);

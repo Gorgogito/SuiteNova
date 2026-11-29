@@ -6,6 +6,7 @@ import { containerDefaults } from './container';
 import type { Group } from './model';
 import type { DataField, ShapeImage, ShapeLink, TextSpan } from './model';
 import { dropStyle, shiftBullets, shiftSpans } from './richtext';
+import { themedConnector, themedShape } from './look';
 
 /** Pure edits: each returns a new page (or diagram) and leaves its argument untouched. */
 
@@ -34,7 +35,8 @@ export function createShape(stencil: string, x: number, y: number, over: Partial
 /** Add a shape centred on (cx, cy). */
 export function addShape(page: Page, stencil: string, cx: number, cy: number, over: Partial<Shape> = {}): { page: Page; shape: Shape } {
   const base = createShape(stencil, 0, 0, over);
-  const shape = { ...base, x: snap(cx - base.w / 2, page.grid), y: snap(cy - base.h / 2, page.grid), ...(page.activeLayer && !over.layer ? { layer: page.activeLayer } : {}) };
+  const placed = { ...base, x: snap(cx - base.w / 2, page.grid), y: snap(cy - base.h / 2, page.grid), ...(page.activeLayer && !over.layer ? { layer: page.activeLayer } : {}) };
+  const shape = page.theme && !over.style ? themedShape(placed, page.theme) : placed;
   return { page: { ...page, shapes: shape.container ? [shape, ...page.shapes] : [...page.shapes, shape] }, shape };
 }
 
@@ -66,11 +68,29 @@ export const toggleShapeBullets = (page: Page, ids: string[], on: boolean): Page
   shapes: page.shapes.map((s) => (ids.includes(s.id) && !s.locked ? withFormats(s, s.spans ?? [], on ? s.text.split('\n').map((_l, i) => i) : []) : s)),
 });
 
-export const styleShapes = (page: Page, ids: string[], patch: Partial<Style>): Page => updateShapes(page, ids, (s) => ({ style: { ...s.style, ...patch } }));
+/** What of a format ends the quick style a shape follows. */
+const OWN: (keyof Style)[] = ['fill', 'gradient', 'stroke', 'strokeWidth', 'shadow'];
+export const styleShapes = (page: Page, ids: string[], patch: Partial<Style>): Page => ({
+  ...page,
+  shapes: page.shapes.map((s) => {
+    if (!ids.includes(s.id)) return s;
+    const style = { ...s.style, ...patch };
+    // another fill is a plain one unless a gradient is asked for with it
+    if ((patch.fill !== undefined && !('gradient' in patch)) || style.gradient === undefined) delete style.gradient;
+    const { quick, ...rest } = s;
+    return { ...rest, style, ...(quick && !OWN.some((k) => k in patch) ? { quick } : {}) };
+  }),
+});
 /** Sets the font of whole shapes: what is set replaces the formats parts of their text had for it. */
 export const fontShapes = (page: Page, ids: string[], patch: Partial<Font>): Page => ({
   ...page,
-  shapes: page.shapes.map((s) => (ids.includes(s.id) ? withFormats({ ...s, font: { ...s.font, ...patch } }, dropStyle(s.spans, Object.keys(patch)), s.bullets ?? []) : s)),
+  shapes: page.shapes.map((s) => {
+    if (!ids.includes(s.id)) return s;
+    const next = withFormats({ ...s, font: { ...s.font, ...patch } }, dropStyle(s.spans, Object.keys(patch)), s.bullets ?? []);
+    // a colour of text chosen by hand is not worked out again with the theme
+    if (patch.color !== undefined) delete next.quick;
+    return next;
+  }),
 });
 
 export function updateConnectors(page: Page, ids: string[], patch: Partial<Connector> | ((c: Connector) => Partial<Connector>)): Page {
@@ -218,7 +238,8 @@ export function newConnector(from: End, to: End, over: Partial<Connector> = {}):
   return { id: newId('c'), from, to, routing: 'elbow', stroke: '#2f4f6f', strokeWidth: 1.5, dash: 'solid', startArrow: 'none', endArrow: 'arrow', text: '', font: { ...defaultFont(), size: 12 }, ...over };
 }
 
-export function addConnector(page: Page, c: Connector): Page {
+export function addConnector(page: Page, raw: Connector): Page {
+  const c = page.theme ? themedConnector(raw, page.theme) : raw;
   return { ...page, connectors: [...page.connectors, page.activeLayer && !c.layer ? { ...c, layer: page.activeLayer } : c] };
 }
 
@@ -380,7 +401,8 @@ export function updatePage(d: Diagram, id: string, fn: (p: Page) => Page): Diagr
 export function addPage(d: Diagram, afterId?: string): { diagram: Diagram; page: Page } {
   // as in Visio, a new page takes the page setup of the one it comes after (or of the last one)
   const ref = d.pages.find((p) => p.id === afterId) ?? d.pages[d.pages.length - 1];
-  const page: Page = { ...newPage(`Página ${d.pages.length + 1}`), ...(ref ? { width: ref.width, height: ref.height, grid: ref.grid, ...(ref.spread !== undefined ? { spread: ref.spread } : {}) } : {}) };
+  const setup = ref ? { width: ref.width, height: ref.height, grid: ref.grid, ...(ref.spread !== undefined ? { spread: ref.spread } : {}), ...(ref.theme ? { theme: ref.theme } : {}), ...(ref.backPage ? { backPage: ref.backPage } : {}), ...(ref.units ? { units: ref.units } : {}), ...(ref.scale ? { scale: ref.scale } : {}), ...(ref.print ? { print: ref.print } : {}) } : {};
+  const page: Page = { ...newPage(`Página ${d.pages.length + 1}`), ...setup };
   const i = afterId ? d.pages.findIndex((p) => p.id === afterId) + 1 : d.pages.length;
   const pages = [...d.pages];
   pages.splice(i, 0, page);
@@ -400,7 +422,9 @@ export function duplicatePage(d: Diagram, id: string): { diagram: Diagram; page:
 
 export function deletePage(d: Diagram, id: string): Diagram {
   if (d.pages.length <= 1) return d;
-  return { ...d, pages: d.pages.filter((p) => p.id !== id) };
+  // what had it as its background is left without one
+  const pages = d.pages.filter((p) => p.id !== id).map((p) => (p.backPage === id ? (({ backPage: _b, ...q }) => q)(p) : p));
+  return pages.some((p) => !p.isBackground) ? { ...d, pages } : d;
 }
 
 export function movePage(d: Diagram, id: string, dir: -1 | 1): Diagram {

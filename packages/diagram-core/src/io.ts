@@ -1,4 +1,6 @@
-import type { CommentMessage, CommentThread, ContainerProps, DataField, Group, Guide, Lane, Layer, ShapeImage, ShapeLink } from './model';
+import { PAPERS } from './print';
+import { UNITS } from './units';
+import type { PageTheme, PrintSetup, QuickStyle, CommentMessage, CommentThread, ContainerProps, DataField, Group, Guide, Lane, Layer, ShapeImage, ShapeLink } from './model';
 import { defaultFont, defaultStyle, newId, type Outline, type Arrow, type Connector, type Dash, type Diagram, type End, type Font, type Page, type Routing, type Shape, type Style, type TextSpan } from './model';
 import { normalizeSpans } from './richtext';
 import { hasStencil } from './stencils';
@@ -26,7 +28,33 @@ function readStyle(r: any): Style {
     dash: oneOf(r?.dash, DASH, 'solid'),
     opacity: Math.min(1, Math.max(0, num(r?.opacity, 1))),
     shadow: bool(r?.shadow),
+    ...(r?.gradient && color(r.gradient.color, '') && r.gradient.color !== 'none' ? { gradient: { color: color(r.gradient.color, ''), angle: ((num(r.gradient.angle) % 360) + 360) % 360, ...(r.gradient.radial === true ? { radial: true } : {}) } } : {}),
   };
+}
+
+const QUICK_COLORS = ['dk1', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'] as const;
+const QUICK_KINDS = ['outline', 'subtle', 'gradient', 'filled', 'intense'] as const;
+const DECO = ['background', 'border', 'title'] as const;
+
+/** A quick style, checked. */
+export function readQuick(q: any): QuickStyle | undefined {
+  const c = oneOf(q?.color, [...QUICK_COLORS, ''] as const, '');
+  const k = oneOf(q?.kind, [...QUICK_KINDS, ''] as const, '');
+  return c && k ? { color: c, kind: k } : undefined;
+}
+
+/** The theme of a page, checked: all its colours or none. */
+export function readTheme(t: any): PageTheme | undefined {
+  const keys = [...QUICK_COLORS, 'lt1', 'dk2', 'lt2'] as const;
+  if (!t || typeof t !== 'object' || !keys.every((k) => typeof t.colors?.[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.colors[k]))) return undefined;
+  return { name: str(t.name, 'Tema').slice(0, 100), colors: Object.fromEntries(keys.map((k) => [k, t.colors[k].toLowerCase()])) as PageTheme['colors'], font: str(t.font, 'Segoe UI').slice(0, 80) || 'Segoe UI' };
+}
+
+/** The print setup of a page, checked. */
+export function readPrint(p: any): PrintSetup | undefined {
+  if (!p || typeof p !== 'object') return undefined;
+  const n = (v: unknown, lo: number, hi: number, d: number) => Math.min(hi, Math.max(lo, num(v, d)));
+  return { paper: oneOf(p.paper, PAPERS, 'page'), landscape: bool(p.landscape), mode: oneOf(p.mode, ['scale', 'fit'] as const, 'scale'), scale: n(p.scale, 5, 1000, 100), across: Math.round(n(p.across, 1, 10, 1)), down: Math.round(n(p.down, 1, 10, 1)), margin: n(p.margin, 0, 400, 0) };
 }
 
 function readFont(r: any): Font {
@@ -192,6 +220,8 @@ export function parseDiagram(text: string): ParseResult {
         ...(Array.isArray(s?.geometry) && s.geometry.length ? { geometry: readOutlines(s.geometry) } : {}),
         ...(s?.flipH === true ? { flipH: true } : {}),
         ...(s?.flipV === true ? { flipV: true } : {}),
+        ...(readQuick(s?.quick) ? { quick: readQuick(s?.quick) } : {}),
+        ...(DECO.includes(s?.deco) ? { deco: s.deco } : {}),
         ...readExtras(s),
       };
     });
@@ -289,9 +319,33 @@ export function parseDiagram(text: string): ParseResult {
       ...(threads.length ? { threads } : {}),
       ...(guides.length ? { guides } : {}),
       ...(rp?.jumps === false ? { jumps: false } : {}),
+      ...(readTheme(rp?.theme) ? { theme: readTheme(rp?.theme) } : {}),
+      ...(rp?.isBackground === true ? { isBackground: true } : {}),
+      ...(typeof rp?.backPage === 'string' ? { backPage: rp.backPage } : {}),
+      ...(UNITS.includes(rp?.units) && rp.units !== 'px' ? { units: rp.units } : {}),
+      ...(typeof rp?.scale === 'number' && Number.isFinite(rp.scale) && rp.scale !== 1 ? { scale: Math.min(100000, Math.max(0.001, rp.scale)) } : {}),
+      ...(readPrint(rp?.print) ? { print: readPrint(rp?.print) } : {}),
       ...(typeof rp?.spread === 'number' && Number.isFinite(rp.spread) ? { spread: Math.min(60, Math.max(0, rp.spread)) } : {}),
     };
   });
+  // a drawing always has a page that shows, and only a background page can be behind another (never in a circle)
+  if (pages.every((p) => p.isBackground)) delete pages[0]!.isBackground;
+  for (const p of pages) {
+    const back = pages.find((q) => q.id === p.backPage);
+    if (p.backPage && (!back?.isBackground || back === p)) delete p.backPage;
+  }
+  for (const p of pages) {
+    const seen = new Set<string>([p.id]);
+    let at: Page = p;
+    while (at.backPage) {
+      if (seen.has(at.backPage)) {
+        delete at.backPage;
+        break;
+      }
+      seen.add(at.backPage);
+      at = pages.find((q) => q.id === at.backPage)!;
+    }
+  }
   const macros = Array.isArray(raw.macros) ? raw.macros.filter((m: any) => typeof m?.name === 'string' && typeof m?.code === 'string').map((m: any) => ({ name: m.name, code: m.code })) : [];
   return { diagram: { version: 1, name: str(raw.name, 'Diagrama').slice(0, 200), pages, ...(macros.length ? { macros } : {}) }, warnings };
 }

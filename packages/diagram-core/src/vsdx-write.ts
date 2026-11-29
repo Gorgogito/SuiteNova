@@ -4,6 +4,7 @@ import { layerIdOf, layersOf } from './layers';
 import { isGlued, type Connector, type DataField, type Font, type Page, type Shape, type ShapeImage, type Style, type TextSpan } from './model';
 import { compartmentRanges, segments, sliceSpans } from './richtext';
 import { connectorRender, resolveText } from './render';
+import { fieldNamed, fieldValue, type FieldContext, type FieldName } from './fields';
 import { stencilOf, type PathDef } from './stencils';
 import { escXml } from './svg';
 import { NOVA, VISIO_ARROW } from './vsdx-nova';
@@ -168,7 +169,12 @@ export function pictureInfo(src: string): PictureInfo | null {
 
 // ------------------------------------------------------------ cells
 
-export const inch = (px: number): string => String(Math.round((px / PX) * 1e6) / 1e6);
+/** A length of paper (letters, lines) in inches. */
+const paper = (px: number): string => String(Math.round((px / PX) * 1e6) / 1e6);
+/** Real inches for each inch of paper of the page being written. */
+let drawingScale = 1;
+/** A length of the drawing, in the inches Visio keeps it in. */
+export const inch = (px: number, scale = drawingScale): string => String(Math.round((px / PX) * scale * 1e6) / 1e6);
 const ratio = (v: number): string => String(Math.round(v * 1e12) / 1e12);
 const hex = (c: string, d = '#000000'): string => {
   if (/^#[0-9a-fA-F]{6}$/.test(c)) return c.toUpperCase();
@@ -318,14 +324,28 @@ function geometryXml(outlines: Outline_[], w: number, h: number): string {
 }
 
 function paintCells(color: string, st: Style, width: number, dashed: boolean): string[] {
+  const clear = Math.round((1 - st.opacity) * 1000) / 1000;
+  const shaded = st.gradient && color !== 'none' && color === st.fill ? st.gradient : undefined;
   return [
     cell('FillForegnd', hex(color === 'none' ? '#FFFFFF' : color, '#FFFFFF')),
     cell('FillPattern', color === 'none' ? 0 : 1),
     cell('LineColor', hex(st.stroke)),
     cell('LinePattern', st.stroke === 'none' ? 0 : dashed ? PATTERN.dash : PATTERN[st.dash]),
-    cell('LineWeight', inch(st.strokeWidth * width)),
+    cell('LineWeight', paper(st.strokeWidth * width)),
     cell('ShdwPattern', st.shadow ? 1 : 0),
+    // a soft shadow a little down and to the right, as Nova draws it (Visio's own would be solid black)
+    ...(st.shadow ? [cell('ShdwForegnd', '#000000'), cell('ShdwForegndTrans', 0.65), cell('ShapeShdwType', 1), cell('ShapeShdwOffsetX', paper(3)), cell('ShapeShdwOffsetY', `-${paper(3)}`)] : []),
+    ...(shaded ? [cell('FillBkgnd', hex(shaded.color)), cell('FillGradientEnabled', 1), cell('FillGradientDir', shaded.radial ? 3 : 0), cell('FillGradientAngle', ratio((shaded.angle * Math.PI) / 180), undefined, 'DEG')] : []),
+    ...(clear > 0 ? [cell('FillForegndTrans', clear), cell('FillBkgndTrans', clear), cell('LineColorTrans', clear)] : []),
   ];
+}
+
+/** The two colours of a shaded fill, when this paint is the one that has it. */
+function gradientRows(color: string, st: Style): string[] {
+  if (!st.gradient || color === 'none' || color !== st.fill) return [];
+  const clear = Math.round((1 - st.opacity) * 1000) / 1000;
+  const stop = (i: number, c: string) => `<Row IX="${i}">${cell('GradientStopColor', hex(c))}${cell('GradientStopColorTrans', clear)}${cell('GradientStopPosition', i)}</Row>`;
+  return [section('FillGradient', [stop(0, color), stop(1, st.gradient.color)])];
 }
 
 // ------------------------------------------------------------ data, links, text
@@ -369,14 +389,15 @@ function dataXml(data: DataField[]): string {
 const CHARACTER_REST = ['Case', 'Pos', 'Letterspace', 'ColorTrans', 'Strikethru', 'DoubleStrikethrough', 'DblUnderline', 'Overline'].map((n) => cell(n, 0)).join('') + cell('FontScale', 1) + cell('ComplexScriptSize', -1);
 const PARAGRAPH_REST = ['IndRight', 'SpBefore', 'SpAfter', 'BulletFont', 'TextPosAfterBullet', 'Flags'].map((n) => cell(n, 0)).join('') + cell('SpLine', -1.2) + cell('BulletStr', '') + cell('BulletFontSize', -1);
 /** A bullet hangs this far to the left of its text, as Nova draws it. */
-const indent = (marked: boolean, size: number): string => cell('IndFirst', marked ? `-${inch(size)}` : 0) + cell('IndLeft', marked ? inch(size) : 0);
+const indent = (marked: boolean, size: number): string => cell('IndFirst', marked ? `-${paper(size)}` : 0) + cell('IndLeft', marked ? paper(size) : 0);
 
 /**
  * The text of a sheet with its format, its formats by parts and its bullets. Where it shows a datum (`{{name}}`) of
  * text or number, Visio gets a field tied to that datum, so that it changes with it there too. `owner` is the sheet
  * that holds the data when it is another one.
  */
-function textXml(raw: string, font: Font, data: DataField[] | undefined, owner = '', spans: TextSpan[] = [], bullets: number[] = []): { sections: string[]; inner: string } {
+function textXml(raw: string, font: Font, data: DataField[] | undefined, owner = '', spans: TextSpan[] = [], bullets: number[] = [], page?: FieldContext, opacity = 1): { sections: string[]; inner: string } {
+  const clear = Math.round((1 - opacity) * 1000) / 1000;
   const rows = dataRows(data ?? []);
   const fields: string[] = [];
   // Visio counts on a row of characters for each stretch of one format, in the order of the text
@@ -391,9 +412,11 @@ function textXml(raw: string, font: Font, data: DataField[] | undefined, owner =
     if (!paragraphs.length || paragraphs[paragraphs.length - 1] !== marked) starts.set(at, paragraphs.push(marked) - 1);
     return at + line.length + 1;
   }, 0);
+  // a datum of the shape, or else a field of the page
   const holes = [...raw.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].flatMap((m) => {
     const found = rows.find((r) => r.field.name.toLowerCase() === m[1]!.toLowerCase());
-    return found ? [{ from: m.index, to: m.index + m[0].length, found }] : [];
+    const built = !found && page ? fieldNamed(m[1]!) : null;
+    return found || built ? [{ from: m.index, to: m.index + m[0].length, found, built }] : [];
   });
   const cuts = [...new Set([0, raw.length, ...parts.flatMap((p) => [p.from, p.to]), ...(bullets.length ? [...starts.keys()] : []), ...holes.flatMap((h) => [h.from, h.to])])].filter((x) => x <= raw.length).sort((x, y) => x - y);
   let inner = '';
@@ -411,6 +434,12 @@ function textXml(raw: string, font: Font, data: DataField[] | undefined, owner =
       continue;
     }
     covered = hole.to;
+    if (!hole.found) {
+      const shown = clean(fieldValue(hole.built!, page!));
+      inner += `<fld IX="${fields.length}">${escXml(shown)}</fld>`;
+      fields.push(`<Row IX="${fields.length}">${pageField(hole.built!, shown, page!)}${cell('Type', 0)}${cell('UICat', 0)}${cell('UICod', 255)}${cell('UIFmt', 0)}${cell('Calendar', 0)}${cell('ObjectKind', 0)}</Row>`);
+      continue;
+    }
     const { value, type } = hole.found.field;
     const numeric = type === 'number' && value !== '' && Number.isFinite(Number(value));
     if (value !== '' && (numeric || !type || type === 'text')) {
@@ -422,7 +451,7 @@ function textXml(raw: string, font: Font, data: DataField[] | undefined, owner =
   const align = font.align === 'left' ? 0 : font.align === 'center' ? 1 : 2;
   return {
     sections: [
-      section('Character', looks.map((f, i) => `<Row IX="${i}">${cell('Font', f.family)}${cell('Color', hex(f.color))}${cell('Style', (f.bold ? 1 : 0) | (f.italic ? 2 : 0) | (f.underline ? 4 : 0))}${cell('Size', inch(f.size))}${i ? CHARACTER_REST : ''}</Row>`)),
+      section('Character', looks.map((f, i) => `<Row IX="${i}">${cell('Font', f.family)}${cell('Color', hex(f.color))}${cell('Style', (f.bold ? 1 : 0) | (f.italic ? 2 : 0) | (f.underline ? 4 : 0))}${cell('Size', paper(f.size))}${i ? CHARACTER_REST : ''}${clear > 0 ? cell('ColorTrans', clear) : ''}</Row>`)),
       section(
         'Paragraph',
         // a bulleted paragraph starts at the left, as Nova draws it
@@ -432,6 +461,19 @@ function textXml(raw: string, font: Font, data: DataField[] | undefined, owner =
     ],
     inner,
   };
+}
+
+/** The cells of a field about the page: what Visio calculates and how it shows it. */
+function pageField(field: FieldName, shown: string, c: FieldContext): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  if (field === 'fecha' || field === 'hora') {
+    const d = c.now;
+    const value = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}:00`;
+    return `${cell('Value', value, 'NOW()', 'DATE')}${cell('Format', field === 'fecha' ? 'dd/MM/yyyy' : 'HH:mm', undefined, 'STR')}`;
+  }
+  const formula = { 'página': 'PAGENUMBER()', 'páginas': 'PAGECOUNT()', 'nombre de página': 'PAGENAME()', documento: 'FILENAME()' }[field];
+  const numeric = field === 'página' || field === 'páginas';
+  return `${cell('Value', shown, formula, numeric ? undefined : 'STR')}${cell('Format', 'esc(0)', 'FIELDPICTURE(0)', 'STR')}`;
 }
 
 const fontNote = (f: Font): string => JSON.stringify({ family: f.family, size: f.size, color: f.color, bold: f.bold, italic: f.italic, underline: f.underline });
@@ -476,6 +518,8 @@ export interface PageContext {
   pageNames: Map<string, string>;
   /** Adds a picture to the file and returns the id of its relationship from this page. */
   picture(info: PictureInfo): string;
+  /** What the fields of the page show. */
+  fields: FieldContext;
 }
 
 type Item = { shape: Shape } | { items: Item[] };
@@ -506,6 +550,8 @@ function treeOf(page: Page): Item[] {
 const shapesIn = (items: Item[]): Shape[] => items.flatMap((i) => ('shape' in i ? [i.shape] : shapesIn(i.items)));
 
 export function pageXml(page: Page, ctx: PageContext): PageXml {
+  // everything written until the end is of this page
+  drawingScale = page.scale ?? 1;
   let count = 0;
   const sheet = (type: Sheet['type'] = 'Shape', prefix: Sheet['prefix'] = 'Sheet'): Sheet => ({ id: ++count, prefix, type, cells: [], sections: [], user: [], kids: [] });
   const layers = page.layers?.length ? layersOf(page) : [];
@@ -552,6 +598,8 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
     targets.set(s.id, t);
     t.cells = [...xform(s, frame), ...member(s)];
     if (!free) t.user.push([NOVA.stencil, s.stencil]);
+    if (s.quick) t.user.push([NOVA.quick, JSON.stringify([s.quick.color, s.quick.kind, s.style.fill, s.style.stroke, s.font.color, s.style.gradient?.color ?? ''])]);
+    if (s.deco) t.user.push([NOVA.deco, s.deco]);
     const whole = { x: 0, y: 0, w: s.w, h: s.h };
 
     if (composite) {
@@ -566,12 +614,13 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
         k.cells = [...xform(whole, inner), ...paintCells(p.color ?? s.style.fill, s.style, p.width, p.dashed), ...member(s)];
         k.sections.push(geometryXml(p.outlines, s.w, s.h));
         k.user.push([NOVA.part, i === body ? 'body' : 'extra'], ...(p.width !== 1 ? [[NOVA.width, String(p.width)] as [string, string]] : []));
+        k.sections.push(...gradientRows(p.color ?? s.style.fill, s.style));
         t.kids.push(k);
       });
     } else {
       const p = paints[0] ?? { color: null, main: true, width: 1, dashed: false, outlines: [] };
       t.cells.push(...paintCells(p.color ?? s.style.fill, s.style, p.width, p.dashed));
-      t.sections.push(geometryXml(p.outlines, s.w, s.h));
+      t.sections.push(geometryXml(p.outlines, s.w, s.h), ...gradientRows(p.color ?? s.style.fill, s.style));
       if (p.color !== null && p.color !== s.style.fill) t.user.push([NOVA.fill, s.style.fill]);
       if (p.width !== 1) t.user.push([NOVA.width, String(p.width)]);
     }
@@ -588,7 +637,7 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
     // the text
     const spec = st.text?.(s.w, s.h) ?? whole;
     const shown = isClass || (spec.w > 0 && spec.h > 0);
-    const visible = resolveText(s.text, s.data);
+    const visible = resolveText(s.text, s.data, ctx.fields);
     if (s.text && (isClass || !shown || visible !== s.text)) {
       t.user.push([NOVA.text, JSON.stringify(s.text)]);
       if (s.spans || s.bullets) t.user.push([NOVA.formats, JSON.stringify({ spans: s.spans, bullets: s.bullets })]);
@@ -606,7 +655,7 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
         const part = s.text.slice(from, to);
         const first = s.text.slice(0, from).split('\n').length - 1;
         const bullets = (s.bullets ?? []).map((b) => b - first).filter((b) => b >= 0 && b < part.split('\n').length);
-        const text = textXml(part, font, s.data, `Sheet.${t.id}!`, sliceSpans(s.spans, from, to), bullets);
+        const text = textXml(part, font, s.data, `Sheet.${t.id}!`, sliceSpans(s.spans, from, to), bullets, ctx.fields, s.style.opacity);
         k.cells = [...xform(rect, { id: t.id, ...whole }), cell('FillPattern', 0), cell('LinePattern', 0), cell('VerticalAlign', VALIGN[font.valign]), ...member(s)];
         k.user.push([NOVA.part, 'text'], ...(s.spans ? [[NOVA.font, fontNote(font)] as [string, string]] : []));
         k.sections.push(...text.sections);
@@ -616,7 +665,7 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
     } else {
       if (s.spans) t.user.push([NOVA.font, fontNote(s.font)]);
       // the format is kept even where no text shows
-      const text = shown ? textXml(s.text, s.font, s.data, '', s.spans, s.bullets) : textXml('', s.font, s.data);
+      const text = shown ? textXml(s.text, s.font, s.data, '', s.spans, s.bullets, ctx.fields, s.style.opacity) : textXml('', s.font, s.data);
       t.cells.push(...(shown ? textBlockCells(spec, s.w, s.h, s.font.valign) : [cell('VerticalAlign', VALIGN[s.font.valign])]));
       t.sections.push(...text.sections);
       if (shown && s.text) t.text = text.inner;
@@ -692,7 +741,7 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
   const connects: string[] = [];
   const lines = page.connectors.map((c) => {
     const k = sheet('Shape', 'Connector');
-    connector(k, c, page, sheetIds, connects);
+    connector(k, c, page, sheetIds, connects, ctx.fields);
     k.cells.push(...member(c));
     return k;
   });
@@ -771,8 +820,8 @@ function relate(page: Page, targets: Map<string, Sheet>, lanes: Lanes): void {
 }
 
 /** A connector as a routable line of Visio, glued to the shapes (or connection points) it joins. */
-function connector(k: Sheet, c: Connector, page: Page, sheetIds: Map<string, number>, connects: string[]): void {
-  const r = connectorRender(c, page);
+function connector(k: Sheet, c: Connector, page: Page, sheetIds: Map<string, number>, connects: string[], fields: FieldContext): void {
+  const r = connectorRender(c, page, fields);
   const pts = r.route.points;
   const a = pts[0]!;
   const b = pts[pts.length - 1]!;
@@ -815,7 +864,7 @@ function connector(k: Sheet, c: Connector, page: Page, sheetIds: Map<string, num
     cell('ConLineRouteExt', c.routing === 'curve' ? 2 : 1),
     cell('LineColor', hex(c.stroke)),
     cell('LinePattern', c.stroke === 'none' ? 0 : PATTERN[c.dash]),
-    cell('LineWeight', inch(c.strokeWidth)),
+    cell('LineWeight', paper(c.strokeWidth)),
     cell('FillPattern', 0),
     cell('BeginArrow', VISIO_ARROW[c.startArrow]),
     cell('EndArrow', VISIO_ARROW[c.endArrow]),
@@ -824,7 +873,7 @@ function connector(k: Sheet, c: Connector, page: Page, sheetIds: Map<string, num
   const straight = pts.length === 2;
   const rows = pts.map((p, i) => `<Row T="${i === 0 ? 'MoveTo' : 'LineTo'}" IX="${i + 1}">${cell('X', inch(p.x - a.x), straight && i ? 'Width*1' : undefined)}${cell('Y', inch(a.y - p.y), straight && i ? 'Height*1' : undefined)}</Row>`);
   k.sections.push(`<Section N="Geometry" IX="0">${cell('NoFill', 1)}${cell('NoLine', 0)}${cell('NoShow', 0)}${rows.join('')}</Section>`);
-  const text = textXml(c.text, { ...c.font, align: 'center' }, undefined);
+  const text = textXml(c.text, { ...c.font, align: 'center' }, undefined, '', [], [], fields);
   k.sections.push(...text.sections);
   if (c.text) {
     const box = r.label?.box ?? { x: r.route.mid.x - 40, y: r.route.mid.y - 10, w: 80, h: 20 };

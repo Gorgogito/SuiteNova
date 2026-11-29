@@ -501,6 +501,9 @@ importers:
 
   packages/diagram-core:
     dependencies:
+      '@suitenova/theme-core':
+        specifier: workspace:*
+        version: link:../theme-core
       fast-xml-parser:
         specifier: ^5.2.0
         version: 5.11.2

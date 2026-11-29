@@ -1,4 +1,5 @@
 import { t } from '@suitenova/core-ui';
+import { niceStep } from '@suitenova/diagram-core';
 
 export const RULER = 20;
 
@@ -8,13 +9,13 @@ export interface View {
   ox: number;
   oy: number;
   scale: number;
+  /** Pixels of the page in one unit of the rulers. */
+  unit: number;
   left: number;
   top: number;
   width: number;
   height: number;
 }
-
-const STEPS = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 
 interface Props {
   view: View;
@@ -24,15 +25,16 @@ interface Props {
   onPull: (axis: 'x' | 'y', e: React.PointerEvent) => void;
 }
 
-/** One of the two rulers, in page units (pixels). */
+/** One of the two rulers, in the units of the page. */
 export function Ruler({ dir, view, mark, onPull }: Props & { dir: 'h' | 'v' }) {
   const h = dir === 'h';
   const origin = h ? view.ox : view.oy;
   const scroll = h ? view.left : view.top;
   const size = Math.max(0, h ? view.width : view.height);
   const at = (v: number) => (v - origin) * view.scale - scroll;
-  const major = STEPS.find((s) => s * view.scale >= 56) ?? 10000;
-  const minor = major / 5;
+  // a number every 56 pixels of screen at least, at a round measure of the page
+  const step = niceStep(56 / (view.scale * view.unit));
+  const minor = (step * view.unit) / 5;
   const from = Math.floor((scroll / view.scale + origin) / minor);
   const to = Math.ceil(((scroll + size) / view.scale + origin) / minor);
   const ticks: React.ReactNode[] = [];
@@ -43,14 +45,15 @@ export function Ruler({ dir, view, mark, onPull }: Props & { dir: 'h' | 'v' }) {
     const len = big ? 9 : 4;
     ticks.push(h ? <line key={i} x1={p} y1={RULER} x2={p} y2={RULER - len} /> : <line key={i} x1={RULER} y1={p} x2={RULER - len} y2={p} />);
     if (big) {
+      const label = Number(((i / 5) * step).toPrecision(12));
       ticks.push(
         h ? (
           <text key={`t${i}`} x={p + 2} y={10}>
-            {v}
+            {label}
           </text>
         ) : (
           <text key={`t${i}`} transform={`translate(10 ${p - 2}) rotate(-90)`}>
-            {v}
+            {label}
           </text>
         ),
       );

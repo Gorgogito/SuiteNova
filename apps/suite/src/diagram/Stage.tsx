@@ -4,11 +4,12 @@ import {
   type Connector, type End, type Handle, type Page, type Point, type Shape, type TextRun,
 } from '@suitenova/diagram-core';
 import { addGuide, distToPolyline, insertIntoConnector, jumpPaths, moveGuide, moveSegment, quickShapes, routeOf, snapBox, stencilOf, type Side, type SnapLine } from '@suitenova/diagram-core';
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { DiagramCtl } from './ctl';
 import { Ruler, type View } from './Rulers';
 import { StencilThumb } from './StencilPanel';
 import { TextEditor } from './TextEditor';
+import { backgroundChain, fromUnit, paperOf, type DrawnGradient, type FieldContext } from '@suitenova/diagram-core';
 
 const MARGIN = 160;
 const HANDLES: [Handle, number, number][] = [
@@ -73,10 +74,34 @@ const TextView = ({ run }: { run: TextRun }) => (
   </text>
 );
 
-const ShapeView = memo(function ShapeView({ shape }: { shape: Shape }) {
-  const r = shapeRender(shape);
+/** The `<defs>` of a shaded fill, kept with its shape. */
+const Shading = ({ g }: { g: DrawnGradient }) => {
+  const stops = (
+    <>
+      <stop offset="0" stopColor={g.from} />
+      <stop offset="1" stopColor={g.to} />
+    </>
+  );
+  return (
+    <defs>
+      {g.radial ? (
+        <radialGradient id={g.id} gradientUnits="userSpaceOnUse" cx={g.radial.cx} cy={g.radial.cy} r={g.radial.r}>
+          {stops}
+        </radialGradient>
+      ) : (
+        <linearGradient id={g.id} gradientUnits="userSpaceOnUse" {...g.linear!}>
+          {stops}
+        </linearGradient>
+      )}
+    </defs>
+  );
+};
+
+const ShapeView = memo(function ShapeView({ shape, fields }: { shape: Shape; fields: FieldContext }) {
+  const r = shapeRender(shape, fields);
   return (
     <g data-shape-id={shape.id} data-stencil={shape.stencil} transform={r.transform} opacity={r.opacity < 1 ? r.opacity : undefined} filter={r.shadow ? 'url(#dg-shadow)' : undefined}>
+      {r.gradient && <Shading g={r.gradient} />}
       <g transform={r.flip || undefined}>
         {r.image && <image href={r.image.href} x={0} y={0} width={r.image.w} height={r.image.h} preserveAspectRatio={r.image.par} pointerEvents="none" role="img" aria-label={r.image.alt || undefined} />}
         {r.paths.map((p, i) => (
@@ -98,17 +123,17 @@ const ShapeView = memo(function ShapeView({ shape }: { shape: Shape }) {
 });
 
 const ConnectorView = memo(
-  function ConnectorView({ c, page, d }: { c: Connector; page: Page; d: string }) {
-    const r = connectorRender(c, page);
+  function ConnectorView({ c, page, d, fields, paper }: { c: Connector; page: Page; d: string; fields: FieldContext; paper: string }) {
+    const r = connectorRender(c, page, fields);
     return (
       <g data-connector-id={c.id}>
         <path d={d} fill="none" stroke={r.stroke} strokeWidth={r.strokeWidth} strokeDasharray={r.dasharray} strokeLinejoin="round" />
         {r.arrows.map((a, i) => (
-          <path key={i} d={a.d} fill={a.fill ? r.stroke : page.background} stroke={r.stroke} strokeWidth={r.strokeWidth} strokeLinejoin="round" />
+          <path key={i} d={a.d} fill={a.fill ? r.stroke : paper} stroke={r.stroke} strokeWidth={r.strokeWidth} strokeLinejoin="round" />
         ))}
         {r.label && (
           <>
-            <rect x={r.label.box.x} y={r.label.box.y} width={r.label.box.w} height={r.label.box.h} fill={page.background} />
+            <rect x={r.label.box.x} y={r.label.box.y} width={r.label.box.w} height={r.label.box.h} fill={paper} />
             <TextView run={r.label.run} />
           </>
         )}
@@ -116,8 +141,23 @@ const ConnectorView = memo(
     );
   },
   // the path says all of the route: it also changes with the shapes in the way and the lines it crosses
-  (p, n) => p.c === n.c && p.d === n.d && p.page.background === n.page.background,
+  (p, n) => p.c === n.c && p.d === n.d && p.paper === n.paper && p.fields === n.fields,
 );
+
+/** A background page, drawn behind and out of reach. */
+const Behind = memo(function Behind({ page, fields, paper }: { page: Page; fields: FieldContext; paper: string }) {
+  const hops = jumpPaths(page);
+  return (
+    <g data-background={page.id}>
+      {visibleShapes(page).map((s) => (
+        <ShapeView key={s.id} shape={s} fields={fields} />
+      ))}
+      {visibleConnectors(page).map((c) => (
+        <ConnectorView key={c.id} c={c} page={page} d={hops.get(c.id) ?? routeOf(c, page).d} fields={fields} paper={paper} />
+      ))}
+    </g>
+  );
+});
 
 /** A connector label shows where it can be grabbed; a short stretch has no handle. */
 const MIN_STRETCH = 14;
@@ -174,7 +214,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
     for (let i = page.connectors.length - 1; i >= 0; i--) {
       const c = page.connectors[i]!;
       if (!c.text.trim() || !ctl.canSelect(c)) continue;
-      const b = connectorRender(c, page).label?.box;
+      const b = connectorRender(c, page, ctl.fields()).label?.box;
       if (b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return c;
     }
     return null;
@@ -797,9 +837,15 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   const autoShape = hovered && !hovered.container && ctl.canSelect(hovered) ? hovered : undefined;
   const guides = ctl.options.guides ? (page.guides ?? []) : [];
   const guideLine = (gd: { axis: 'x' | 'y'; pos: number }) => (gd.axis === 'x' ? { x1: gd.pos, y1: oy, x2: gd.pos, y2: oy + eh } : { x1: ox, y1: gd.pos, x2: ox + ew, y2: gd.pos });
-  const onScreen: View = { ox, oy, scale, ...seen };
+  const onScreen: View = { ox, oy, scale, unit: fromUnit(page, 1), ...seen };
   const rulers = ctl.options.rulers;
   const jumps = jumpPaths(page);
+  const said = ctl.fields();
+  // the same object while what the fields show is the same, so that the shapes are not drawn again
+  const fieldsKey = `${said.page}|${said.pages}|${said.pageName}|${said.file}|${said.now.toDateString()} ${said.now.getHours()}:${said.now.getMinutes()}`;
+  const fields = useMemo(() => said, [fieldsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const backs = backgroundChain(ctl.diagram, page);
+  const paper = paperOf(page, backs);
   const oneLine = chosenLines.length === 1 && !chosenShapes.length && chosenLines[0]!.routing === 'elbow' && ctl.canSelect(chosenLines[0]!) ? chosenLines[0]! : undefined;
   // the connector a shape is going into keeps its path: it does not go around that shape while it is dragged over it
   const before = insertAt ? ctl.basePage.connectors.find((c) => c.id === insertAt) : undefined;
@@ -873,7 +919,14 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
             </pattern>
           </defs>
           <rect className="dg-pageshadow" x={3} y={3} width={page.width} height={page.height} />
-          <rect className="dg-page" x={0} y={0} width={page.width} height={page.height} fill={page.background} data-testid="page" />
+          <rect className="dg-page" x={0} y={0} width={page.width} height={page.height} fill={paper} data-testid="page" />
+          {backs.length > 0 && (
+            <g className="dg-back" pointerEvents="none">
+              {backs.map((b) => (
+                <Behind key={b.id} page={b} fields={fields} paper={paper} />
+              ))}
+            </g>
+          )}
           {gridOn && <rect x={0} y={0} width={page.width} height={page.height} fill="url(#dg-grid)" pointerEvents="none" />}
           {/* what is grabbed of a guide lies under the shapes, so that they are clicked first */}
           {guides.map((gd) => (
@@ -881,12 +934,12 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
           ))}
           <g className="dg-shapes">
             {visibleShapes(page).map((s) => (
-              <ShapeView key={s.id} shape={s} />
+              <ShapeView key={s.id} shape={s} fields={fields} />
             ))}
           </g>
           <g className="dg-connectors">
             {visibleConnectors(page).map((c) => (
-              <ConnectorView key={c.id} c={c} page={page} d={c.id === insertAt && insertPath ? insertPath : (jumps.get(c.id) ?? routeOf(c, page).d)} />
+              <ConnectorView key={c.id} c={c} page={page} d={c.id === insertAt && insertPath ? insertPath : (jumps.get(c.id) ?? routeOf(c, page).d)} fields={fields} paper={paper} />
             ))}
           </g>
 
@@ -993,7 +1046,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
           {/* the stretches of the selected connector can be dragged */}
           {oneLine && (() => {
             const route = routeOf(oneLine, page);
-            const box = connectorRender(oneLine, page).label?.box;
+            const box = connectorRender(oneLine, page, fields).label?.box;
             const k = 1 / scale;
             return (
               <g className="dg-segments">

@@ -1,5 +1,6 @@
 import { t, type CommandRegistry } from '@suitenova/core-ui';
-import { CATEGORIES, STENCILS } from '@suitenova/diagram-core';
+import { CATEGORIES, QUICK_COLORS, QUICK_KINDS, STENCILS } from '@suitenova/diagram-core';
+import { COLOR_NAME, GRADIENTS, KIND_NAME, TRANSPARENCIES } from './LookControls';
 import type { MenuItem } from '../mail/ContextMenu';
 import { ARROWS, ROUTINGS, type DiagramUI } from './commands';
 import type { MenuTarget } from './Stage';
@@ -44,6 +45,8 @@ export function contextMenu(ui: DiagramUI, registry: CommandRegistry, target: Me
       cmd('diagram.edittext'),
       sub('Cambiar forma', shapes, !registry.isEnabled('diagram.change.rect') && !registry.isEnabled('diagram.change.ellipse')),
       ...format,
+      sub('Estilos rápidos', QUICK_KINDS.map((kind) => sub(KIND_NAME[kind], QUICK_COLORS.map((color) => cmd(`diagram.quick.${kind}.${color}`, t(COLOR_NAME[color])))))),
+      sub('Relleno', [...GRADIENTS.map((k) => cmd(`diagram.gradient.${k}`)), 'separator', ...TRANSPARENCIES.map((n) => cmd(`diagram.transparency.${n}`))]),
       'separator',
       sub('Orden de apilado', ['diagram.front', 'diagram.forward', 'diagram.backward', 'diagram.back'].map((id) => cmd(id))),
       sub('Agrupar', [cmd('diagram.group'), cmd('diagram.ungroup'), cmd('diagram.container.wrap')]),
@@ -70,6 +73,8 @@ export function contextMenu(ui: DiagramUI, registry: CommandRegistry, target: Me
     ...(ui.ctl.basePage.guides?.length ? [cmd('diagram.guides.clear')] : []),
     'separator',
     cmd('diagram.find'),
+    cmd('diagram.page.fit'),
     cmd('diagram.page.setup'),
+    cmd('diagram.print.setup'),
   ];
 }

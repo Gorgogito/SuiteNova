@@ -49,6 +49,19 @@ registerMessages('en', {
 });
 
 registerMessages('en', {
+  'Escala de grises': 'Grayscale',
+  'Azul cálido': 'Warm blue',
+  Violeta: 'Violet',
+  'Azul II': 'Blue II',
+  'Azul verde': 'Blue Green',
+  'Verde amarillo': 'Green Yellow',
+  'Amarillo anaranjado': 'Yellow Orange',
+  'Naranja rojizo': 'Orange Red',
+  'Rojo anaranjado': 'Red Orange',
+  'Rojo violeta': 'Red Violet',
+  'Violeta II': 'Violet II',
+  Marquesina: 'Marquee',
+  Slipstream: 'Slipstream',
   'Colores del tema': 'Theme Colors',
   'Colores estándar': 'Standard Colors',
   'Más colores': 'More Colors',

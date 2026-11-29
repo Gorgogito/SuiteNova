@@ -1,6 +1,7 @@
+import { FieldMenu, FillExtras, QuickStyleGallery } from './LookControls';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
 import { Icon, RibbonItemView, t, type RibbonItem, type RibbonTab } from '@suitenova/core-ui';
-import { CATEGORIES, PAGE_SIZES, STENCILS } from '@suitenova/diagram-core';
+import { CATEGORIES, PAGE_SIZES, STENCILS, BACKGROUNDS, BORDERS, diagramThemes } from '@suitenova/diagram-core';
 import { ChevronDown } from 'lucide-react';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { helpTab, viewTab } from '../common';
@@ -52,6 +53,7 @@ function ColorMenu({ ui, kind }: { ui: DiagramUI; kind: 'fill' | 'stroke' | 'fon
               <button key={col} type="button" style={{ background: col }} aria-label={col} title={col} onClick={() => apply(col)} />
             ))}
           </div>
+          {kind === 'fill' && <FillExtras ctl={ui.ctl} close={() => setOpen(false)} />}
           <div style={{ padding: '4px 8px 8px', display: 'flex', gap: 8, alignItems: 'center' }}>
             <button type="button" className="nv-btn nv-btn--small" onClick={() => apply(null)}>
               {kind === 'font' ? t('Automático') : kind === 'fill' ? t('Sin relleno') : t('Sin línea')}
@@ -311,6 +313,7 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
           { kind: 'button', command: 'diagram.image.icons', size: 'small', keytip: 'IO' },
         ],
       },
+      { id: 'text', label: 'Texto', icon: 'field', items: [{ kind: 'custom', id: 'fieldMenu', label: 'Campo', keytip: 'CD', render: () => <FieldMenu ctl={ui.ctl} /> }] },
       {
         id: 'pages',
         label: 'Páginas',
@@ -423,6 +426,26 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
           { kind: 'button', command: 'diagram.page.setup', size: 'large', keytip: 'CP' },
           { kind: 'button', command: 'diagram.page.landscape', size: 'small', keytip: 'OH' },
           { kind: 'button', command: 'diagram.page.portrait', size: 'small', keytip: 'OV' },
+          { kind: 'button', command: 'diagram.page.fit', size: 'small', keytip: 'AD' },
+        ],
+      },
+      {
+        id: 'themes',
+        label: 'Temas',
+        icon: 'palette',
+        items: [
+          { kind: 'dropdown', id: 'themeMenu', label: 'Temas', icon: 'palette', size: 'large', keytip: 'TM', entries: [{ kind: 'command', command: 'diagram.theme.none' }, { kind: 'separator' }, ...diagramThemes().map((_t, i) => ({ kind: 'command' as const, command: `diagram.theme.${i}` })), { kind: 'separator' }, { kind: 'command', command: 'diagram.theme.everywhere' }] },
+          { kind: 'custom', id: 'quickStyles', label: 'Estilos rápidos', keytip: 'ER', render: () => <QuickStyleGallery ctl={ui.ctl} /> },
+          { kind: 'dropdown', id: 'themeFontMenu', label: 'Fuente del tema', icon: 'text', size: 'small', iconOnly: true, keytip: 'TF', entries: FONT_NAMES.map((n) => ({ kind: 'command' as const, command: `diagram.themefont.${n}` })) },
+        ],
+      },
+      {
+        id: 'backs',
+        label: 'Fondos',
+        icon: 'image',
+        items: [
+          { kind: 'dropdown', id: 'backgroundMenu', label: 'Fondos', icon: 'image', size: 'large', keytip: 'FO', entries: [{ kind: 'command', command: 'diagram.background.none' }, ...BACKGROUNDS.map((k) => ({ kind: 'command' as const, command: `diagram.background.${k}` })), { kind: 'separator' }, { kind: 'command', command: 'diagram.background.everywhere' }] },
+          { kind: 'dropdown', id: 'borderMenu', label: 'Bordes y títulos', icon: 'guides', size: 'large', keytip: 'BT', entries: [{ kind: 'command', command: 'diagram.border.none' }, ...BORDERS.map((k) => ({ kind: 'command' as const, command: `diagram.border.${k}` }))] },
         ],
       },
       {
@@ -477,6 +500,7 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
               { kind: 'command', command: 'diagram.export.png' },
               { kind: 'command', command: 'diagram.export.vsdx' },
               { kind: 'command', command: 'diagram.print' },
+              { kind: 'command', command: 'diagram.print.setup' },
             ],
           },
         ],

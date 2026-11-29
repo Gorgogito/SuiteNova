@@ -200,6 +200,73 @@
   -webkit-user-select: text;
   user-select: text;
 }
+/* quick styles: a column for each colour */
+.dg-quickgrid {
+  display: grid;
+  grid-template-columns: repeat(7, 40px);
+  gap: 6px;
+  padding: 4px;
+}
+.dg-quickgrid button {
+  height: 30px;
+  border-style: solid;
+  border-radius: 3px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dg-quickgrid button[aria-selected='true'] {
+  outline: 2px solid #0f6cbd;
+  outline-offset: 1px;
+}
+.dg-fillextras {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  font-size: 12px;
+}
+.dg-fillextras__row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dg-gradbtn {
+  width: 26px;
+  height: 22px;
+  border: 1px solid #8a8a8a;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.dg-gradbtn[aria-pressed='true'] {
+  outline: 2px solid #0f6cbd;
+}
+.dg-gradbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.dg-gradbtn[data-gradient='none'] { background: #4a7fc1; }
+.dg-gradbtn[data-gradient='down'] { background: linear-gradient(180deg, #4a7fc1, #fff); }
+.dg-gradbtn[data-gradient='right'] { background: linear-gradient(90deg, #4a7fc1, #fff); }
+.dg-gradbtn[data-gradient='diagonal'] { background: linear-gradient(135deg, #4a7fc1, #fff); }
+.dg-gradbtn[data-gradient='radial'] { background: radial-gradient(circle, #4a7fc1, #fff); }
+/* printing: the sheets and what each one takes of the drawing */
+.dg-sheets {
+  display: block;
+  margin: 4px 0;
+}
+.dg-sheet {
+  fill: #fff;
+  stroke: #8a8a8a;
+}
+.dg-sheets__drawing {
+  fill: rgba(15, 108, 189, 0.25);
+  stroke: #0f6cbd;
+}
+.dg-pagetab.is-back {
+  font-style: italic;
+  opacity: 0.8;
+}
 .dg-segment {
   fill: #fff;
   stroke: #0f6cbd;

@@ -1,5 +1,8 @@
 import JSZip from 'jszip';
-import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentThread, type Connector, type DataField, type Diagram, type End, type Font, type Layer, type Outline, type Page, type Shape, type ShapeLink, type Style, type TextSpan } from './model';
+import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentThread, type Connector, type DataField, type Diagram, type End, type Font, type Layer, type Outline, type Page, type Shape, type ShapeLink, type Style, type TextSpan, type Gradient } from './model';
+import { fieldNamed } from './fields';
+import { printCells, printFrom, unitFromVisio } from './vsdx-page';
+import { readPrint, readQuick, readTheme } from './io';
 import { normalizeSpans, type SpanStyle } from './richtext';
 import { midOf, routeOf } from './route';
 import { distToPolyline } from './geometry';
@@ -97,9 +100,9 @@ class Notes {
 const NOTES = {
   pictures: (n: number) => `${n} imagen(es) u objetos incrustados no se importaron.`,
   curves: (n: number) => `${n} forma(s) con curvas especiales se aproximaron con segmentos.`,
-  gradients: (n: number) => `${n} forma(s) con degradado o trama quedaron de un solo color.`,
+  gradients: (n: number) => `${n} forma(s) con trama o degradado del tema quedaron de un solo color.`,
+  stops: (n: number) => `${n} degradado(s) de más de dos colores quedaron con el primero y el último.`,
   richText: (n: number) => `${n} conector(es) con varios formatos de texto quedaron con el que más se usa.`,
-  background: (n: number) => `${n} página(s) de fondo se pusieron en sus páginas, en una capa bloqueada «Fondo».`,
   manyLayers: (n: number) => `${n} forma(s) en varias capas quedaron solo en una.`,
   manyLinks: (n: number) => `${n} forma(s) con varios vínculos conservan solo el primero.`,
   badLinks: (n: number) => `${n} vínculo(s) a archivos o direcciones no admitidas no se importaron.`,
@@ -311,41 +314,56 @@ function look(r: Reading, e: Item): ThemedLook | null {
 const DASHES: Record<number, Style['dash']> = { 1: 'solid', 2: 'dash', 3: 'dot', 4: 'dashdot' };
 const dashOf = (pattern: number): Style['dash'] => DASHES[pattern] ?? 'dash';
 
-function lineOf(r: Reading, e: Item, t: ThemedLook | null): { stroke: string; strokeWidth: number; dash: Style['dash'] } {
+/** The line of a sheet, before its transparency is applied. */
+function lineOf(r: Reading, e: Item, t: ThemedLook | null): { stroke: string; strokeWidth: number; dash: Style['dash']; clear: number } {
   const c = r.doc.cascade;
   const pv = c.cell(e, 'LinePattern', 'LineStyle');
   const pattern = pv === THEMED ? (t ? (t.line === null ? 0 : t.linePattern) : 1) : num(pv, 1);
   const cv = c.cell(e, 'LineColor', 'LineStyle');
-  let stroke = (cv === THEMED ? t?.line : colorOf(r.doc, cv)) ?? '#000000';
-  const trans = num(c.cell(e, 'LineColorTrans', 'LineStyle'), 0);
-  stroke = overWhite(stroke, Math.max(0, Math.min(1, trans)));
+  const stroke = (cv === THEMED ? t?.line : colorOf(r.doc, cv)) ?? '#000000';
+  const clear = Math.max(0, Math.min(1, num(c.cell(e, 'LineColorTrans', 'LineStyle'), 0)));
   const wv = c.cell(e, 'LineWeight', 'LineStyle');
   const weight = wv === THEMED ? (t?.lineWidth ?? 1 / PX) : num(wv, 1 / PX);
-  return { stroke: pattern === 0 || trans >= 0.99 ? 'none' : stroke, strokeWidth: Math.max(0.75, r2(weight * PX)), dash: pattern === 0 ? 'solid' : dashOf(pattern) };
+  return { stroke: pattern === 0 ? 'none' : stroke, strokeWidth: Math.max(0.75, r2(weight * PX)), dash: pattern === 0 ? 'solid' : dashOf(pattern), clear };
 }
 
-function fillOf(r: Reading, e: Item, t: ThemedLook | null): string {
+/** The fill of a sheet, before its transparency is applied. */
+function fillOf(r: Reading, e: Item, t: ThemedLook | null): { fill: string; gradient?: Gradient; clear: number } {
   const c = r.doc.cascade;
   const pv = c.cell(e, 'FillPattern', 'FillStyle');
   const pattern = pv === THEMED ? (t && t.fill === null ? 0 : 1) : num(pv, 1);
-  if (pattern === 0) return 'none';
+  if (pattern === 0) return { fill: 'none', clear: 0 };
   const color = (name: string, themed: string | null | undefined, d: string) => {
     const v = c.cell(e, name, 'FillStyle');
     return (v === THEMED ? themed : colorOf(r.doc, v)) ?? d;
   };
   const fore = color('FillForegnd', t?.fill, '#ffffff');
   const gv = c.cell(e, 'FillGradientEnabled', 'FillStyle');
-  const gradient = gv === THEMED ? !!t?.gradient : num(gv, 0) === 1;
+  const shaded = gv === THEMED ? !!t?.gradient : num(gv, 0) === 1;
   let out = fore;
-  if (gradient) {
+  let gradient: Gradient | undefined;
+  if (shaded) {
     const stops = mergedRows(e, 'FillGradient').flatMap((row) => {
       const cell = (n: string) => row.own?.cells.get(n)?.v ?? row.master?.cells.get(n)?.v;
       const col = colorOf(r.doc, cell('GradientStopColor'));
       return col ? [{ color: col, pos: num(cell('GradientStopPosition'), -1) }] : [];
     }).map((s, i, all) => ({ ...s, pos: s.pos < 0 ? i / Math.max(1, all.length - 1) : s.pos }));
     const themedFore = c.cell(e, 'FillForegnd', 'FillStyle') === THEMED;
-    out = (gv === THEMED || themedFore) && t?.gradient ? t.fillBack : stops.length ? gradientColor(stops) : gradientColor([{ color: fore, pos: 0 }, { color: color('FillBkgnd', t?.fillBack, '#ffffff'), pos: 1 }]);
-    r.doc.notes.add('gradients');
+    if ((gv === THEMED || themedFore) && t?.gradient) {
+      // the shading of a theme stays one colour
+      out = t.fillBack;
+      r.doc.notes.add('gradients');
+    } else if (stops.length >= 2) {
+      const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+      out = sorted[0]!.color;
+      const dir = num(c.cell(e, 'FillGradientDir', 'FillStyle'), 0);
+      const turn = ((degrees(num(c.cell(e, 'FillGradientAngle', 'FillStyle'), Math.PI / 2)) % 360) + 360) % 360;
+      gradient = { color: sorted[sorted.length - 1]!.color, angle: dir ? 0 : turn, ...(dir ? { radial: true } : {}) };
+      if (sorted.length > 2) r.doc.notes.add('stops');
+    } else {
+      out = gradientColor([{ color: fore, pos: 0 }, { color: color('FillBkgnd', t?.fillBack, '#ffffff'), pos: 1 }]);
+      r.doc.notes.add('gradients');
+    }
   } else if (pattern >= 25) {
     out = gradientColor([{ color: fore, pos: 0 }, { color: color('FillBkgnd', t?.fillBack, '#ffffff'), pos: 1 }]);
     r.doc.notes.add('gradients');
@@ -354,15 +372,59 @@ function fillOf(r: Reading, e: Item, t: ThemedLook | null): string {
     out = mix(color('FillBkgnd', t?.fillBack, '#ffffff'), fore, 0.3);
     r.doc.notes.add('gradients');
   }
-  const trans = Math.max(0, Math.min(1, num(c.cell(e, 'FillForegndTrans', 'FillStyle'), 0)));
-  return trans >= 0.99 ? 'none' : overWhite(out, trans);
+  return { fill: out, ...(gradient ? { gradient } : {}), clear: Math.max(0, Math.min(1, num(c.cell(e, 'FillForegndTrans', 'FillStyle'), 0))) };
+}
+
+/**
+ * The colours of a sheet. What is as transparent in its fill as in its line is a transparent shape; other transparencies
+ * are mixed with the white of the page.
+ */
+function paintOf(r: Reading, e: Item, t: ThemedLook | null, filled: boolean): Pick<Style, 'fill' | 'stroke' | 'strokeWidth' | 'dash' | 'opacity' | 'gradient'> {
+  const { clear: lineClear, ...line } = lineOf(r, e, t);
+  const f: { fill: string; gradient?: Gradient; clear: number } = filled ? fillOf(r, e, t) : { fill: 'none', clear: 0 };
+  const through = f.fill !== 'none' && f.clear > 0.005 && f.clear < 0.99 && Math.abs(f.clear - lineClear) < 0.005;
+  const see = (color: string, clear: number) => (color === 'none' || clear >= 0.99 ? 'none' : through ? color : overWhite(color, clear));
+  const fill = see(f.fill, f.clear);
+  return {
+    ...line,
+    stroke: see(line.stroke, lineClear),
+    fill,
+    opacity: through ? r2(1 - f.clear) : 1,
+    ...(f.gradient && fill !== 'none' ? { gradient: { ...f.gradient, color: through ? f.gradient.color : overWhite(f.gradient.color, f.clear) } } : {}),
+  };
+}
+
+const PAGE_FIELDS: Record<string, string> = { 'PAGENUMBER()': 'página', 'PAGECOUNT()': 'páginas', 'PAGENAME()': 'nombre de página', 'FILENAME()': 'documento' };
+
+/** The field of Nova that a row of fields of Visio stands for, if any. */
+function fieldOf(e: Item, ix: number): string | undefined {
+  const row = mergedRows(e, 'Field').find((x) => x.key === String(ix));
+  const cell = (n: string) => row?.own?.cells.get(n) ?? row?.master?.cells.get(n);
+  const formula = cell('Value')?.f.replace(/\s+/g, '').toUpperCase();
+  if (!formula) return undefined;
+  // the time of day if its format counts hours
+  if (formula === 'NOW()') return /H|^T$/i.test(cell('Format')?.v ?? '') ? 'hora' : 'fecha';
+  return PAGE_FIELDS[formula];
 }
 
 const textOf = (e: Item): { value: string; row: string; runs: number; map: [number, number][]; pmap: [number, number][] } => {
   const t = e.own.text ?? e.master?.text ?? { value: '', row: '0', runs: 1, map: [], pmap: [] };
   // Visio also writes the Unicode line separator
-  const lines = t.value.split(String.fromCharCode(0x2028)).join('\n').replace(/\r\n?/g, '\n');
-  return { ...t, value: lines.replace(/\n$/, '') };
+  let value = t.value.split(String.fromCharCode(0x2028)).join('\n').replace(/\r\n?/g, '\n');
+  let map = t.map;
+  let pmap = t.pmap;
+  // the value of a field about the page gives way to its name, from the last one so that the others stay where they are
+  for (const [from, to, ix] of [...(t.fmap ?? [])].sort((a, b) => b[0] - a[0])) {
+    const name = fieldOf(e, ix);
+    if (!name || from < 0 || to > value.length || to < from) continue;
+    const put = `{{${name}}}`;
+    value = value.slice(0, from) + put + value.slice(to);
+    const delta = put.length - (to - from);
+    const moved = (marks: [number, number][]): [number, number][] => marks.map(([p, row]) => [p >= to ? p + delta : p > from ? from : p, row]);
+    map = moved(map);
+    pmap = moved(pmap);
+  }
+  return { ...t, map, pmap, value: value.replace(/\n$/, '') };
 };
 
 type TextOf = ReturnType<typeof textOf>;
@@ -483,20 +545,34 @@ function note(e: Item, name: string): unknown {
   }
 }
 
+/** A text with each field of the page called by its own name. */
+const sameFields = (s: string): string => s.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name: string) => (fieldNamed(name) ? `{{${fieldNamed(name)}}}` : m));
+
 /** The text as it was written in Nova (with its `{{data}}`), unless it has been changed since. */
 function novaText(e: Item, shape: Shape, seen: string): string {
   const mine = note(e, NOVA.text);
   if (typeof mine !== 'string') return seen;
   const room = stencilOf(shape.stencil).text?.(shape.w, shape.h);
   const hidden = !!room && (room.w <= 0 || room.h <= 0);
-  return (hidden && !seen) || resolveText(mine, shape.data).replace(/\n+$/, '') === seen ? mine : seen;
+  return (hidden && !seen) || sameFields(resolveText(mine, shape.data)).replace(/\n+$/, '') === seen ? mine : seen;
 }
 
 /** What a shape of Nova has that Visio has no cell for. */
 function restore(shape: Shape, e: Item): void {
   if (userRow(e, NOVA.showData)) shape.showData = true;
+  const deco = userValue(e, NOVA.deco);
+  if (deco === 'background' || deco === 'border' || deco === 'title') shape.deco = deco;
   const container = readContainer(note(e, NOVA.container));
   if (container) shape.container = container;
+}
+
+/** The quick style Nova noted, while the shape still has the colours it gave. */
+function restoreQuick(shape: Shape, e: Item): void {
+  const kept = note(e, NOVA.quick);
+  if (!Array.isArray(kept)) return;
+  const [color, kind, fill, stroke, text, shade] = kept;
+  const quick = readQuick({ color, kind });
+  if (quick && shape.style.fill === fill && shape.style.stroke === stroke && shape.font.color === text && (shape.style.gradient?.color ?? '') === shade) shape.quick = quick;
 }
 
 function dataOf(e: Item): DataField[] {
@@ -583,17 +659,16 @@ const invisible: Pick<Style, 'fill' | 'stroke'> = { fill: 'none', stroke: 'none'
 /** The style of a sheet that Nova wrote. */
 function novaStyle(r: Reading, e: Item): Style {
   const t = look(r, e);
-  const line = lineOf(r, e, t);
+  const paint = paintOf(r, e, t, true);
   // some stencils draw a part with a thicker or thinner line than the shape has
   const factor = num(userValue(e, NOVA.width), 1) || 1;
-  const painted = fillOf(r, e, t);
   // a drawing painted with the line colour keeps the fill the shape had
   const own = userValue(e, NOVA.fill);
   return {
     ...defaultStyle(),
-    ...line,
-    strokeWidth: r2(line.strokeWidth / factor),
-    fill: own !== undefined && painted === line.stroke ? own : painted,
+    ...paint,
+    strokeWidth: r2(paint.strokeWidth / factor),
+    fill: own !== undefined && paint.fill === paint.stroke ? own : paint.fill,
     shadow: num(r.doc.cascade.cell(e, 'ShdwPattern', 'FillStyle'), 0) > 0,
   };
 }
@@ -632,7 +707,7 @@ function composite(r: Reading, e: Item, m: Matrix): Shape {
     // the compartments of a class
     const seen = joinCompartments(texts.map((p) => textOf(p).value));
     const mine = note(e, NOVA.text);
-    const template = typeof mine === 'string' && joinCompartments(compartments(resolveText(mine, data))) === seen;
+    const template = typeof mine === 'string' && joinCompartments(compartments(sameFields(resolveText(mine, data)))) === seen;
     shape.text = template ? (mine as string) : seen;
     const second = texts[1] ?? texts[0]!;
     shape.font = { ...baseFont(r, second, look(r, second), textOf(second), true), align: 'center', valign: 'middle' };
@@ -658,6 +733,7 @@ function composite(r: Reading, e: Item, m: Matrix): Shape {
       if (marked.length) shape.bullets = marked;
     }
   } else giveText(r, e, shape, raw, raw.value, base);
+  restoreQuick(shape, e);
   return shape;
 }
 
@@ -747,9 +823,8 @@ function settleLanes(page: Page, lanes: LaneRead[]): void {
 function drawing(r: Reading, e: Item, m: Matrix, text: string, font: Font): Shape | null {
   const t = look(r, e);
   const layer = r.layer ?? r.layerOf(e);
-  const line = lineOf(r, e, t);
   const shadow = num(r.doc.cascade.cell(e, 'ShdwPattern', 'FillStyle'), 0) > 0;
-  const style: Style = { ...defaultStyle(), ...line, fill: 'none', shadow };
+  const style: Style = { ...defaultStyle(), ...paintOf(r, e, t, false), shadow };
   const box = boxOf(r, m, e.w, e.h);
 
   const foreign = e.own.foreign ?? e.master?.foreign;
@@ -771,11 +846,11 @@ function drawing(r: Reading, e: Item, m: Matrix, text: string, font: Font): Shap
   const nova = userValue(e, NOVA.stencil);
   if (nova && hasStencil(nova)) return makeShape(box, nova, novaStyle(r, e), font, text, layer);
   const { outlines, area, extent } = outlinesOf(r, e);
-  style.fill = outlines.some((o) => o.fill) ? fillOf(r, e, t) : 'none';
+  if (outlines.some((o) => o.fill)) Object.assign(style, paintOf(r, e, t, true));
 
   const known = e.instanceOf && !e.own.kids.length && !e.instanceOf.tops[0]?.kids.length && ![...e.own.sections.keys()].some((k) => k.startsWith('Geometry')) ? STENCIL_OF[e.instanceOf.name.replace(/\.\d+$/, '')] : undefined;
   // the shape of Nova takes the room the drawing of Visio takes
-  if (known) return makeShape(extent && extent[2] > 0 && extent[3] > 0 ? boxOfArea(r, m, extent) : box, known, { ...style, fill: fillOf(r, e, t) }, font, text, layer);
+  if (known) return makeShape(extent && extent[2] > 0 && extent[3] > 0 ? boxOfArea(r, m, extent) : box, known, { ...style, ...paintOf(r, e, t, true) }, font, text, layer);
 
   const visible = outlines.filter((o) => (o.fill && style.fill !== 'none') || (o.stroke && style.stroke !== 'none'));
   if (!visible.length) return text ? makeShape(box, 'text', { ...style, ...invisible }, font, text, layer) : null;
@@ -910,6 +985,7 @@ function visit(r: Reading, own: Raw, parent: Matrix, context: Master | undefined
     else if (!apart && userRow(e, NOVA.text)) main.text = novaText(e, main, text);
   }
   if (label) giveText(r, e, label, raw, text, font);
+  if (main) restoreQuick(main, e);
   if (r.picture && main && userRow(e, NOVA.stencil)) {
     const p = r.picture;
     const smaller = p.box.w < main.w - 0.5 || p.box.h < main.h - 0.5;
@@ -974,7 +1050,7 @@ function addConnectors(r: Reading, connects: Node[]): void {
       }
       return { shape: target.shape.id, port };
     };
-    const line = lineOf(r, e, t);
+    const line = paintOf(r, e, t, false);
     const stored = userValue(e, NOVA.arrows)?.split(',') ?? [];
     const arrow = (n: string, themed: number | undefined, mine: string | undefined): Arrow => {
       const v = r.doc.cascade.cell(e, n, 'LineStyle');
@@ -1096,10 +1172,8 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
     });
   }
 
-  // a background page used by another page goes into it; one nobody uses stays as a page
-  const used = new Set(raw.map((p) => p.back).filter((x): x is string => !!x && raw.some((q) => q.id === x && q.background)));
-  const shown = raw.filter((p) => !(p.background && used.has(p.id)));
-  if (used.size) doc.notes.add('background', used.size);
+  // background pages go after the others, as Visio shows their tabs
+  const shown = [...raw.filter((p) => !p.background), ...raw.filter((p) => p.background)];
 
   const diagram = newDiagram('Dibujo importado');
   diagram.pages = [];
@@ -1119,16 +1193,20 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
     const H = cell('PageHeight', 8.27) * scale;
     const page: Page = { id: ids[index]!, name: p.name, width: Math.round(W * PX), height: Math.round(H * PX), grid: 8, background: '#ffffff', shapes: [], connectors: [] };
     diagram.pages.push(page);
+    if (p.background) page.isBackground = true;
+    // the background drawn behind it, never in a circle
+    const behind = shown.findIndex((q) => q.id === p.back && q.background);
+    const loops = (from: RawPage, seen = new Set<RawPage>()): boolean => {
+      if (seen.has(from)) return true;
+      seen.add(from);
+      const next = raw.find((q) => q.id === from.back && q.background);
+      return !!next && loops(next, seen);
+    };
+    if (behind >= 0 && !loops(p)) page.backPage = ids[behind]!;
+    pageSetup(page, p, scale);
 
     // layers
     const rows = [...(p.sheet.sections.get('Layer')?.rows.values() ?? [])];
-    const chain: RawPage[] = [];
-    for (let b = p.back; b && chain.length < 8; ) {
-      const q = raw.find((x) => x.id === b && x.background);
-      if (!q || chain.includes(q)) break;
-      chain.unshift(q);
-      b = q.back;
-    }
     const layers: Layer[] = rows.map((row) => {
       const v = (n: string, d: number) => num(row.cells.get(n)?.v, d);
       return { id: newId('ly'), name: row.cells.get('Name')?.v || `Capa ${Number(row.key) + 1}`, visible: v('Visible', 1) === 1, locked: v('Lock', 0) === 1, printable: v('Print', 1) === 1 };
@@ -1137,9 +1215,8 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
     const lanes: LaneRead[] = [];
     const lines: LineRead[] = [];
     const sheetsOnPage = new Map<string, { shape: Shape; item: Item; m: Matrix }>();
-    const back: Layer | undefined = chain.length ? { id: newId('ly'), name: 'Fondo', visible: true, locked: true, printable: true } : undefined;
 
-    const read = (q: RawPage, forced: string | undefined) => {
+    const read = (q: RawPage) => {
       const theme = pageTheme(doc, q.sheet);
       doc.cascade.themed = !!theme;
       const r: Reading = {
@@ -1151,8 +1228,7 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
         pageNames,
         lanes,
         lines,
-        layer: forced,
-        sheets: forced ? new Map() : sheetsOnPage,
+        sheets: sheetsOnPage,
         connectors: [],
         glued: new Set((q.contents?.Connects?.Connect ?? []).map((c: Node) => String(c['@_FromSheet']))),
         layerOf: (e) => {
@@ -1166,24 +1242,22 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
       const root: Matrix = [scale, 0, 0, scale, 0, 0, 0];
       for (const s of q.contents?.Shapes?.Shape ?? []) {
         const raw = readShape(s);
-        // the guides of the page itself; a background brings only its drawing
-        if (raw.attrs.Type === 'Guide' && !forced) addPageGuide(r, raw, scale);
+        if (raw.attrs.Type === 'Guide') addPageGuide(r, raw, scale);
         else visit(r, raw, scale === 1 ? IDENTITY : root, undefined, undefined, 0);
       }
       addConnectors(r, q.contents?.Connects?.Connect ?? []);
     };
-    for (const q of chain) read(q, back!.id);
-    read(p, undefined);
+    read(p);
 
     settleLanes(page, lanes);
 
-    if (layers.length || back) {
+    if (layers.length) {
       // what is on no layer of Visio needs one of its own: Nova puts it on the first
       // (a group, which draws nothing of its own, may well be on none)
-      const needsDefault = !layers.length || [...page.shapes, ...page.connectors].some((it) => !it.layer);
-      const free: Layer | undefined = needsDefault ? { id: newId('ly'), name: layers.length ? 'Sin capa' : 'Capa 1', visible: true, locked: false, printable: true } : undefined;
+      const needsDefault = [...page.shapes, ...page.connectors].some((it) => !it.layer);
+      const free: Layer | undefined = needsDefault ? { id: newId('ly'), name: 'Sin capa', visible: true, locked: false, printable: true } : undefined;
       if (free) for (const it of [...page.shapes, ...page.connectors]) if (!it.layer) it.layer = free.id;
-      page.layers = [...(free ? [free] : []), ...layers, ...(back ? [back] : [])];
+      page.layers = [...(free ? [free] : []), ...layers];
       const usable = (l: Layer | undefined) => !!l && l.visible && !l.locked;
       const marked = layers[rows.findIndex((row) => row.cells.get('Active')?.v === '1')];
       page.activeLayer = (usable(marked) ? marked! : (page.layers.find(usable) ?? page.layers[0]!)).id;
@@ -1199,7 +1273,39 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
 
   await readComments(zip, docRels, pageByVisioId);
   if (!diagram.pages.length) diagram.pages.push(newDiagram().pages[0]!);
+  if (diagram.pages.every((p) => p.isBackground)) delete diagram.pages[0]!.isBackground;
   return { diagram, warnings: doc.notes.list() };
+}
+
+/** Units, scale, printing and theme of a page: from the cells of its sheet, and the note of Nova where it still holds. */
+function pageSetup(page: Page, p: RawPage, scale: number): void {
+  const get = (k: string): number | undefined => {
+    const v = p.sheet.cells.get(k)?.v;
+    const n = v === undefined ? NaN : Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  let mine: { theme?: unknown; print?: unknown; background?: unknown; units?: unknown } = {};
+  try {
+    mine = JSON.parse(p.sheet.sections.get('User')?.rows.get(NOVA.page)?.cells.get('Value')?.v ?? '{}') ?? {};
+  } catch {
+    /* a damaged note is left aside */
+  }
+  const real = Math.round((1 / scale) * 1e6) / 1e6;
+  if (real !== 1 && real >= 0.001 && real <= 100000) page.scale = real;
+  // a drawing of Nova in pixels stays in pixels although Visio gave it its units
+  const units = unitFromVisio(p.sheet.cells.get('DrawingScale')?.u);
+  if (units && !(mine.units === 'px' && real === 1)) page.units = units;
+  const print = printFrom(get);
+  const kept = readPrint(mine.print);
+  // the note says more (paper like the page); it holds while the cells say what it would write
+  const written = kept && new Map(printCells(kept).map(([n, v]) => [n, v]));
+  // Visio leaves out the paper when it is the one of its printer
+  const said = printFrom((k) => get(k) ?? (k === 'PaperKind' || k === 'PrintPageOrientation' ? written?.get(k) : undefined));
+  if (kept && JSON.stringify(printFrom((k) => written!.get(k))) === JSON.stringify(said)) page.print = kept;
+  else if (print) page.print = print;
+  const theme = readTheme(mine.theme);
+  if (theme) page.theme = theme;
+  if (typeof mine.background === 'string' && /^#[0-9a-fA-F]{6}$/.test(mine.background)) page.background = mine.background;
 }
 
 /** Visio keeps the comments flat; those on the same shape (or the same page, if they are about the page) are one conversation. */
