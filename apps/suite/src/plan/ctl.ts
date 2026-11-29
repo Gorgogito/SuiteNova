@@ -1,10 +1,10 @@
 import {
   addTask, assignResource, deleteTasks, fieldContext, filteredRows, formatDate, groupTasks, insertProject, linkTasks, moveBranch, newProject, nowIn, schedule, setBaseline, shiftOutline, splitTask, subtreeEnd, unlinkTasks, updateTask, wouldCycle,
-  clearBaseline, clearLeveling, levelResources, removeSplits,
+  clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
 } from '@suitenova/plan-core';
-import { t } from '@suitenova/core-ui';
+import { getLocale, t } from '@suitenova/core-ui';
 import { DEFAULT_COLUMNS, applyCell, isEditable } from './columns';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import { MacroRecorder } from '../macros/recorder';
@@ -18,6 +18,9 @@ export type Column = string;
 /** Pixels per calendar day for each timeline scale. */
 export const PX_PER_DAY: Record<Scale, number> = { hour: 288, day: 28, week: 9, month: 3 };
 export const ROW_H = 28;
+
+// predecessors are written in the language of the program: "2FC+1d" in Spanish, "2FS+1d" in English
+setLinkLanguage(getLocale);
 
 const MAX_UNDO = 100;
 
@@ -45,6 +48,10 @@ export class PlanCtl {
   fileName: string | null = null;
   filePath: string | null = null;
   dirty = false;
+  /** The project as it was last written to its file; null after opening another one. */
+  savedProject: Project | null = null;
+  /** How many cell edits have been refused (to know whether what was being typed went in). */
+  refused = 0;
   /** Shown while a bar is being dragged; the real project changes once on release. */
   preview: Project | null = null;
   message = '';
@@ -213,14 +220,21 @@ export class PlanCtl {
     this.fileName = name;
     this.filePath = path;
     this.dirty = false;
+    this.savedProject = null;
     this.message = '';
     this.touch();
   }
-  markSaved(name: string, path: string | null): void {
+  /** `written` is the project that went into the file: changes made while it was being written are still unsaved. */
+  markSaved(name: string, path: string | null, written: Project = this.project): void {
     this.fileName = name;
     this.filePath = path;
-    this.dirty = false;
+    this.savedProject = written;
+    this.dirty = this.project !== written;
     this.touch();
+  }
+  /** Is what is on screen the same as what was saved? */
+  get upToDate(): boolean {
+    return !this.dirty && this.savedProject === this.project;
   }
   reset(): void {
     this.load(newProject('Proyecto nuevo'), null, null);
@@ -479,7 +493,10 @@ export class PlanCtl {
     const ctx = this.ctx;
     if (!ctx || !isEditable(ctx, i, col)) return null;
     const r = applyCell(ctx, i, col, text);
-    if ('error' in r) return r.error;
+    if ('error' in r) {
+      this.refused++;
+      return r.error;
+    }
     this.commit(r.project);
     return null;
   }

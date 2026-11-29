@@ -277,7 +277,7 @@ registerMessages('en', {
   'Recursos y trabajo': 'Resources and work',
   Avanzado: 'Advanced',
   'Campos personalizados': 'Custom fields',
-  'Predecesoras (por ejemplo 1;3SS+2d;4FF-1d;5FS+2ed)': 'Predecessors (for example 1;3SS+2d;4FF-1d;5FS+2ed)',
+  'Predecesoras (por ejemplo 1;3CC+2d;4FF-1d;5FC+2ed)': 'Predecessors (for example 1;3SS+2d;4FF-1d;5FS+2ed)',
   'Acumulación del costo fijo': 'Fixed cost accrual',
   'Al comenzar': 'At start',
   Prorrateado: 'Prorated',

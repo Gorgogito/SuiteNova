@@ -11,6 +11,8 @@ export interface CommandDef {
   shortcut?: string | string[];
   /** Shown in tooltips but not bound (for shortcuts handled natively, e.g. Ctrl+C). */
   hint?: string;
+  /** While a text box has the focus the keys belong to it (Ctrl+Z undoes what is being typed, not the document). */
+  yieldsToTyping?: boolean;
   run: () => void;
   enabled?: () => boolean;
   checked?: () => boolean;
@@ -73,6 +75,17 @@ export function formatShortcut(spec: string): string {
 
 export function normalizeText(s: string): string {
   return s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
+
+const TEXT_INPUTS = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+
+/** Is the keyboard being used to write text there? */
+export function isTypingTarget(target: unknown): boolean {
+  const el = target as { tagName?: string; type?: string; readOnly?: boolean; disabled?: boolean; isContentEditable?: boolean } | null;
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName !== 'TEXTAREA' && !(el.tagName === 'INPUT' && TEXT_INPUTS.has((el.type ?? '').toLowerCase()))) return false;
+  return !el.readOnly && !el.disabled;
 }
 
 export class CommandRegistry {
@@ -148,8 +161,9 @@ export class CommandRegistry {
   /** Dispatch a keyboard event. Returns true when a command handled it. */
   handleKeyEvent(e: KeyboardEvent): boolean {
     if (e.defaultPrevented) return false;
+    const typing = isTypingTarget(e.target);
     for (const [id, shortcuts] of this.parsed) {
-      if (shortcuts.some((s) => matchesShortcut(e, s)) && this.isEnabled(id)) {
+      if (shortcuts.some((s) => matchesShortcut(e, s)) && !(typing && this.commands.get(id)?.yieldsToTyping) && this.isEnabled(id)) {
         e.preventDefault();
         this.run(id);
         return true;

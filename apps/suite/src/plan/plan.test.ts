@@ -409,6 +409,42 @@ describe('Nova Plan: leveling, priority and live subprojects', () => {
     // Pago Pago is 20 h behind Tokyo
     expect(tokyo - ctl.project.statusDate!).toBe(20 * 60);
   });
+  it('writes predecessors in the language of the program and keeps a lag in percent', () => {
+    const ctl = sample();
+    expect(ctl.commitCell(1, 'predecessors', '1FC+50%')).toBeNull();
+    expect(ctl.project.tasks[1]!.links[0]).toMatchObject({ type: 'FS', lag: 50, percent: true });
+    expect(cell(ctl, 1, 'predecessors')).toBe('1FC+50%');
+    expect(ctl.commitCell(2, 'predecessors', '2CF')).toBeNull();
+    expect(ctl.project.tasks[2]!.links[0]!.type).toBe('SF');
+    const locale = getLocale();
+    setLocale('en');
+    try {
+      expect(cell(ctl, 1, 'predecessors')).toBe('1FS+50%');
+      expect(cell(ctl, 2, 'predecessors')).toBe('2SF');
+    } finally {
+      setLocale(locale);
+    }
+  });
+  it('says "saved" only while the screen is what went into the file', () => {
+    const ctl = sample();
+    expect(ctl.upToDate).toBe(false);
+    ctl.markSaved('obra.novaplan', null);
+    expect([ctl.upToDate, ctl.dirty]).toEqual([true, false]);
+    ctl.patch(0, { name: 'Otra' });
+    expect([ctl.upToDate, ctl.dirty]).toEqual([false, true]);
+    // a change made while the file was being written is still pending
+    const written = ctl.project;
+    ctl.patch(0, { name: 'Otra más' });
+    ctl.markSaved('obra.novaplan', null, written);
+    expect([ctl.upToDate, ctl.dirty]).toEqual([false, true]);
+    ctl.reset();
+    expect(ctl.upToDate).toBe(false);
+  });
+  it('counts the refused cell edits', () => {
+    const ctl = sample();
+    expect(ctl.commitCell(0, 'duration', 'mucho')).toMatch(/duración/);
+    expect(ctl.refused).toBe(1);
+  });
   it('switches the live link of a subproject on and off, and inserts one as live', () => {
     const ctl = sample();
     const other = sample().project;

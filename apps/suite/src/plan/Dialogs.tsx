@@ -1,8 +1,8 @@
 import { Button, DialogActions, DialogContent, DialogTitle, Input } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
 import {
-  BASELINES, CONSTRAINT_LABEL, TASK_TYPE_LABEL, baselineName, checkFormula, fieldType, fieldsOf, formatDuration, formatPredecessors, formatTime, linkTasks, newAssignment, newCalendar, newId, parseDateTime,
-  dayBasis, validZone, zoneNames, parseDuration, parsePredecessors, schedule, setAssignments, setDuration, setEffortDriven, setTaskType, setWork, updateTask, BUILTIN_FILTERS,
+  BASELINES, CONSTRAINT_LABEL, TASK_TYPE_LABEL, baselineName, checkFormula, fieldType, fieldsOf, formatDuration, formatPredecessors, formatTime, newAssignment, newCalendar, newId, parseDateTime,
+  dayBasis, validZone, zoneNames, parseDuration, schedule, setAssignments, setDuration, setEffortDriven, setPredecessors, setTaskType, setWork, updateTask, BUILTIN_FILTERS,
   type Accrual, type CalendarDef, type ConstraintType, type CustomFieldDef, type FilterCriterion, type FilterDef, type FilterOp, type GroupDef, type Project, type Task, type TaskType, type WorkPeriod,
 } from '@suitenova/plan-core';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -190,15 +190,9 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
         p = setWork(p, id, w);
       }
       // predecessors
-      const pr = parsePredecessors(preds, p, index);
+      const pr = setPredecessors(p, index, preds);
       if (pr.error) return fail(pr.error, 'preds');
-      let probe: Project = { ...p, tasks: p.tasks.map((x, k) => (k === index ? { ...x, links: [] } : x)) };
-      for (const l of pr.links) {
-        const res = linkTasks(probe, l.task, id, l.type, l.lag, l.elapsed);
-        if (res.error && !/ya están vinculadas/.test(res.error)) return fail(res.error, 'preds');
-        probe = res.project;
-      }
-      p = probe;
+      p = pr.project;
     } else {
       p = updateTask(p, id, patch);
     }
@@ -254,7 +248,7 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
           </>
         )}
         {tab === 'preds' && (
-          <Field id="pl-f-preds" label="Predecesoras (por ejemplo 1;3SS+2d;4FF-1d;5FS+2ed)">
+          <Field id="pl-f-preds" label="Predecesoras (por ejemplo 1;3CC+2d;4FF-1d;5FC+2ed)">
             <Input id="pl-f-preds" value={preds} placeholder="1;3SS+2d" onChange={(_e, d) => setPreds(d.value)} />
           </Field>
         )}

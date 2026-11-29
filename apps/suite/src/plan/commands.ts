@@ -1,6 +1,7 @@
 import type { CommandDef } from '@suitenova/core-ui';
 import { BUILTIN_FILTERS, REPORTS, newResource, type ReportId } from '@suitenova/plan-core';
 import type { PlanCtl, PlanView, Scale } from './ctl';
+import { commitTyping } from './typing';
 
 export type PlanDialog = 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
 
@@ -78,13 +79,13 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'help.shortcuts', label: 'Atajos de teclado', icon: 'keyboard', run: () => ui.openDialog('shortcuts') });
 
   // ---- edit
-  add({ id: 'plan.undo', label: 'Deshacer', icon: 'undo', shortcut: 'Ctrl+Z', enabled: () => c.canUndo, run: () => c.undo() });
-  add({ id: 'plan.redo', label: 'Rehacer', icon: 'redo', shortcut: ['Ctrl+Y', 'Ctrl+Shift+Z'], enabled: () => c.canRedo, run: () => c.redo() });
+  add({ id: 'plan.undo', label: 'Deshacer', icon: 'undo', shortcut: 'Ctrl+Z', yieldsToTyping: true, enabled: () => c.canUndo, run: () => c.undo() });
+  add({ id: 'plan.redo', label: 'Rehacer', icon: 'redo', shortcut: ['Ctrl+Y', 'Ctrl+Shift+Z'], yieldsToTyping: true, enabled: () => c.canRedo, run: () => c.redo() });
 
   // ---- tasks
   add({ id: 'plan.task.add', label: 'Tarea nueva', icon: 'plus', shortcut: 'Ctrl+Alt+N', run: () => c.add() });
   add({ id: 'plan.task.milestone', label: 'Hito nuevo', icon: 'milestone', run: () => c.addMilestone() });
-  add({ id: 'plan.task.delete', label: 'Eliminar tarea', icon: 'trash', shortcut: 'Ctrl+Delete', enabled: sel, run: () => c.deleteSelected() });
+  add({ id: 'plan.task.delete', label: 'Eliminar tarea', icon: 'trash', shortcut: 'Ctrl+Delete', yieldsToTyping: true, enabled: sel, run: () => c.deleteSelected() });
   add({ id: 'plan.task.info', label: 'Información de la tarea…', icon: 'info', shortcut: 'Shift+F2', enabled: has, run: () => ui.openDialog('task') });
   add({ id: 'plan.task.indent', label: 'Aumentar sangría (subordinar)', icon: 'indentMore', shortcut: 'Alt+Shift+Right', enabled: () => c.canShift(1), run: () => c.shift(1) });
   add({ id: 'plan.task.outdent', label: 'Disminuir sangría (ascender)', icon: 'indentLess', shortcut: 'Alt+Shift+Left', enabled: () => c.canShift(-1), run: () => c.shift(-1) });
@@ -143,5 +144,6 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.expandAll', label: 'Expandir todo', icon: 'plus', enabled: gantt, run: () => c.setAllCollapsed(false) });
   add({ id: 'plan.collapseAll', label: 'Contraer todo', icon: 'minus', enabled: gantt, run: () => c.setAllCollapsed(true) });
   for (const [s, label] of [['day', 'Días'], ['week', 'Semanas'], ['month', 'Meses']] as const) add({ id: `plan.step.${s}`, label: `Tablas y gráficos por ${label.toLowerCase()}`, icon: 'calendar', checked: () => c.usageStep === s, run: () => c.setUsageStep(s) });
-  return defs;
+  // what is being written goes into the project before anything else is done with it; if it is refused, nothing is done
+  return defs.map((d) => (d.yieldsToTyping ? d : { ...d, run: () => commitTyping(c) && d.run() }));
 }

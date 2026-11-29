@@ -89,6 +89,29 @@ describe('CommandRegistry', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('leaves to a text box the shortcuts that yield to typing', () => {
+    const r = new CommandRegistry();
+    const undo = vi.fn();
+    const save = vi.fn();
+    r.register({ id: 'undo', label: 'Undo', shortcut: 'Ctrl+Z', yieldsToTyping: true, run: undo });
+    r.register({ id: 'save', label: 'Save', shortcut: 'Ctrl+S', run: save });
+    const press = (target: HTMLElement, k: string) => {
+      const e = key({ key: k, ctrlKey: true });
+      Object.defineProperty(e, 'target', { value: target });
+      return { handled: r.handleKeyEvent(e), e };
+    };
+    const text = document.createElement('input');
+    const check = Object.assign(document.createElement('input'), { type: 'checkbox' });
+    const locked = Object.assign(document.createElement('input'), { readOnly: true });
+    const inBox = press(text, 'z');
+    expect([inBox.handled, inBox.e.defaultPrevented]).toEqual([false, false]);
+    expect(press(document.createElement('textarea'), 'z').handled).toBe(false);
+    expect(undo).not.toHaveBeenCalled();
+    expect(press(text, 's').handled).toBe(true);
+    for (const el of [check, locked, document.createElement('div')]) expect(press(el, 'z').handled).toBe(true);
+    expect(undo).toHaveBeenCalledTimes(3);
+  });
+
   it('unregisters', () => {
     const r = new CommandRegistry();
     const off = r.register({ id: 'a', label: 'A', run: () => {} });

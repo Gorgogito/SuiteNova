@@ -142,14 +142,14 @@ await check('add tasks, edit cells inline (durations with units), bad input is r
 
 await check('predecessors with lags reschedule the tasks; times of day are shown', async () => {
   await editCell(1, 'predecessors', '1');
-  await editCell(2, 'predecessors', '2FS+1d');
+  await editCell(2, 'predecessors', '2FC+1d');
   await editCell(3, 'predecessors', '3');
   assert.equal(await text(1, 'start'), '05/03/2025 08:00');
   assert.equal(await text(1, 'finish'), '07/03/2025 17:00');
   assert.equal(await text(2, 'start'), '11/03/2025 08:00');
   assert.equal(await text(2, 'finish'), '17/03/2025 17:00');
   assert.equal(await text(3, 'start'), '17/03/2025 17:00');
-  assert.equal(await text(2, 'predecessors'), '2FS+1d');
+  assert.equal(await text(2, 'predecessors'), '2FC+1d');
   const a = await box(bar(1).locator('.pl-body'));
   const b = await box(bar(2).locator('.pl-body'));
   assert.ok(b.x > a.x + a.width, 'B starts after A ends');
@@ -768,7 +768,7 @@ await check('a Project XML written by another tool: 6-hour days, SS link with la
   assert.equal(await ev(() => window.__novaPlan.ctl.project.minutesPerDay), 360);
   assert.equal(await text(1, 'duration'), '4d');
   assert.equal(await text(2, 'duration'), '2d');
-  assert.equal(await text(2, 'predecessors'), '2SS+1d');
+  assert.equal(await text(2, 'predecessors'), '2CC+1d');
   assert.equal((await text(1, 'start')).slice(0, 10), '03/03/2025');
   assert.match(await text(2, 'start'), /^03\/03\/2025 1\d:/); // one 6-hour day after the start of Uno, in minutes
   assert.equal(await ev(() => window.__novaPlan.ctl.dirty), true, 'imported projects are unsaved');
@@ -798,7 +798,7 @@ await check('print builds a page with the table (chosen columns) and the chart',
   assert.match(html, /<h1>Externo<\/h1>/);
   assert.match(html, /Uno/);
   assert.match(html, /<svg/);
-  assert.match(html, /<th>Trabajo<\/th>|<th>Predecesoras<\/th>/);
+  assert.match(html, />(Trabajo|Predecesoras)<\/div>/);
   await tab('Tarea');
 });
 

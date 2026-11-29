@@ -1,6 +1,6 @@
 export { AppFrame, useSystemDark, useThemeMode, type AppFrameProps } from './AppFrame';
 export { Backstage, type BackstageEntry, type BackstageProps } from './Backstage';
-export { CommandRegistry, formatShortcut, matchesShortcut, normalizeText, parseShortcut, type CommandDef } from './commands';
+export { CommandRegistry, formatShortcut, isTypingTarget, matchesShortcut, normalizeText, parseShortcut, type CommandDef } from './commands';
 export { useCommandState, useCore } from './context';
 export { coreCommands, SETTING_LOCALE, SETTING_RIBBON_COLLAPSED, SETTING_THEME } from './core-commands';
 export { Icon, registerIcon, type IconComponent } from './icons';

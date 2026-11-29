@@ -275,13 +275,13 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
                     </select>
                   </td>
                   <td>
-                    <input className="nv-input pl-narrow" aria-label={`${t('Unidades máx. (%)')}, ${r.name}`} disabled={r.type !== 'work'} defaultValue={Math.round(r.maxUnits * 100)} key={`${r.id}u${r.maxUnits}`} onBlur={(e) => num(r.id, e.target.value, 'maxUnits', 100)} />
+                    <input className="nv-input pl-narrow" aria-label={`${t('Unidades máx. (%)')}, ${r.name}`} disabled={r.type !== 'work'} defaultValue={Math.round(r.maxUnits * 100)} key={`${r.id}u${r.maxUnits}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'maxUnits', 100)} />
                   </td>
                   <td>
-                    <input className="nv-input pl-narrow" aria-label={`${t('Tasa estándar (por hora)')}, ${r.name}`} defaultValue={r.rate} key={`${r.id}t${r.rate}`} onBlur={(e) => num(r.id, e.target.value, 'rate')} />
+                    <input className="nv-input pl-narrow" aria-label={`${t('Tasa estándar (por hora)')}, ${r.name}`} defaultValue={r.rate} key={`${r.id}t${r.rate}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'rate')} />
                   </td>
                   <td>
-                    <input className="nv-input pl-narrow" aria-label={`${t('Costo por uso')}, ${r.name}`} defaultValue={r.costPerUse} key={`${r.id}c${r.costPerUse}`} onBlur={(e) => num(r.id, e.target.value, 'costPerUse')} />
+                    <input className="nv-input pl-narrow" aria-label={`${t('Costo por uso')}, ${r.name}`} defaultValue={r.costPerUse} key={`${r.id}c${r.costPerUse}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'costPerUse')} />
                   </td>
                   <td>
                     <select className="nv-select" aria-label={`${t('Calendario')}, ${r.name}`} value={r.calendar ?? ''} onChange={(e) => update(r.id, { calendar: e.target.value || null })}>
@@ -297,7 +297,7 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
                   <td>{text(r, 'email', 'Correo')}</td>
                   {custom.map((c) => (
                     <td key={c.id}>
-                      <input className="nv-input" aria-label={`${c.name}, ${r.name}`} defaultValue={String(r.custom[c.id] ?? '')} key={`${r.id}${c.id}${String(r.custom[c.id] ?? '')}`} onBlur={(e) => update(r.id, { custom: { ...r.custom, [c.id]: e.target.value === '' ? null : c.type === 'number' || c.type === 'cost' ? Number(e.target.value.replace(',', '.')) || 0 : e.target.value } })} />
+                      <input className="nv-input" aria-label={`${c.name}, ${r.name}`} defaultValue={String(r.custom[c.id] ?? '')} key={`${r.id}${c.id}${String(r.custom[c.id] ?? '')}`} onBlur={(e) => e.target.value !== e.target.defaultValue && update(r.id, { custom: { ...r.custom, [c.id]: e.target.value === '' ? null : c.type === 'number' || c.type === 'cost' ? Number(e.target.value.replace(',', '.')) || 0 : e.target.value } })} />
                     </td>
                   ))}
                   <td className="pl-usenum">{hours(sumOf(mine.map((a) => a.work)))}</td>

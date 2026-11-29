@@ -1,20 +1,21 @@
 import { t } from '@suitenova/core-ui';
-import { dayBasis, dateOfDay, dayOfTime, dowOf, formatDuration, formatTime, nowIn, type Day, type Time } from '@suitenova/plan-core';
+import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, nowIn, type Day, type Time } from '@suitenova/plan-core';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cellText, columnDef, type ColumnDef } from './columns';
 import { PX_PER_DAY, ROW_H, type Column, type PlanCtl } from './ctl';
+import type { PrintChart } from './print';
+import { HEAD_H, timescale } from './timescale';
 
 export interface GanttHandle {
+  /** The chart as drawn (all of it when `fullRender` is on), to be printed. */
+  chart(): PrintChart | null;
   scrollToDay(day: Day): void;
   scrollToSelection(): void;
 }
 
-const HEAD_H = 44;
 const OVERSCAN = 8;
 const ID_W = 36;
-const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const DOW = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 
 type Gesture =
   | { kind: 'move'; index: number; x0: number; start: Time; moved: boolean }
@@ -37,7 +38,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   const scroller = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const [linkDrag, setLinkDrag] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
-  const [edit, setEdit] = useState<{ row: number; col: Column; text: string } | null>(null);
+  const [edit, setEdit] = useState<{ row: number; col: Column; text: string; original: string } | null>(null);
   const [cursorCol, setCursorCol] = useState<Column>('name');
   // what is on screen: only these rows and days are drawn, so a project with thousands of tasks stays light
   const [view, setView] = useState({ top: 0, left: 0, w: 1200, h: 600 });
@@ -104,6 +105,22 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   const dTo = Math.min(hi, lo + Math.ceil(xTo / ppd) + 1);
 
   useImperativeHandle(ref, () => ({
+    chart() {
+      const layer = scroller.current?.querySelector('svg.pl-svg .pl-layer');
+      const marker = scroller.current?.querySelector('svg.pl-svg defs');
+      if (!layer || !marker) return null;
+      // names are written to the right of the bars: the chart ends after the last of them
+      let right = 0;
+      sched?.tasks.forEach((s, i) => {
+        right = Math.max(right, x(s.finish) + 24 + (project.tasks[i]?.name.length ?? 0) * 6.5);
+        const dead = project.tasks[i]?.deadline;
+        if (dead != null) right = Math.max(right, x(dead) + 8);
+        const base = project.baselines[ctl.baselineShown]?.tasks[s.id];
+        if (base) right = Math.max(right, x(base.finish) + 8);
+      });
+      const all = timescale(ctl.scale, lo, hi, lo, hi, ppd, isOff);
+      return { defs: marker.outerHTML, body: layer.innerHTML, width: Math.min(width, Math.ceil(right)), ticks: all, snap: ctl.scale === 'hour' ? ppd : 7 * ppd, centred: ctl.scale === 'day' };
+    },
     scrollToDay(day) {
       const el = scroller.current;
       if (el) el.scrollLeft = Math.max(0, xd(day) - (el.clientWidth - TABLE_W) / 2);
@@ -126,29 +143,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   }, [ctl.scale, zoom, startDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- header ticks (visible part only)
-  const top: { x: number; w: number; label: string }[] = [];
-  const bottom: { x: number; w: number; label: string; weekend?: boolean }[] = [];
-  for (let d = dFrom; d < dTo; d++) {
-    const dt = dateOfDay(d);
-    const first = dt.getUTCDate() === 1 || d === dFrom;
-    const mEnd = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1) / 86400000;
-    if (ctl.scale === 'month') {
-      if (first) {
-        bottom.push({ x: xd(d), w: (Math.min(mEnd, hi) - d) * ppd, label: MONTHS[dt.getUTCMonth()]! });
-        if (dt.getUTCMonth() === 0 || d === dFrom) {
-          const yEnd = Date.UTC(dt.getUTCFullYear() + 1, 0, 1) / 86400000;
-          top.push({ x: xd(d), w: (Math.min(yEnd, hi) - d) * ppd, label: String(dt.getUTCFullYear()) });
-        }
-      }
-    } else if (ctl.scale === 'hour') {
-      top.push({ x: xd(d), w: ppd, label: `${DOW[dowOf(d)]} ${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]} ${dt.getUTCFullYear()}` });
-      for (let h = 0; h < 24; h += 2) bottom.push({ x: xd(d) + (h / 24) * ppd, w: (2 / 24) * ppd, label: String(h).padStart(2, '0') });
-    } else {
-      if (first) top.push({ x: xd(d), w: (Math.min(mEnd, hi) - d) * ppd, label: `${MONTHS[dt.getUTCMonth()]} ${dt.getUTCFullYear()}` });
-      if (ctl.scale === 'day') bottom.push({ x: xd(d), w: ppd, label: `${DOW[dowOf(d)]}\n${dt.getUTCDate()}`, weekend: !!sched && sched.calendars.default.periodsOf(d).length === 0 });
-      else if (dowOf(d) === 1) bottom.push({ x: xd(d), w: 7 * ppd, label: String(dt.getUTCDate()) });
-    }
-  }
+  const isOff = (d: Day) => !!sched && sched.calendars.default.periodsOf(d).length === 0;
+  const { top, bottom } = timescale(ctl.scale, dFrom, dTo, lo, hi, ppd, isOff);
   // non-working time (shaded) on the hour scale
   const idle: { x: number; w: number }[] = [];
   if (sched && ctl.scale === 'hour') {
@@ -292,19 +288,32 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   // ---- table editing
   const startEdit = (row: number, col: Column, initial?: string) => {
     if (!ctl.cellEditable(row, col)) return;
-    setEdit({ row, col, text: initial ?? (ctx ? cellText(ctx, row, col) : '') });
+    const original = ctx ? cellText(ctx, row, col) : '';
+    setEdit({ row, col, text: initial ?? original, original });
   };
   // the blur that fires when the input unmounts must not commit a cancelled edit
   const editRef = useRef(edit);
   editRef.current = edit;
-  const finishEdit = (accept: boolean) => {
+  /** Returns false when what was written is not accepted. */
+  const finishEdit = (accept: boolean): boolean => {
     const e = editRef.current;
-    if (!e) return;
+    if (!e) return true;
     editRef.current = null;
     setEdit(null);
-    if (!accept) return;
+    // writing nothing new changes nothing (a date left as it was must not become a constraint)
+    if (!accept || e.text === e.original) return true;
     const err = ctl.commitCell(e.row, e.col, e.text);
     ctl.say(err ?? '');
+    return !err;
+  };
+  /** The cell after (or before) the active one, going on to the next row at the end. */
+  const nextCell = (col: Column, delta: 1 | -1) => {
+    const i = COLS.findIndex((c) => c.id === col) + delta;
+    if (i >= 0 && i < COLS.length) return setCursorCol(COLS[i]!.id);
+    const row = rowIndexes[rowIndexes.indexOf(ctl.active) + delta];
+    if (row === undefined) return;
+    ctl.select(row);
+    setCursorCol(COLS[delta > 0 ? 0 : COLS.length - 1]!.id);
   };
   const focusGrid = () => scroller.current?.querySelector<HTMLElement>('.pl-table')?.focus();
 
@@ -451,6 +460,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                             className="pl-edit"
                             aria-label={`${t(c.label)}, ${t('fila')} ${r + 1}`}
                             value={edit.text}
+                            data-original={edit.original}
                             onFocus={(e) => e.currentTarget.setSelectionRange(edit.text.length, edit.text.length)}
                             onChange={(e) => setEdit({ ...edit, text: e.target.value })}
                             onBlur={() => finishEdit(true)}
@@ -458,6 +468,10 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                               e.stopPropagation();
                               if (e.key === 'Enter') {
                                 finishEdit(true);
+                                focusGrid();
+                              } else if (e.key === 'Tab') {
+                                e.preventDefault();
+                                if (finishEdit(true)) nextCell(c.id, e.shiftKey ? -1 : 1);
                                 focusGrid();
                               } else if (e.key === 'Escape') {
                                 finishEdit(false);
@@ -487,7 +501,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                 <path d="M0,0 L8,4 L0,8 z" fill="currentColor" />
               </marker>
             </defs>
-            <g transform={`translate(0 ${HEAD_H})`}>
+            <g className="pl-layer" transform={`translate(0 ${HEAD_H})`}>
               {/* row stripes and non-working time */}
               {winDisplay.map((row, wi) => {
                 const dp = firstPos + wi;

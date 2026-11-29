@@ -19,6 +19,8 @@ import { NetworkView, ReportsView, ResourceGraph, ResourceSheet, UsageView } fro
 import { Gantt, type GanttHandle } from './Gantt';
 import './icons';
 import './messages';
+import { ganttPrintHtml, type PrintChart, type PrintRow } from './print';
+import { hasTypedChange } from './typing';
 import { planTabs } from './ribbonDef';
 import './plan.css';
 import { VERSION } from '../version';
@@ -28,7 +30,6 @@ const PLAN_FILTERS = [{ name: 'Proyecto de Nova Plan', extensions: ['novaplan'] 
 const OPEN_FILTERS = [{ name: 'Proyectos', extensions: ['novaplan', 'xml', 'mpp'] }];
 const AUTOSAVE_MS = 1500;
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Proyecto';
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl+N / O / S', 'Nuevo / Abrir / Guardar'],
@@ -36,6 +37,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+Alt+N', 'Tarea nueva'],
   ['Flechas / Mayús+flechas', 'Moverse por la tabla / seleccionar varias filas'],
   ['Enter o F2', 'Editar la celda activa (Esc cancela)'],
+  ['Tab / Mayús+Tab', 'Al editar: terminar la celda y pasar a la siguiente o a la anterior'],
   ['Mayús+F2', 'Información de la tarea'],
   ['Ctrl+F2 / Ctrl+Mayús+F2', 'Vincular / desvincular tareas seleccionadas'],
   ['Alt+Mayús+flechas', 'Sangrar, anular sangría y mover la tarea'],
@@ -43,28 +45,21 @@ const SHORTCUTS: [string, string][] = [
   ['Alt', 'Atajos de la cinta (KeyTips)'],
 ];
 
-/** A standalone page with the task table and the Gantt chart, for printing or saving as PDF. */
-function buildPrintHtml(ctl: PlanCtl, svg: SVGSVGElement | null): string {
+/** The sheets of the Gantt chart and its table, as they are on screen (columns, filter, groups and collapsed rows). */
+function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
   const ctx = ctl.ctx;
-  const cols = ctl.columns.map((id) => columnDef(ctl.project, id)).filter((c): c is NonNullable<typeof c> => !!c);
-  const rows = ctx
-    ? ctl
-        .visibleRows()
-        .map((i) => {
-          const task = ctl.project.tasks[i]!;
-          const st = ctx.s.tasks[i];
-          return `<tr${st?.summary ? ' class="s"' : ''}><td>${i + 1}</td>${cols.map((c) => `<td${c.id === 'name' ? ` style="padding-left:${4 + (task.outline - 1) * 12}px"` : ''}>${esc(cellText(ctx, i, c.id))}</td>`).join('')}</tr>`;
-        })
-        .join('')
-    : '';
-  const head = ['#', ...cols.map((c) => c.label)].map((h) => `<th>${esc(t(h))}</th>`).join('');
-  const chart = svg ? svg.outerHTML.replace(/style="[^"]*"/g, '') : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(ctl.project.name)}</title><style>
-@page{size:A4 landscape;margin:12mm}body{font:11px 'Segoe UI',Calibri,sans-serif;color:#111}h1{font-size:16px;margin:0 0 6px}
-table{border-collapse:collapse;width:100%;margin-bottom:14px}th,td{border:1px solid #999;padding:2px 5px;text-align:left}th{background:#eee}tr.s td{font-weight:700}
-svg{max-width:100%;height:auto}.pl-head-bg{fill:#eee}.pl-line,.pl-grid{stroke:#bbb;fill:none}.pl-htext{font:10px sans-serif;fill:#333}.pl-weekend{fill:#f3f3f3}.pl-rowbg{fill:none}
-.pl-body{fill:#4a7bd0}.pl-bar.is-critical .pl-body{fill:#c0392b}.pl-progress{fill:#1b3d82}.pl-summary,.pl-milestone{fill:#222}.pl-arrow{stroke:#444;stroke-width:1}.pl-label{font:10px sans-serif}.pl-linkhandle,.pl-resize,.pl-progress-handle{display:none}.pl-today{stroke:#e00}.pl-baseline{fill:#999}.pl-splitline{stroke:#555;stroke-dasharray:3 2}
-</style></head><body><h1>${esc(ctl.project.name)}</h1><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>${chart}</body></html>`;
+  const columns = ctl.columns.map((id) => columnDef(ctl.project, id)).filter((c): c is NonNullable<typeof c> => !!c);
+  const rows: PrintRow[] = ctx
+    ? ctl.display().map((row) => {
+        if (row.kind === 'group') {
+          const n = row.node.totals.count;
+          return { kind: 'group', depth: row.depth, label: `${row.label} — ${n === 1 ? t('1 tarea') : t('{n} tareas', { n })}` };
+        }
+        const task = ctl.project.tasks[row.index]!;
+        return { kind: 'task', number: row.index + 1, cells: columns.map((c) => cellText(ctx, row.index, c.id)), indent: ctl.grouped ? 0 : task.outline - 1, summary: !!ctx.s.tasks[row.index]?.summary };
+      })
+    : [];
+  return ganttPrintHtml({ title: ctl.project.name, columns: columns.map((c) => ({ ...c, label: t(c.label) })), rows, chart, pageLabel: (page, pages) => t('Página {page} de {pages}', { page, pages }) });
 }
 
 const MPP_MESSAGE = 'Los archivos .mpp de Microsoft Project (formato binario propio) no se pueden abrir. En Project usa Archivo > Guardar como > "XML de Project (*.xml)" y abre ese archivo aquí.';
@@ -89,7 +84,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   const [dialog, setDialog] = useState<PlanDialog | null>(null);
-  const [saveState, setSaveState] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
   const gantt = useRef<GanttHandle>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   useLocale();
@@ -98,18 +93,19 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   const saveNow = useCallback(
     async (saveAs: boolean, silent = false) => {
       try {
+        const written = ctl.project;
         const data = new TextEncoder().encode(serializeProject(ctl.saved));
         const base = (ctl.fileName ?? ctl.project.name).replace(/\.[^.]+$/, '');
         const keep = !saveAs && ctl.filePath?.toLowerCase().endsWith('.novaplan') ? ctl.filePath : null;
         const saved = await saveBytes(`${safeName(base)}.novaplan`, data, PLAN_FILTERS, keep);
         if (saved) {
-          ctl.markSaved(saved.name, saved.path);
+          ctl.markSaved(saved.name, saved.path, written);
           if (!silent) addRecent({ path: saved.path, name: saved.name, app: 'plan' });
-          setSaveState(t('Guardado'));
+          setSaveFailed(false);
         }
       } catch (e) {
         if (!silent) window.alert(t('No se pudo guardar: {error}', { error: (e as Error).message }));
-        else setSaveState(t('No se pudo guardar automáticamente'));
+        else setSaveFailed(true);
       }
     },
     [ctl],
@@ -174,6 +170,19 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     [ctl],
   );
 
+  /** Print a page through a hidden frame. The frame is not given the focus: the keyboard stays in the program. */
+  const printPage = useCallback((page: string) => {
+    frameRef.current?.remove();
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    frame.srcdoc = page;
+    frame.onload = () => frame.contentWindow?.print();
+    document.body.appendChild(frame);
+    frameRef.current = frame;
+  }, []);
+
   /** The report on screen as a page (and the data behind it). */
   const reportHtml = () => {
     const sched = ctl.sched;
@@ -221,17 +230,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       printReport: () => {
         const html = reportHtml();
         if (!html) return;
-        frameRef.current?.remove();
-        const frame = document.createElement('iframe');
-        frame.setAttribute('aria-hidden', 'true');
-        frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-        frame.srcdoc = html.page;
-        frame.onload = () => {
-          frame.contentWindow?.focus();
-          frame.contentWindow?.print();
-        };
-        document.body.appendChild(frame);
-        frameRef.current = frame;
+        printPage(html.page);
       },
       exportCsv: async () => {
         await saveBytes(`${safeName(ctl.project.name)}.csv`, new TextEncoder().encode(exportCsv(ctl.project)), [{ name: 'CSV', extensions: ['csv'] }]);
@@ -242,20 +241,10 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         ctl.touch();
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
-            const html = buildPrintHtml(ctl, document.querySelector<SVGSVGElement>('svg.pl-svg'));
+            const html = buildPrintHtml(ctl, gantt.current?.chart() ?? null);
             ctl.fullRender = false;
             ctl.touch();
-            frameRef.current?.remove();
-            const frame = document.createElement('iframe');
-            frame.setAttribute('aria-hidden', 'true');
-            frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-            frame.srcdoc = html;
-            frame.onload = () => {
-              frame.contentWindow?.focus();
-              frame.contentWindow?.print();
-            };
-            document.body.appendChild(frame);
-            frameRef.current = frame;
+            printPage(html);
           }),
         );
       },
@@ -288,7 +277,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       // the close guard asks about unsaved changes, here and from the title bar
       close: () => void closeThisWindow(),
     }),
-    [ctl, loadFile, saveNow, module.name],
+    [ctl, loadFile, saveNow, printPage, module.name],
   );
 
   useEffect(() => {
@@ -333,7 +322,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     };
   }, [ctl, loadFile]);
 
-  useCloseGuard(() => ctl.dirty);
+  useCloseGuard(() => ctl.dirty || hasTypedChange());
 
   const tabs = useMemo(() => planTabs(), []);
   const backstage: BackstageEntry[] = useMemo(() => {
@@ -380,7 +369,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
           {s && s.overallocations.length > 0 && <span role="status">⚠ {t('Recursos sobreasignados')}: {new Set(s.overallocations.map((o) => o.resource)).size}</span>}
           {ctl.recording && <RecordingStatus name={ctl.recording.name} paused={ctl.recording.paused} onPause={() => ctl.pauseRecording()} onStop={() => ctl.stopRecording()} />}
           {ctl.message && <span role="alert" className="pl-msg">{t(ctl.message)}</span>}
-          {saveState && <span aria-live="polite">{saveState}</span>}
+          <span aria-live="polite">{saveFailed && ctl.dirty ? t('No se pudo guardar automáticamente') : ctl.upToDate ? t('Guardado') : ''}</span>
         </>
       }
       contentFill

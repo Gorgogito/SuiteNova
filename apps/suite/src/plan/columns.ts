@@ -1,5 +1,5 @@
 import {
-  TASK_TYPE_LABEL, assignResource, dayBasis, fieldsOf, formatDuration, formatTime, formatValue, newAssignment, parseDateTime, parseDuration, parsePredecessors, setAssignments, setDuration, setTaskType, setWork, taskValue, updateTask, linkTasks,
+  TASK_TYPE_LABEL, assignResource, dayBasis, fieldsOf, formatDuration, formatTime, formatValue, newAssignment, parseDateTime, parseDuration, setAssignments, setDuration, setPredecessors, setTaskType, setWork, taskValue, updateTask,
   type FieldContext, type FieldDef, type Project, type TaskType,
 } from '@suitenova/plan-core';
 
@@ -130,16 +130,8 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
       return ok(updateTask(p, t.id, { effortDriven: on }));
     }
     case 'predecessors': {
-      const r = parsePredecessors(v, p, i);
-      if (r.error) return { error: r.error };
-      // reject links that would close a cycle or that touch summaries
-      let probe: Project = { ...p, tasks: p.tasks.map((x, k) => (k === i ? { ...x, links: [] } : x)) };
-      for (const l of r.links) {
-        const res = linkTasks(probe, l.task, t.id, l.type, l.lag, l.elapsed);
-        if (res.error && !/ya están vinculadas/.test(res.error)) return { error: res.error };
-        probe = res.project;
-      }
-      return ok(probe);
+      const r = setPredecessors(p, i, v);
+      return r.error ? { error: r.error } : ok(r.project);
     }
     case 'resources': {
       const out = [];

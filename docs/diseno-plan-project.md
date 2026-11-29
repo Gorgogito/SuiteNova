@@ -1,0 +1,108 @@
+# Nova Plan frente a Microsoft Project, segunda ronda
+
+**Estado: aprobado** (2026-11-29): las 8 fases en este orden, sin lectura de `.mpp`. Aún no se ha cambiado código.
+
+## 1. Cómo se comparó
+
+- **Nova Plan 0.0.17** en el navegador (Edge sin ventana): la prueba `scripts/e2e-plan.mjs` (42 de 42) y pruebas
+  exploratorias de lo que se hace a diario en Project (teclado, portapapeles, escritura de datos, guardado, vistas e
+  impresión), además de la lectura del código.
+- **Microsoft Project:** está instalado en este equipo (LTSC 2024 Preview), pero **ha expirado**: al abrirlo muestra el
+  aviso y rechaza la automatización. No se ha tocado ese aviso, así que **nada de esta ronda está comprobado con Project**.
+  Lo que se dice de él sale de la documentación de Microsoft
+  ([vistas](https://support.microsoft.com/en-us/project/choose-the-right-view-of-your-project-schedule),
+  [diagrama de Gantt](https://support.microsoft.com/en-us/project/work-with-the-gantt-chart-view),
+  [formato de las barras](https://support.microsoft.com/en-us/project/format-the-bar-chart-of-a-gantt-chart-view)) y del
+  conocimiento del producto.
+- **Contexto:** Project Online se retiró el 30 de septiembre de 2026
+  ([aviso de Microsoft](https://techcommunity.microsoft.com/blog/plannerblog/microsoft-project-online-is-retiring-what-you-need-to-know/4450558));
+  Project de escritorio sigue. La comparación es con el de escritorio.
+
+## 2. Fallos encontrados
+
+| Fallo | Cómo se comprobó |
+|---|---|
+| **«FC» se guarda como fin a fin y «CF» como fin a comienzo** (en español son fin-comienzo y comienzo-fin): `1FC+2d` queda `1FF+2d` | En Edge y en el código (`parsePredecessors`) |
+| **Un retraso en porcentaje escrito en la tabla se convierte en minutos** (`2FS+50%` → 50 min) | En Edge y en el código |
+| **El Gantt se imprime cortado:** de 60 tareas y 13 meses salen unas 20 filas y 4 meses; la tabla va aparte, no al lado | PDF generado |
+| **Ctrl+Z mientras se escribe en una celda deshace el proyecto** y deja el editor abierto | En Edge |
+| **Ctrl+S mientras se escribe guarda sin lo escrito** | En Edge |
+| Cerrar mientras se escribe, en un proyecto ya guardado, no preguntaría | Según el código, sin probar |
+| La barra de estado sigue diciendo «Guardado» después de cambiar el proyecto | En Edge |
+| Tab al terminar de editar salta fuera de la tabla (al control de zoom) | En Edge |
+
+Los vínculos que alguien haya escrito como «FC» o «CF» **quedaron guardados con otro tipo**; la corrección no puede
+distinguirlos de los que se querían así.
+
+## 3. Lo que falta frente a Project
+
+| Área | Falta |
+|---|---|
+| Escribir datos | Fila en blanco para seguir escribiendo, teclas Insert y Supr, **copiar, cortar y pegar** (también desde Excel; hoy no hay ninguno), rellenar hacia abajo, menú contextual, crear el recurso al escribirlo, duraciones estimadas (`4?`), fechas como `9/3` o `lun 9/3` |
+| Tabla | Arrastrar filas, cambiar el ancho de las columnas, mover el divisor entre tabla y gráfico, insertar columnas desde la cabecera, buscar y reemplazar, ortografía |
+| Gantt | Estilos y colores de barras, qué texto lleva cada barra, estilos de texto, líneas de cuadrícula, escala de tiempo de varios niveles configurable y zoom continuo, Gantt de seguimiento (hoy la línea base es una raya), líneas de progreso, dibujos y notas sobre el gráfico |
+| Vistas | Escala de tiempo (resumen para presentar), Calendario, Organizador de equipo, vista dividida con formulario, inspector de tarea (por qué empieza cuando empieza) |
+| Programación | Tareas periódicas e inactivas, programar desde la fecha de fin, actualizar el proyecto y reprogramar lo no hecho, varias tarifas y horas extra, contornos de trabajo, disponibilidad del recurso por fechas |
+| Imprimir e informes | Configurar página, escala, encabezados, pies y leyenda, vista previa, informes propios, exportar a Excel, copiar el Gantt como imagen, traer tareas desde Excel o CSV |
+| Intercambio | `.mpp` (no se lee); XML de Project **nunca abierto en Project** |
+| Plantillas | Proyectos de partida |
+
+Lo que Nova Plan ya hace y se mantiene: minutos y calendarios, los cuatro vínculos, restricciones y fechas límite,
+tipos de tarea, nivelación, líneas base, valor ganado, campos con fórmulas, filtros y grupos, red, hojas y gráficos de
+recursos, informes, subproyectos, macros y XML de Project.
+
+**Fuera de alcance:** Project Server, Planner y Teams, trabajo simultáneo de varias personas, el modelo de objetos
+completo de VBA y Power BI.
+
+## 4. Plan en 8 fases
+
+Cada fase termina con pruebas, e2e con capturas, `LIMITACIONES.md` y `PROGRESO.md`.
+
+1. **Fallos y cimientos.** Los ocho fallos. Los vínculos se aceptan en español (FC, CC, FF, CF) y en inglés (FS, SS,
+   FF, SF), que no se pisan, y se muestran según el idioma. Impresión del Gantt completa, repartida en hojas.
+2. **Escribir datos como en Project.** Fila en blanco, Insert, Supr, Tab e Intro; copiar, cortar y pegar tareas y
+   celdas, con Excel; rellenar; menú contextual; recursos al vuelo; duraciones estimadas y más formas de fecha.
+3. **Tabla.** Arrastrar filas, anchos, divisor, insertar columnas, buscar y reemplazar (`find-core`), ortografía
+   (`spell-core`).
+4. **Gantt.** Estilos de barras y de texto, texto en las barras, cuadrícula, escala de tiempo y zoom, Gantt de
+   seguimiento y líneas de progreso.
+5. **Vistas nuevas.** Escala de tiempo, Calendario, Organizador de equipo, vista dividida e inspector de tarea.
+6. **Programación.** Tareas periódicas e inactivas, programar desde el fin, actualizar y reprogramar, tarifas y horas
+   extra, contornos y disponibilidad.
+7. **Imprimir, informes e intercambio.** Configurar página con encabezados y leyenda, copiar como imagen, Excel de ida y
+   de vuelta (`xlsx-io`), informes propios y XML validado contra el esquema oficial de Microsoft (y con Project si hay
+   una versión que funcione).
+8. **Plantillas y cierre.** Proyectos de partida, revisión final, versión 0.0.18 e instaladores.
+
+Opcional, aparte: **leer `.mpp`** (solo lectura). Es un formato sin documentación; hacen falta archivos reales hechos con
+Project y no se puede copiar código de bibliotecas GPL o LGPL. Sin muestras variadas, no es fiable.
+
+## 5. Decisiones (2026-11-29)
+
+1. **Aprobadas las 8 fases** en este orden.
+2. El usuario **instaló Project con licencia** en este equipo (pendiente de reiniciar y de comprobar que responde a la
+   automatización). La comparación de la sección 1 se hizo antes, sin él.
+3. **La lectura de `.mpp` queda fuera.**
+
+## 6. Bitácora
+
+### Fase 1 (hecha, 2026-11-29): fallos y cimientos
+Los ocho fallos de la sección 2, corregidos:
+
+- **Vínculos:** FC, CC, FF y CF (o FS, SS, FF y SF) se aceptan siempre y se muestran en el idioma del programa. En
+  Project en español, `1FC+2d` es fin a comienzo (comprobado por automatización).
+- **Retraso en porcentaje:** la tabla y el formulario comparten ahora `setPredecessors`, que conserva el vínculo entero.
+- **Impresión del Gantt** (`plan/print.ts`): hojas A4 apaisadas, tabla al lado, marcas de tiempo y nombre en cada hoja.
+- **Ctrl+Z, Ctrl+Y y Ctrl+Supr** son del cuadro de texto mientras se escribe (`yieldsToTyping` en `core-ui`).
+- **Guardar, imprimir y las demás órdenes** recogen antes lo que se está escribiendo; cerrar pregunta.
+- **«Guardado»** solo se muestra mientras la pantalla es lo que fue al archivo; un cambio hecho mientras se escribía el
+  archivo queda pendiente.
+- **Tab y Mayús+Tab** terminan la celda y siguen dentro de la tabla.
+
+De paso: dejar una celda como estaba ya no cambia el proyecto (una fecha no se convierte en restricción), salir de una
+casilla de la hoja de recursos sin tocarla no marca cambios, y el teclado se queda en el programa al imprimir.
+
+Pruebas: 4 nuevas en `plan-core`, 1 en `core-ui`, 7 en la aplicación y `scripts/e2e-plan-fixes.mjs` (9), con las
+capturas de las hojas revisadas. No probado en la aplicación de escritorio.
+
+**Project en este equipo** (16.0.17528, con licencia): responde a la automatización con VBScript.

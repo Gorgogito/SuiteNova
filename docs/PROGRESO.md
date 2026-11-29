@@ -248,3 +248,8 @@ Comparación y plan de 8 fases en `docs/diseno-diagram-visio.md`, **aprobado** (
 - [x] Fase 6: aspecto y página (2026-11-28). Temas y estilos rápidos, degradados y transparencia, páginas de fondo con bordes y títulos, campos, unidades y escala, ajustar la página e imprimir en varias hojas; ida y vuelta con Visio real; `e2e-diagram-look.mjs`. Detalle en la bitácora del diseño. Subida en `5f6adb2`. Siguiente: fase 7, plantillas y formas.
 - [x] Fase 7: plantillas y formas (2026-11-28). Galería al empezar y siete plantillas, 55 formas nuevas (organigrama, línea del tiempo, plano y más) y galerías `.vssx` propias; comprobado en Visio real; `e2e-diagram-templates.mjs`. Detalle en la bitácora del diseño. Subida en `327d6ec`. Siguiente: fase 8, datos, comprobación y cierre (versión 0.0.17).
 - [x] Fase 8: datos, comprobación y cierre (2026-11-29). Diagrama desde Excel o CSV y actualizarlo, vincular datos, gráficos de datos, informes y comprobar el diagrama; versión 0.0.17 e instaladores; ida y vuelta con Visio real; `e2e-diagram-data.mjs` y `e2e-diagram-native.mjs`. Detalle en la bitácora del diseño. Las 8 fases están hechas; después queda Plan (frente a Project).
+
+## Nova Plan frente a Microsoft Project, segunda ronda (2026-11-29)
+Comparación, fallos encontrados y plan de 8 fases en `docs/diseno-plan-project.md`, **aprobado** (2026-11-29), sin lectura de `.mpp`. El Project instalado responde a la automatización (2026-11-29).
+
+- [x] Fase 1: fallos y cimientos (2026-11-29). Vínculos en español e inglés, retraso en porcentaje, impresión del Gantt por hojas, teclado y guardado al escribir; `e2e-plan-fixes.mjs`. Detalle en la bitácora del diseño. Siguiente: fase 2, escribir datos como en Project.

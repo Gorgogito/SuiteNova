@@ -149,21 +149,38 @@ export function formatDuration(minutes: number, elapsed: boolean, p: Pick<Projec
 
 export const formatLag = (lag: number, elapsed: boolean | undefined, p: Pick<Project, 'minutesPerDay'>, percent?: boolean): string => (lag === 0 ? '' : percent ? `${lag > 0 ? '+' : '-'}${Math.abs(lag)}%` : `${lag > 0 ? '+' : '-'}${formatDuration(Math.abs(lag), !!elapsed, p)}`);
 
-const TYPE_ES: Record<string, LinkType> = { FS: 'FS', CF: 'FS', SS: 'SS', CC: 'SS', FF: 'FF', FC: 'FF', SF: 'SF', CF2: 'SF' };
+/** The letters of the four link types in each language. Only "FF" is in both, and it means the same. */
+const LINK_CODES: Record<LinkLanguage, Record<LinkType, string>> = {
+  en: { FS: 'FS', SS: 'SS', FF: 'FF', SF: 'SF' },
+  es: { FS: 'FC', SS: 'CC', FF: 'FF', SF: 'CF' },
+};
+export type LinkLanguage = 'en' | 'es';
+/** Both sets of letters are always understood. */
+const TYPE_BY_CODE = new Map<string, LinkType>(Object.values(LINK_CODES).flatMap((codes) => Object.entries(codes).map(([type, code]) => [code, type as LinkType] as const)));
 
-/** "3", "3FS+2d", "5SS-1d", "2FF+3ed" (row numbers, 1-based) to links. */
+let linkLanguage: () => LinkLanguage = () => 'en';
+/** The program says in which language links are written ("2FS+1d" or "2FC+1d"). */
+export function setLinkLanguage(language: () => LinkLanguage): void {
+  linkLanguage = language;
+}
+export const linkCode = (type: LinkType): string => LINK_CODES[linkLanguage()][type];
+
+/** "3", "3FS+2d", "5CC-1d", "2FF+3ed", "4FC+50%" (row numbers, 1-based) to links. */
 export function parsePredecessors(text: string, p: Project, selfIndex: number): { links: Link[]; error?: string } {
   const links: Link[] = [];
   for (const raw of text.split(/[,;]/)) {
     const part = raw.trim();
     if (!part) continue;
     const m = new RegExp(`^(\\d+)\\s*([A-Za-z]{2})?\\s*(?:([+-])\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:(%)|(e)?\\s*${UNIT}?))?$`, 'i').exec(part);
-    if (!m) return { links: [], error: `No se entiende "${part}". Ejemplos: 3, 3FS+2d, 5SS-1d, 2FF+4h.` };
+    if (!m) {
+      const c = LINK_CODES[linkLanguage()];
+      return { links: [], error: `No se entiende "${part}". Ejemplos: 3, 3${c.FS}+2d, 5${c.SS}-1d, 2${c.FF}+4h.` };
+    }
     const row = Number(m[1]);
     const target = p.tasks[row - 1];
     if (!target) return { links: [], error: `La fila ${row} no existe.` };
     if (row - 1 === selfIndex) return { links: [], error: 'Una tarea no puede ser predecesora de sí misma.' };
-    const type = m[2] ? TYPE_ES[m[2].toUpperCase()] : 'FS';
+    const type = m[2] ? TYPE_BY_CODE.get(m[2].toUpperCase()) : 'FS';
     if (!type) return { links: [], error: `Tipo de vínculo desconocido: ${m[2]}.` };
     let lag = 0;
     if (m[4] && m[5]) {
@@ -179,12 +196,28 @@ export function parsePredecessors(text: string, p: Project, selfIndex: number): 
   return { links };
 }
 
+/** Replace the predecessors of a task with the ones written as text. Links that would close a cycle or touch a summary are refused. */
+export function setPredecessors(p: Project, index: number, text: string): { project: Project; error?: string } {
+  const t = p.tasks[index];
+  if (!t) return { project: p, error: 'La tarea no existe.' };
+  const parsed = parsePredecessors(text, p, index);
+  if (parsed.error) return { project: p, error: parsed.error };
+  let next = updateTask(p, t.id, { links: [] });
+  for (const link of parsed.links) {
+    if (next.tasks[index]!.links.some((l) => l.task === link.task)) continue; // written twice: the first one counts
+    const r = linkTasks(next, link.task, t.id, link.type, link.lag);
+    if (r.error) return { project: p, error: r.error };
+    next = updateTask(next, t.id, { links: [...next.tasks[index]!.links, link] });
+  }
+  return { project: next };
+}
+
 export function formatPredecessors(p: Project, t: Task): string {
   return t.links
     .map((l) => {
       const row = p.tasks.findIndex((x) => x.id === l.task) + 1;
       if (row <= 0) return '';
-      return `${row}${l.type === 'FS' && l.lag === 0 ? '' : l.type}${formatLag(l.lag, l.elapsed, p, l.percent)}`;
+      return `${row}${l.type === 'FS' && l.lag === 0 ? '' : linkCode(l.type)}${formatLag(l.lag, l.elapsed, p, l.percent)}`;
     })
     .filter(Boolean)
     .join(';');
