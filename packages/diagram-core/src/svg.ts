@@ -1,10 +1,25 @@
 import { unionRects, type Rect } from './geometry';
-import type { Diagram, Page } from './model';
+import type { Diagram, Font, Page } from './model';
 import { printablePage } from './layers';
 import { connectorRender, contentBounds, shapeRender, type TextRun } from './render';
+import { jumpPaths } from './route';
 
 export const escXml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const num = (v: number): string => String(Math.round(v * 100) / 100);
+
+/** The attributes of a piece of a line whose format differs from the rest. */
+function pieceSvg(p: { text: string; font: Font }, base: Font): string {
+  const f = p.font;
+  const attrs = [
+    f.family !== base.family ? `font-family="${escXml(f.family)}, sans-serif"` : '',
+    f.size !== base.size ? `font-size="${f.size}"` : '',
+    f.color !== base.color ? `fill="${escXml(f.color)}"` : '',
+    f.bold !== base.bold ? `font-weight="${f.bold ? 700 : 400}"` : '',
+    f.italic !== base.italic ? `font-style="${f.italic ? 'italic' : 'normal'}"` : '',
+    f.underline ? 'text-decoration="underline"' : '',
+  ].filter(Boolean);
+  return `<tspan${attrs.length ? ` ${attrs.join(' ')}` : ''}>${escXml(p.text)}</tspan>`;
+}
 
 function textSvg(run: TextRun): string {
   const f = run.font;
@@ -15,10 +30,12 @@ function textSvg(run: TextRun): string {
     `text-anchor="${run.anchor}"`,
     f.bold ? 'font-weight="700"' : '',
     f.italic ? 'font-style="italic"' : '',
-    f.underline ? 'text-decoration="underline"' : '',
+    f.underline && !run.lines.some((l) => l.pieces) ? 'text-decoration="underline"' : '',
   ].filter(Boolean);
   if (run.rotate) attrs.push(`transform="rotate(${num(run.rotate.deg)} ${num(run.rotate.cx)} ${num(run.rotate.cy)})"`);
-  return `<text ${attrs.join(' ')}>${run.lines.map((l) => `<tspan x="${num(l.x)}" y="${num(l.y)}">${escXml(l.text) || '&#160;'}</tspan>`).join('')}</text>`;
+  // underlining of the whole text would cross the pieces that are not underlined
+  const line = (l: TextRun['lines'][number]) => (l.pieces?.length ? l.pieces.map((p) => pieceSvg(p, f)).join('') : escXml(l.text) || '&#160;');
+  return `<text ${attrs.join(' ')}>${run.lines.map((l) => `<tspan x="${num(l.x)}" y="${num(l.y)}"${l.anchor ? ` text-anchor="${l.anchor}"` : ''}>${line(l)}</tspan>`).join('')}</text>`;
 }
 
 export interface SvgOptions {
@@ -85,10 +102,11 @@ export function pageToSvg(full: Page, opts: SvgOptions = {}): string {
     parts.push('</g>');
     if (s.link?.url) parts.push('</a>');
   }
+  const hops = jumpPaths(page);
   for (const c of page.connectors) {
     const r = connectorRender(c, page);
     parts.push('<g>');
-    parts.push(`<path d="${r.route.d}" fill="none" stroke="${escXml(r.stroke)}" stroke-width="${num(r.strokeWidth)}"${r.dasharray ? ` stroke-dasharray="${r.dasharray}"` : ''} stroke-linejoin="round"/>`);
+    parts.push(`<path d="${hops.get(c.id) ?? r.route.d}" fill="none" stroke="${escXml(r.stroke)}" stroke-width="${num(r.strokeWidth)}"${r.dasharray ? ` stroke-dasharray="${r.dasharray}"` : ''} stroke-linejoin="round"/>`);
     for (const a of r.arrows) parts.push(`<path d="${a.d}" fill="${a.fill ? escXml(r.stroke) : page.background}" stroke="${escXml(r.stroke)}" stroke-width="${num(r.strokeWidth)}" stroke-linejoin="round"/>`);
     if (r.label) {
       parts.push(`<rect x="${num(r.label.box.x)}" y="${num(r.label.box.y)}" width="${num(r.label.box.w)}" height="${num(r.label.box.h)}" fill="${escXml(page.background)}"/>`);

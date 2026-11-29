@@ -211,7 +211,7 @@ await check('typing on a selected shape writes over its text; F2 chooses all of 
   await page.mouse.click(c.x, c.y);
   await page.keyboard.type('Nuevo texto');
   const box = page.getByRole('textbox', { name: 'Texto de la forma' });
-  assert.equal(await box.inputValue(), 'Nuevo texto');
+  assert.equal(await box.textContent(), 'Nuevo texto');
   await page.keyboard.press('Control+Enter');
   await settle();
   assert.equal((await shapes())[0].text, 'Nuevo texto');

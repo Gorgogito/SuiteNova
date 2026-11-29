@@ -1,5 +1,6 @@
 import { boundsOf, unionRects, type Rect } from './geometry';
-import type { Connector, DataField, Dash, Font, Page, Shape } from './model';
+import type { Connector, DataField, Dash, Font, Page, Shape, TextSpan } from './model';
+import { compartmentRanges, resolveRich, segments, sliceSpans } from './richtext';
 import { arrowPath, routeOf, type Route } from './route';
 import { stencilOf, type PathDef } from './stencils';
 import { visibleConnectors, visibleShapes } from './layers';
@@ -68,6 +69,10 @@ export interface TextLine {
   text: string;
   x: number;
   y: number;
+  /** A bulleted line starts at its place whatever the alignment of the rest. */
+  anchor?: 'start' | 'middle' | 'end';
+  /** The line cut where its format changes, when it has several. */
+  pieces?: { text: string; font: Font }[];
 }
 export interface TextRun {
   lines: TextLine[];
@@ -91,6 +96,121 @@ function layout(text: string, rect: { x: number; y: number; w: number; h: number
     anchor: font.align === 'left' ? 'start' : font.align === 'right' ? 'end' : 'middle',
     font,
     lines: lines.map((t, i) => ({ text: t, x, y: top + i * lh + font.size * 0.92 })),
+  };
+}
+
+// ------------------------------------------------------------ text with formats and bullets
+
+type Piece = { text: string; font: Font };
+const pieceWidth = (p: Piece) => textWidth(p.text, p.font.size, p.font.bold, p.font.family);
+const widthOf = (list: Piece[]) => list.reduce((a, p) => a + pieceWidth(p), 0);
+
+/** The pieces without the spaces at their end. */
+function trimmed(list: Piece[]): Piece[] {
+  const out = [...list];
+  while (out.length) {
+    const last = out[out.length - 1]!;
+    const text = last.text.trimEnd();
+    if (text) {
+      out[out.length - 1] = { ...last, text };
+      break;
+    }
+    out.pop();
+  }
+  return out;
+}
+
+/** The words of a paragraph, each with the spaces after it, cut where the format changes. */
+function words(pieces: Piece[]): Piece[][] {
+  const out: Piece[][] = [];
+  let word: Piece[] = [];
+  for (const p of pieces) {
+    for (const part of p.text.split(/(?<= )/)) {
+      word.push({ text: part, font: p.font });
+      if (part.endsWith(' ')) {
+        out.push(word);
+        word = [];
+      }
+    }
+  }
+  if (word.length) out.push(word);
+  return out;
+}
+
+/** As `wrapLines`, for a paragraph of several formats. */
+function wrapPieces(pieces: Piece[], maxW: number, limit: number, wrap: boolean): Piece[][] {
+  if (!wrap || maxW <= 0) return [pieces];
+  const out: Piece[][] = [];
+  let line: Piece[] = [];
+  for (let word of words(pieces)) {
+    if (line.length && widthOf(trimmed([...line, ...word])) > maxW) {
+      out.push(trimmed(line));
+      line = [];
+    }
+    // a word longer than the room there really is, is split
+    while (widthOf(trimmed(word)) > limit && word.reduce((a, p) => a + p.text.length, 0) > 1) {
+      const head: Piece[] = [];
+      const rest = [...word];
+      while (rest.length) {
+        const p = rest[0]!;
+        let cut = p.text.length;
+        while (cut > 0 && widthOf([...head, { ...p, text: p.text.slice(0, cut) }]) > limit) cut--;
+        if (cut === p.text.length) head.push(rest.shift()!);
+        else {
+          if (cut > 0 || !head.length) {
+            const n = Math.max(1, cut);
+            head.push({ ...p, text: p.text.slice(0, n) });
+            rest[0] = { ...p, text: p.text.slice(n) };
+          }
+          break;
+        }
+      }
+      out.push(head);
+      word = rest.filter((p) => p.text);
+    }
+    line.push(...word);
+  }
+  out.push(trimmed(line));
+  return out;
+}
+
+const BULLET = '•  ';
+
+function richLayout(text: string, spans: TextSpan[], bullets: number[], rect: { x: number; y: number; w: number; h: number; wrap?: boolean }, font: Font, bounds?: { x: number; w: number }): TextRun | null {
+  if (!text.trim() || (rect.w <= 0 && rect.wrap !== false)) return null;
+  const pad = 4;
+  const x = font.align === 'left' ? rect.x + pad : font.align === 'right' ? rect.x + rect.w - pad : rect.x + rect.w / 2;
+  const room = !bounds ? 0 : font.align === 'left' ? bounds.x + bounds.w - x - 1 : font.align === 'right' ? x - bounds.x - 1 : 2 * Math.min(x - bounds.x, bounds.x + bounds.w - x) - 2;
+  const parts = segments(text.length, spans).map((g) => ({ from: g.from, to: g.to, font: { ...font, ...g.style } }));
+  const lines: { pieces: Piece[]; x: number; anchor?: 'start'; size: number }[] = [];
+  let start = 0;
+  text.split('\n').forEach((para, i) => {
+    const end = start + para.length;
+    const pieces: Piece[] = parts.filter((p) => p.to > start && p.from < end).map((p) => ({ text: text.slice(Math.max(p.from, start), Math.min(p.to, end)), font: p.font }));
+    // an empty paragraph is as tall as the format where it is
+    const here = pieces[0]?.font ?? parts.find((p) => p.from <= start && p.to >= start)?.font ?? font;
+    const bullet = bullets.includes(i);
+    const mark: Piece = { text: BULLET, font: here };
+    const indent = bullet ? pieceWidth(mark) : 0;
+    const maxW = rect.w - 2 * pad - indent;
+    const limit = Math.max(maxW, bullet ? rect.w - 2 * pad - indent : room);
+    wrapPieces(pieces, maxW, limit, rect.wrap !== false).forEach((line, k) => {
+      const size = Math.max(0, ...line.map((p) => p.font.size)) || here.size;
+      if (bullet) lines.push({ pieces: k === 0 ? [mark, ...line] : line, x: rect.x + pad + (k === 0 ? 0 : indent), anchor: 'start', size });
+      else lines.push({ pieces: line, x, size });
+    });
+    start = end + 1;
+  });
+  const total = lines.reduce((a, l) => a + l.size * LINE_H, 0);
+  let y = font.valign === 'top' ? rect.y + pad : font.valign === 'bottom' ? rect.y + rect.h - total - pad : rect.y + (rect.h - total) / 2;
+  return {
+    anchor: font.align === 'left' ? 'start' : font.align === 'right' ? 'end' : 'middle',
+    font,
+    lines: lines.map((l) => {
+      const line: TextLine = { text: l.pieces.map((p) => p.text).join(''), x: l.x, y: y + l.size * 0.92, pieces: l.pieces, ...(l.anchor ? { anchor: l.anchor } : {}) };
+      y += l.size * LINE_H;
+      return line;
+    }),
   };
 }
 
@@ -184,6 +304,8 @@ export function shapeRender(s: Shape): ShapeRender {
     };
   });
   const texts: TextRun[] = [];
+  const rich = !!(s.spans?.length || s.bullets?.length);
+  const resolved = resolveRich(s.text, s.spans, s.data);
   const label = resolveText(s.text, s.data);
   const spec = st.text ? st.text(s.w, s.h) : { x: 0, y: 0, w: s.w, h: s.h };
   if (st.sections) {
@@ -195,13 +317,18 @@ export function shapeRender(s: Shape): ShapeRender {
       { x: 0, y: head, w: s.w, h: rest },
       { x: 0, y: head + rest, w: s.w, h: rest },
     ];
+    const ranges = compartmentRanges(label);
     parts.slice(0, 3).forEach((t, i) => {
       const f: Font = i === 0 ? { ...s.font, bold: true, align: 'center', valign: 'middle' } : { ...s.font, align: 'left', valign: 'top' };
-      const run = layout(t, rects[i]!, f, { x: 0, w: s.w });
+      const [from, to] = ranges[i]!;
+      // the bulleted lines are numbered over the whole text
+      const first = label.slice(0, from).split('\n').length - 1;
+      const mine = (s.bullets ?? []).map((b) => b - first).filter((b) => b >= 0 && b < t.split('\n').length);
+      const run = rich ? richLayout(t, sliceSpans(resolved.spans, from, to), mine, rects[i]!, f, { x: 0, w: s.w }) : layout(t, rects[i]!, f, { x: 0, w: s.w });
       if (run) texts.push(run);
     });
   } else {
-    const run = layout(label, spec, s.font, { x: 0, w: s.w });
+    const run = rich ? richLayout(label, resolved.spans, s.bullets ?? [], spec, s.font, { x: 0, w: s.w }) : layout(label, spec, s.font, { x: 0, w: s.w });
     if (run) texts.push(run);
   }
   if (parts && s.container!.kind === 'pool') {

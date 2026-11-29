@@ -6,7 +6,7 @@ import { STENCILS, canChangeStencil, type Arrow, type Dash, type Routing } from 
 import type { DiagramCtl } from './ctl';
 import { resetPicture } from './pichost';
 
-export type DiagramDialog = 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
+export type DiagramDialog = 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
 
 export interface DiagramUI {
   ctl: DiagramCtl;
@@ -48,7 +48,7 @@ export function diagramCommands(ui: DiagramUI): CommandDef[] {
   const add = (d: CommandDef) => defs.push(d);
   const hasShapes = () => c.selShapes.length > 0;
   const has = () => c.hasSelection;
-  const firstFont = () => c.selectedShapes()[0]?.font ?? c.selectedConnectors()[0]?.font ?? null;
+  const firstFont = () => c.currentFont();
   const warn = (m: string | null) => {
     if (m) window.alert(m);
   };
@@ -119,6 +119,16 @@ export function diagramCommands(ui: DiagramUI): CommandDef[] {
   for (const [id, a, label, icon] of valigns) add({ id, label, icon, enabled: has, checked: () => firstFont()?.valign === a, run: () => c.setFont({ valign: a }) });
   add({ id: 'diagram.fontGrow', label: 'Aumentar tamaño de fuente', icon: 'plus', shortcut: 'Ctrl+Shift+>', enabled: has, run: () => c.setFont({ size: Math.min(200, (firstFont()?.size ?? 13) + 1) }) });
   add({ id: 'diagram.fontShrink', label: 'Disminuir tamaño de fuente', icon: 'minus', shortcut: 'Ctrl+Shift+<', enabled: has, run: () => c.setFont({ size: Math.max(4, (firstFont()?.size ?? 13) - 1) }) });
+
+  add({ id: 'diagram.bullets', label: 'Viñetas', icon: 'bullets', description: 'Pone o quita viñetas en los párrafos seleccionados (o en todo el texto de las formas).', enabled: () => !!c.textEditor || (!c.editing && hasShapes()), checked: () => c.bulleted, run: () => c.toggleBullets() });
+
+  // ---- connectors
+  const lines = () => c.selectedConnectors();
+  add({ id: 'diagram.connector.avoid', label: 'Esquivar formas', icon: 'route', description: 'Los conectores en ángulo rodean las formas que hay en su camino. Vale para los seleccionados o, sin ninguno, para los nuevos.', checked: () => c.avoiding, run: () => c.toggleAvoid() });
+  add({ id: 'diagram.connector.resetRoute', label: 'Restablecer recorrido', icon: 'connector', description: 'Quita los tramos movidos a mano: el conector vuelve al camino que elige Nova.', enabled: () => lines().some((k) => k.bends), run: () => c.resetRoute() });
+  add({ id: 'diagram.connector.centerLabel', label: 'Centrar el rótulo', icon: 'alignCenter', description: 'Devuelve el texto del conector al medio de la línea.', enabled: () => lines().some((k) => k.labelOffset), run: () => c.centerLabel() });
+  add({ id: 'diagram.page.jumps', label: 'Saltos de línea', icon: 'connector', description: 'Donde dos conectores se cruzan, el horizontal salta sobre el otro (en esta página).', checked: () => c.basePage.jumps !== false, run: () => c.toggleJumps() });
+  add({ id: 'diagram.spelling', label: 'Ortografía…', icon: 'spell', shortcut: 'F7', description: 'Revisa la ortografía de las formas, las líneas y los carriles de todas las páginas.', run: () => { c.finishText(); ui.openDialog('spelling'); } });
 
   // ---- shape and line
   add({ id: 'diagram.shadow', label: 'Sombra', icon: 'shadow', enabled: hasShapes, checked: () => !!c.selectedShapes()[0]?.style.shadow, run: () => c.setStyle({ shadow: !c.selectedShapes()[0]?.style.shadow }) });

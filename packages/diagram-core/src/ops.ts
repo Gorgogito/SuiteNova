@@ -4,7 +4,8 @@ import { stencilOf } from './stencils';
 import { normalizeGroups } from './groups';
 import { containerDefaults } from './container';
 import type { Group } from './model';
-import type { DataField, ShapeImage, ShapeLink } from './model';
+import type { DataField, ShapeImage, ShapeLink, TextSpan } from './model';
+import { dropStyle, shiftBullets, shiftSpans } from './richtext';
 
 /** Pure edits: each returns a new page (or diagram) and leaves its argument untouched. */
 
@@ -39,11 +40,38 @@ export function addShape(page: Page, stencil: string, cx: number, cy: number, ov
 
 export function updateShapes(page: Page, ids: string[], patch: Partial<Shape> | ((s: Shape) => Partial<Shape>)): Page {
   const set = new Set(ids);
-  return { ...page, shapes: page.shapes.map((s) => (set.has(s.id) ? { ...s, ...(typeof patch === 'function' ? patch(s) : patch) } : s)) };
+  return {
+    ...page,
+    shapes: page.shapes.map((s) => {
+      if (!set.has(s.id)) return s;
+      const p = typeof patch === 'function' ? patch(s) : patch;
+      // a text rewritten without saying its formats keeps those of what did not change
+      if (p.text === undefined || p.text === s.text || 'spans' in p || !(s.spans || s.bullets)) return { ...s, ...p };
+      return withFormats({ ...s, ...p }, shiftSpans(s.text, p.text, s.spans), shiftBullets(s.text, p.text, s.bullets));
+    }),
+  };
 }
 
+/** A shape with these formats (none leaves no trace). */
+export function withFormats(s: Shape, spans: TextSpan[], bullets: number[]): Shape {
+  const { spans: _s, bullets: _b, ...rest } = s;
+  void _s;
+  void _b;
+  return { ...rest, ...(spans.length ? { spans } : {}), ...(bullets.length ? { bullets } : {}) };
+}
+
+/** Gives every paragraph of those shapes a bullet, or takes them all away. */
+export const toggleShapeBullets = (page: Page, ids: string[], on: boolean): Page => ({
+  ...page,
+  shapes: page.shapes.map((s) => (ids.includes(s.id) && !s.locked ? withFormats(s, s.spans ?? [], on ? s.text.split('\n').map((_l, i) => i) : []) : s)),
+});
+
 export const styleShapes = (page: Page, ids: string[], patch: Partial<Style>): Page => updateShapes(page, ids, (s) => ({ style: { ...s.style, ...patch } }));
-export const fontShapes = (page: Page, ids: string[], patch: Partial<Font>): Page => updateShapes(page, ids, (s) => ({ font: { ...s.font, ...patch } }));
+/** Sets the font of whole shapes: what is set replaces the formats parts of their text had for it. */
+export const fontShapes = (page: Page, ids: string[], patch: Partial<Font>): Page => ({
+  ...page,
+  shapes: page.shapes.map((s) => (ids.includes(s.id) ? withFormats({ ...s, font: { ...s.font, ...patch } }, dropStyle(s.spans, Object.keys(patch)), s.bullets ?? []) : s)),
+});
 
 export function updateConnectors(page: Page, ids: string[], patch: Partial<Connector> | ((c: Connector) => Partial<Connector>)): Page {
   const set = new Set(ids);
@@ -166,7 +194,7 @@ export function cloneItems(page: Page, shapeIds: string[], connectorIds: string[
     if (!connectorIds.includes(c.id)) continue;
     const from = end(c.from);
     const to = end(c.to);
-    if (from && to) connectors.push({ ...c, id: newId('c'), from, to, font: { ...c.font } });
+    if (from && to) connectors.push({ ...c, id: newId('c'), from, to, font: { ...c.font }, ...(c.bends ? { bends: c.bends.map((b) => ({ x: b.x + dx, y: b.y + dy })) } : {}) });
   }
   // groups the copies belong to (and the groups those sit in)
   const groups: Group[] = [];

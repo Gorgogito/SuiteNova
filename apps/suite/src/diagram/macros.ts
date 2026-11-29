@@ -1,6 +1,6 @@
 import type { LibraryId } from '../macros/security';
 import { basic } from '@suitenova/base-core';
-import { STENCILS, addConnector, addPage, addShape, centerOf, deleteItems, deletePage, newConnector, reorder, stencilOf, type Connector, type Page, type Shape } from '@suitenova/diagram-core';
+import { STENCILS, addConnector, addPage, addShape, centerOf, deleteItems, deletePage, newConnector, reorder, stencilOf, type Connector, type Page, type Shape, updateShapes, updateConnectors } from '@suitenova/diagram-core';
 import '../macros/messages';
 import { collection, makeObject, type ParamTable } from '../macros/objects';
 import { MacroRuntime, type MacroRun } from '../macros/runtime';
@@ -207,7 +207,8 @@ export class DiagramRuntime extends MacroRuntime {
             get: () => (must(), it.kind === 'shape' ? shape().text : conn().text),
             set: (v) =>
               edit(pid, (pg) =>
-                it.kind === 'shape' ? { ...pg, shapes: pg.shapes.map((s) => (s.id === it.id ? { ...s, text: toStr(v) } : s)) } : { ...pg, connectors: pg.connectors.map((c) => (c.id === it.id ? { ...c, text: toStr(v) } : c)) },
+                // the formats of what does not change stay
+                it.kind === 'shape' ? updateShapes(pg, [it.id], { text: toStr(v) }) : updateConnectors(pg, [it.id], { text: toStr(v) }),
               ),
           },
           oned: { get: () => (it.kind === 'conn' ? -1 : 0) },

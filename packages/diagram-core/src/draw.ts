@@ -114,6 +114,63 @@ export function autoConnect(page: Page, sourceId: string, side: Side, stencil: s
   return { page: addConnector(next, c), shapeId: target.id, connectorId: c.id, added };
 }
 
+// ------------------------------------------------------------ a shape on a connector
+
+/**
+ * Puts a shape in the middle of a connector: the connector arrives at the shape and a new one goes on from it to where
+ * the first one went. Null when the connector already touches the shape.
+ */
+export function insertIntoConnector(page: Page, connectorId: string, shapeId: string): Page | null {
+  const i = page.connectors.findIndex((c) => c.id === connectorId);
+  const c = page.connectors[i];
+  if (!c || !page.shapes.some((s) => s.id === shapeId)) return null;
+  if ([c.from, c.to].some((e) => isGlued(e) && e.shape === shapeId)) return null;
+  const { bends: _b, labelOffset: _l, ...plain } = c;
+  void _b;
+  void _l;
+  const first: Connector = { ...plain, to: { shape: shapeId, port: 'auto' } };
+  const second: Connector = { ...plain, id: newId('c'), from: { shape: shapeId, port: 'auto' }, to: c.to, text: '', startArrow: 'none' };
+  return { ...page, connectors: [...page.connectors.slice(0, i), first, second, ...page.connectors.slice(i + 1)] };
+}
+
+// ------------------------------------------------------------ hand-made turns follow their shapes
+
+/**
+ * Keeps the turns made by hand with what they join: when both ends move alike, the turns move with them; when they
+ * move apart, Nova chooses the route again. Turns changed on purpose are left as they are.
+ */
+export function followBends(before: Page, after: Page): Page {
+  if (before === after || !after.connectors.some((c) => c.bends)) return after;
+  const was = new Map(before.shapes.map((s) => [s.id, s]));
+  const is = new Map(after.shapes.map((s) => [s.id, s]));
+  const old = new Map(before.connectors.map((c) => [c.id, c]));
+  let changed = false;
+  const connectors = after.connectors.map((c) => {
+    const o = old.get(c.id);
+    if (!c.bends || !o || o.bends !== c.bends) return c;
+    const delta = (which: 'from' | 'to'): [number, number] => {
+      const a = o[which];
+      const b = c[which];
+      if (isGlued(a) && isGlued(b)) {
+        const s = was.get(a.shape);
+        const t = is.get(b.shape);
+        return s && t ? [t.x + t.w / 2 - (s.x + s.w / 2), t.y + t.h / 2 - (s.y + s.h / 2)] : [0, 0];
+      }
+      return !isGlued(a) && !isGlued(b) ? [b.x - a.x, b.y - a.y] : [0, 0];
+    };
+    const [dx, dy] = delta('from');
+    const [ex, ey] = delta('to');
+    const moved = Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01;
+    if (!moved || (Math.abs(ex) <= 0.01 && Math.abs(ey) <= 0.01)) return c;
+    changed = true;
+    if (Math.abs(dx - ex) < 0.01 && Math.abs(dy - ey) < 0.01) return { ...c, bends: c.bends.map((q) => ({ x: q.x + dx, y: q.y + dy })) };
+    const { bends: _gone, ...free } = c;
+    void _gone;
+    return free as Connector;
+  });
+  return changed ? { ...after, connectors } : after;
+}
+
 // ------------------------------------------------------------ guides that appear while moving
 
 export interface SnapLine {
@@ -281,6 +338,8 @@ export function applyLook(page: Page, shapeIds: string[], connectorIds: string[]
     // from a line a shape takes the line; where the text sits is its own
     style: look.style ? { ...look.style } : { ...s.style, ...look.line },
     font: look.from === 'shape' ? { ...look.font } : { ...look.font, align: s.font.align, valign: s.font.valign },
+    // the whole text takes the font copied
+    spans: undefined,
   }));
   return updateConnectors(next, connectorIds, (c) => ({
     stroke: look.line.stroke === 'none' ? c.stroke : look.line.stroke,

@@ -5,15 +5,17 @@ import { fromCore, toCore, type ShapeAnchor } from './comments-ops';
 import { addLane, layersOf as layersOfPage, removeLane, renameLane, resizeLane, setContainerProps, settleContainers, withMembers, wrapInContainer } from '@suitenova/diagram-core';
 import {
   addConnector, addDataField, addItems, addLayer, addPage, assignLayer, expandSelection, groupShapes, isItemLocked, isItemVisible, moveLayer, removeLayer, setActiveLayer, ungroupShapes, updateLayer, flipShapes, setShapeData, setShapeImage, setShapeLink, addShape, alignShapes, cloneItems, deleteItems, deletePage, distributeShapes, duplicatePage, fontShapes, isGlued, matchSize, moveConnectorEnds, moveShapes, movePage, newConnector, newDiagram, reorder, rotateBy,
-  styleShapes, updateConnectors, updatePage, updateShapes, type AlignMode, type Arrow, type Layer, type DataField, type ShapeImage, type ShapeLink, type Connector, type Diagram, type Dash, type End, type Font, type Page, type Routing, type Shape, type Style,
+  styleShapes, withFormats, updateConnectors, updatePage, updateShapes, type AlignMode, type Arrow, type Layer, type DataField, type ShapeImage, type ShapeLink, type Connector, type Diagram, type Dash, type End, type Font, type Page, type Routing, type Shape, type Style,
 } from '@suitenova/diagram-core';
-import { addGuide, applyLook, autoConnect, boundsOf, changeStencil, createShape, lookOf, moveGuide, removeGuide, unionRects, type ClipContent, type Guide, type Look, type Side } from '@suitenova/diagram-core';
+import { addGuide, applyLook, autoConnect, boundsOf, changeStencil, followBends, insertIntoConnector, toggleShapeBullets, createShape, lookOf, moveGuide, removeGuide, unionRects, type ClipContent, type Guide, type Look, type Side } from '@suitenova/diagram-core';
 
 import { t } from '@suitenova/core-ui';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import { MacroRecorder } from '../macros/recorder';
 import { DiagramRuntime } from './macros';
 import { recordChange } from './recorder';
+import type { TextStyle, Written } from './text-pm';
+import { rewrite, type Place } from './places';
 import { DiagramImageOcr } from './ocr-images';
 
 const MAX_UNDO = 100;
@@ -23,6 +25,14 @@ export type Tool = 'select' | 'connector';
 export type Clip = ClipContent;
 
 /** Where a shape is and how big: the centre, the size and the turn. */
+/** What the open text editor answers to. */
+export interface TextEditorApi {
+  format(patch: Partial<TextStyle>): void;
+  style(): TextStyle;
+  bulleted(): boolean;
+  toggleBullets(): void;
+}
+
 export interface Box {
   cx: number;
   cy: number;
@@ -62,6 +72,8 @@ export class DiagramCtl {
   showGrid = true;
   /** Defaults for connectors drawn with the mouse. */
   routing: Routing = 'elbow';
+  /** New connectors go around the shapes in their way. */
+  avoid = true;
   endArrow: Arrow = 'arrow';
   startArrow: Arrow = 'none';
   fileName: string | null = null;
@@ -103,6 +115,16 @@ export class DiagramCtl {
     if (!y || y.value === y.original) return;
     y.original = y.value;
     y.apply(y.value);
+  }
+  /** The editor of the text of a shape, while one is open: it takes the formats asked for. */
+  textEditor: TextEditorApi | null = null;
+  /** Closes the text being written in a shape or a label, keeping it or not. */
+  finishText(accept = true): void {
+    if (!this.editing) return;
+    if (accept) this.flushTyping();
+    this.editing = null;
+    this.textEditor = null;
+    this.touch();
   }
   message = '';
   /** Page shown while a gesture is in progress; the diagram changes once, when it ends. */
@@ -263,7 +285,7 @@ export class DiagramCtl {
   /** Replace the current page through a pure function. */
   edit(fn: (p: Page) => Page): void {
     const id = this.pageId;
-    this.commit(updatePage(this.diagram, id, (p) => settleContainers(fn(p))));
+    this.commit(updatePage(this.diagram, id, (p) => settleContainers(followBends(p, fn(p)))));
   }
   get canUndo(): boolean {
     return this.past.length > 0;
@@ -285,6 +307,7 @@ export class DiagramCtl {
     }
   }
   undo(): void {
+    this.finishText();
     const d = this.past.pop();
     if (!d) return;
     if (this.recording && !this.macroRt.running) this.recording.unsupported('deshacer');
@@ -292,6 +315,7 @@ export class DiagramCtl {
     this.restore(d);
   }
   redo(): void {
+    this.finishText();
     const d = this.future.pop();
     if (!d) return;
     if (this.recording && !this.macroRt.running) this.recording.unsupported('rehacer');
@@ -508,14 +532,16 @@ export class DiagramCtl {
 
   // ---------- creating and deleting
 
-  addStencil(id: string, at?: { x: number; y: number }): Shape {
+  /** Puts a new shape on the page; `into` splits that connector around it. */
+  addStencil(id: string, at?: { x: number; y: number }, into?: string): Shape {
     const p = this.basePage;
     // without a position, new shapes go near the middle of the page and fan out so they do not hide each other
     const n = p.shapes.length % 8;
     const cx = at?.x ?? p.width / 2 + n * 24 - 80;
     const cy = at?.y ?? p.height / 2 + n * 24 - 80;
     const r = addShape(p, id, cx, cy);
-    this.commit(updatePage(this.diagram, this.pageId, () => settleContainers(r.page)));
+    const joined = into && !r.shape.container ? insertIntoConnector(r.page, into, r.shape.id) : null;
+    this.commit(updatePage(this.diagram, this.pageId, () => settleContainers(joined ?? r.page)));
     this.selShapes = [r.shape.id];
     this.selConnectors = [];
     this.touch();
@@ -538,14 +564,19 @@ export class DiagramCtl {
   connectSelected(): string | null {
     if (this.selShapes.length !== 2) return 'Selecciona exactamente dos formas para conectarlas.';
     const [a, b] = this.selShapes;
-    const c = newConnector({ shape: a!, port: 'auto' }, { shape: b!, port: 'auto' }, { routing: this.routing, startArrow: this.startArrow, endArrow: this.endArrow });
+    const c = newConnector({ shape: a!, port: 'auto' }, { shape: b!, port: 'auto' }, this.lineDefaults());
     this.edit((p) => addConnector(p, c));
     this.setSelection([], [c.id]);
     return null;
   }
 
+  /** What a new connector starts with. */
+  private lineDefaults(): Partial<Connector> {
+    return { routing: this.routing, startArrow: this.startArrow, endArrow: this.endArrow, ...(this.avoid ? { avoid: true } : {}) };
+  }
+
   addConnectorBetween(from: End, to: End): void {
-    const c = newConnector(from, to, { routing: this.routing, startArrow: this.startArrow, endArrow: this.endArrow });
+    const c = newConnector(from, to, this.lineDefaults());
     this.edit((p) => addConnector(p, c));
     this.setSelection([], [c.id]);
   }
@@ -620,7 +651,7 @@ export class DiagramCtl {
 
   /** Connects a shape to the one on a side of it, adding it when there is none (or when a shape is chosen). */
   autoConnectFrom(shapeId: string, side: Side, stencil: string | null): void {
-    const r = autoConnect(this.basePage, shapeId, side, stencil, { routing: this.routing, startArrow: this.startArrow, endArrow: this.endArrow });
+    const r = autoConnect(this.basePage, shapeId, side, stencil, this.lineDefaults());
     if (!r) return this.say('Esas dos formas ya están conectadas.');
     this.edit(() => r.page);
     this.setSelection([r.shapeId], []);
@@ -729,11 +760,33 @@ export class DiagramCtl {
     });
   }
   setFont(patch: Partial<Font>): void {
+    // while a text is written, what can differ from letter to letter goes to the selected ones
+    if (this.textEditor) {
+      const { align, valign, ...part } = patch;
+      if (Object.keys(part).length) this.textEditor.format(part);
+      if (align === undefined && valign === undefined) return;
+      patch = { ...(align !== undefined ? { align } : {}), ...(valign !== undefined ? { valign } : {}) };
+    }
     this.edit((p) => {
       let q = this.selShapes.length ? fontShapes(p, this.selShapes, patch) : p;
       if (this.selConnectors.length) q = updateConnectors(q, this.selConnectors, (c) => ({ font: { ...c.font, ...patch } }));
       return q;
     });
+  }
+  /** The format the ribbon shows: that at the cursor while writing, else that of the first selected thing. */
+  currentFont(): Font | null {
+    const f = this.selectedShapes()[0]?.font ?? this.selectedConnectors()[0]?.font ?? null;
+    return f && this.textEditor ? { ...f, ...this.textEditor.style() } : f;
+  }
+  get bulleted(): boolean {
+    if (this.textEditor) return this.textEditor.bulleted();
+    const s = this.selectedShapes()[0];
+    return !!s && s.text.split('\n').every((_l, i) => s.bullets?.includes(i));
+  }
+  toggleBullets(): void {
+    if (this.textEditor) return this.textEditor.toggleBullets();
+    const on = !this.bulleted;
+    this.edit((p) => toggleShapeBullets(p, this.selShapes, on));
   }
   setDash(d: Dash): void {
     this.setStyle({ dash: d });
@@ -743,11 +796,57 @@ export class DiagramCtl {
     if (this.selConnectors.length) this.edit((p) => updateConnectors(p, this.selConnectors, { routing: r }));
     else this.touch();
   }
+  /** Going around shapes, for the selected connectors or else for the new ones. */
+  toggleAvoid(): void {
+    const sel = this.selectedConnectors();
+    if (!sel.length) {
+      this.avoid = !this.avoid;
+      this.touch();
+      return;
+    }
+    const on = !sel[0]!.avoid;
+    // turns made by hand give way to the route Nova chooses
+    this.edit((p) => updateConnectors(p, this.selConnectors, on ? { avoid: true, bends: undefined } : { avoid: undefined }));
+  }
+  get avoiding(): boolean {
+    const c = this.selectedConnectors()[0];
+    return c ? !!c.avoid : this.avoid;
+  }
+  resetRoute(): void {
+    this.edit((p) => updateConnectors(p, this.selConnectors, { bends: undefined }));
+  }
+  centerLabel(): void {
+    this.edit((p) => updateConnectors(p, this.selConnectors, { labelOffset: undefined }));
+  }
+  /** Whether a connector hops over those it crosses, on this page. */
+  toggleJumps(): void {
+    const on = this.basePage.jumps === false;
+    this.edit(({ jumps: _j, ...p }) => (on ? p : { ...p, jumps: false }));
+  }
   setArrow(which: 'start' | 'end', a: Arrow): void {
     if (which === 'start') this.startArrow = a;
     else this.endArrow = a;
     if (this.selConnectors.length) this.edit((p) => updateConnectors(p, this.selConnectors, which === 'start' ? { startArrow: a } : { endArrow: a }));
     else this.touch();
+  }
+  /** What the text editor leaves in a shape: the text, its formats and what became true of all of it. */
+  setWritten(id: string, w: Written): void {
+    const s = this.basePage.shapes.find((x) => x.id === id);
+    if (!s) return this.setText(id, w.text);
+    const next = withFormats({ ...s, text: w.text, font: { ...s.font, ...w.font } }, w.spans, w.bullets);
+    if (JSON.stringify(next) !== JSON.stringify(s)) this.edit((q) => ({ ...q, shapes: q.shapes.map((x) => (x.id === id ? next : x)) }));
+  }
+  /** Changes parts of several texts, of any page, in one step (those of one text from the last to the first). */
+  rewriteTexts(fixes: { place: Place; from: number; to: number; text: string }[], apply: (text: string, f: { from: number; to: number; text: string }) => string): void {
+    let next = this.diagram;
+    const done = new Map<string, string>();
+    for (const f of [...fixes].sort((a, b) => b.from - a.from)) {
+      const k = `${f.place.pageId}:${f.place.id}:${f.place.lane ?? ''}`;
+      const text = apply(done.get(k) ?? f.place.text, f);
+      done.set(k, text);
+      next = updatePage(next, f.place.pageId, (p) => settleContainers(rewrite(p, f.place, text)));
+    }
+    this.commit(next);
   }
   setText(id: string, text: string): void {
     const p = this.basePage;
@@ -879,11 +978,12 @@ export class DiagramCtl {
 
   /** Show `fn(basePage)` without recording history. */
   previewWith(fn: (p: Page) => Page): void {
-    this.preview = fn(this.basePage);
+    this.preview = followBends(this.basePage, fn(this.basePage));
     this.touch();
   }
-  endGesture(apply: boolean): void {
-    const pv = this.preview;
+  /** Ends what is being dragged; `then` changes the result in the same step. */
+  endGesture(apply: boolean, then?: (p: Page) => Page): void {
+    const pv = this.preview && then ? then(this.preview) : this.preview;
     this.preview = null;
     if (apply && pv && pv !== this.basePage) this.commit(updatePage(this.diagram, this.pageId, () => settleContainers(pv)));
     else this.touch();
@@ -893,6 +993,7 @@ export class DiagramCtl {
 
   goToPage(id: string): void {
     if (!this.diagram.pages.some((p) => p.id === id)) return;
+    this.finishText();
     this.pageId = id;
     this.selShapes = [];
     this.selConnectors = [];
@@ -901,11 +1002,13 @@ export class DiagramCtl {
     this.touch();
   }
   newPage(): void {
+    this.finishText();
     const r = addPage(this.diagram, this.pageId);
     this.commit(r.diagram);
     this.goToPage(r.page.id);
   }
   duplicateCurrentPage(): void {
+    this.finishText();
     const r = duplicatePage(this.diagram, this.pageId);
     if (!r) return;
     this.commit(r.diagram);

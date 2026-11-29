@@ -92,12 +92,12 @@ await check('save while typing keeps the text and the editor; closing asks', asy
   assert.equal(await closeAsks(), false);
   const p = await at(a);
   await page.mouse.dblclick(p.x, p.y);
-  await page.locator('textarea.dg-editor').fill('Texto a medias');
+  await page.locator('.dg-editor .dg-pm').fill('Texto a medias');
   assert.equal(await closeAsks(), true, 'closing with text typed must ask');
   assert.equal(await status(), 0, 'still says saved');
   const file = await saveFile();
   assert.equal(file.pages[0].shapes[0].text, 'Texto a medias');
-  assert.equal(await page.locator('textarea.dg-editor').count(), 1, 'the editor stays open');
+  assert.equal(await page.locator('.dg-editor').count(), 1, 'the editor stays open');
   assert.equal(await closeAsks(), false);
   assert.equal(await status(), 1);
   await shot('guardado-mientras-se-escribe');

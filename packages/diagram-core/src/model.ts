@@ -26,6 +26,18 @@ export interface Font {
   valign: 'top' | 'middle' | 'bottom';
 }
 
+/** A format of part of the text of a shape: characters `from` to `to`, and what differs from the font of the shape. */
+export interface TextSpan {
+  from: number;
+  to: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  size?: number;
+  family?: string;
+}
+
 /** One outline of a free-form shape: points in 0–1 coordinates of the shape box (y down). Used by imported shapes. */
 export interface Outline {
   pts: [number, number][];
@@ -117,6 +129,10 @@ export interface Shape {
   text: string;
   style: Style;
   font: Font;
+  /** Formats of parts of the text. */
+  spans?: TextSpan[];
+  /** The paragraphs (lines of the text, from 0) that carry a bullet. */
+  bullets?: number[];
   locked: boolean;
   /** Free-form outlines; when present they are drawn instead of the stencil. */
   geometry?: Outline[];
@@ -153,6 +169,12 @@ export interface Connector {
   text: string;
   font: Font;
   layer?: string;
+  /** An elbow connector that goes around the shapes in its way. */
+  avoid?: boolean;
+  /** The turns of an elbow connector whose stretches were moved by hand; they replace the route Nova would choose. */
+  bends?: { x: number; y: number }[];
+  /** How far the label was dragged from the middle of the line. */
+  labelOffset?: { x: number; y: number };
 }
 
 /** One message of a comment: the comment itself or a reply. */
@@ -202,6 +224,8 @@ export interface Page {
   /** Comments on the shapes and on the page. */
   threads?: CommentThread[];
   guides?: Guide[];
+  /** Where connectors cross, the level one hops over the other; only `false` turns it off. */
+  jumps?: boolean;
 }
 
 export interface Diagram {

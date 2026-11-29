@@ -204,3 +204,25 @@ La lógica está en `diagram-core/draw.ts`; en la aplicación, `Stage.tsx`, `Rul
 
 Sin probar: la aplicación de escritorio compilada (en especial el portapapeles), copiar desde Word o Excel, teclas
 muertas con un teclado real y pantallas táctiles.
+
+### Fase 5 (hecha, 2026-11-28): conectores y texto
+En la biblioteca, `avoid.ts` (búsqueda de camino ortogonal), `route.ts` (tramos, rótulo y saltos), `richtext.ts`
+(formatos como rangos sobre el texto, que sigue siendo una cadena) y lo de Visio; en la aplicación, `text-pm.ts` y
+`TextEditor.tsx` (editor con ProseMirror en lugar del cuadro de texto), `places.ts`, `spelling.ts` y `dlg-spell.tsx`.
+
+- **Conectores:** esquivan formas, tramos que se arrastran, saltos al cruzarse, rótulo movible e insertar una forma en
+  medio de uno.
+- **Texto:** formato por letras, viñetas, corrector mientras se escribe, autocorrección y ortografía de todo el
+  diagrama (F7).
+- **Visio:** formatos, viñetas, codos, rótulos, «esquivar» y saltos van y vuelven. Visio pide **una fila de formato por
+  cada tramo, en orden y con todas sus celdas** (con filas reutilizadas o incompletas amontonaba las letras) y al
+  guardar termina las líneas con dos caracteres, que había que contar como uno.
+- **Cambios de comportamiento:** los **saltos salen activados también en los diagramas ya hechos**; los conectores
+  nuevos esquivan formas (los antiguos no); el texto ya no se confirma al perder el foco, sino al pulsar fuera, y la
+  cinta de fuente no cierra el editor.
+- **Corregidos de paso:** las macros de texto borraban los formatos; Esc con el menú del corrector abierto habría
+  descartado lo escrito.
+- **Pruebas:** 29 nuevas en la biblioteca, 10 de la aplicación y `scripts/e2e-diagram-text.mjs` (11 comprobaciones).
+
+Sin probar: la aplicación de escritorio compilada, teclas muertas y métodos de entrada de otros idiomas en el editor
+nuevo, y pantallas táctiles.

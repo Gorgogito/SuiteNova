@@ -1,8 +1,11 @@
 import JSZip from 'jszip';
-import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentThread, type Connector, type DataField, type Diagram, type End, type Font, type Layer, type Outline, type Page, type Shape, type ShapeLink, type Style } from './model';
+import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentThread, type Connector, type DataField, type Diagram, type End, type Font, type Layer, type Outline, type Page, type Shape, type ShapeLink, type Style, type TextSpan } from './model';
+import { normalizeSpans, type SpanStyle } from './richtext';
+import { midOf, routeOf } from './route';
+import { distToPolyline } from './geometry';
 import { assignMembership } from './container';
 import { centerOf, portsOf, rotatePoint } from './geometry';
-import { readContainer } from './io';
+import { readContainer, readFormats } from './io';
 import { resolveText, textWidth } from './render';
 import { MAX_GUIDES } from './draw';
 import { hasStencil, stencilOf } from './stencils';
@@ -95,7 +98,7 @@ const NOTES = {
   pictures: (n: number) => `${n} imagen(es) u objetos incrustados no se importaron.`,
   curves: (n: number) => `${n} forma(s) con curvas especiales se aproximaron con segmentos.`,
   gradients: (n: number) => `${n} forma(s) con degradado o trama quedaron de un solo color.`,
-  richText: (n: number) => `${n} texto(s) con varios formatos quedaron con el que más se usa.`,
+  richText: (n: number) => `${n} conector(es) con varios formatos de texto quedaron con el que más se usa.`,
   background: (n: number) => `${n} página(s) de fondo se pusieron en sus páginas, en una capa bloqueada «Fondo».`,
   manyLayers: (n: number) => `${n} forma(s) en varias capas quedaron solo en una.`,
   manyLinks: (n: number) => `${n} forma(s) con varios vínculos conservan solo el primero.`,
@@ -149,6 +152,16 @@ interface Reading {
   layer?: string; // forced layer (background)
   /** The lanes of the pools Nova wrote, put into their pools once the page is read. */
   lanes: LaneRead[];
+  /** What of the connectors can only be settled once every shape is in place. */
+  lines: LineRead[];
+}
+
+interface LineRead {
+  id: string;
+  drawn: { x: number; y: number }[];
+  pin?: { x: number; y: number };
+  kept: unknown;
+  ours: boolean;
 }
 
 interface LaneRead {
@@ -345,12 +358,77 @@ function fillOf(r: Reading, e: Item, t: ThemedLook | null): string {
   return trans >= 0.99 ? 'none' : overWhite(out, trans);
 }
 
-const textOf = (e: Item): { value: string; row: string; runs: number } => {
-  const t = e.own.text ?? e.master?.text ?? { value: '', row: '0', runs: 1 };
+const textOf = (e: Item): { value: string; row: string; runs: number; map: [number, number][]; pmap: [number, number][] } => {
+  const t = e.own.text ?? e.master?.text ?? { value: '', row: '0', runs: 1, map: [], pmap: [] };
   // Visio also writes the Unicode line separator
   const lines = t.value.split(String.fromCharCode(0x2028)).join('\n').replace(/\r\n?/g, '\n');
   return { ...t, value: lines.replace(/\n$/, '') };
 };
+
+type TextOf = ReturnType<typeof textOf>;
+
+/** The row in force at a position, from the marks of the text (the first row before any mark). */
+const rowAt = (marks: [number, number][], at: number): string => String(marks.reduce((row, [pos, ix]) => (pos <= at ? ix : row), 0));
+
+/**
+ * The font of the text as a whole. What Nova wrote says it (its rows are one per stretch); in a drawing of Visio it is
+ * that of the row most characters use.
+ */
+function baseFont(r: Reading, e: Item, t: ThemedLook | null, raw: TextOf, nova: boolean): Font {
+  const mine = note(e, NOVA.font) as Partial<Font> | undefined;
+  if (!mine) return fontOf(r, e, t, nova ? '0' : raw.row);
+  const rows = raw.map.length ? [...new Set(raw.map.map(([, row]) => String(row)))] : ['0'];
+  const fonts = rows.map((row) => fontOf(r, e, t, row));
+  const kept = fonts.find((f) => f.family === mine.family && f.size === mine.size && f.color === mine.color && f.bold === mine.bold && f.italic === mine.italic && f.underline === mine.underline);
+  // one format for the whole text means it was set again in Visio
+  if (kept || fonts.length === 1) return kept ?? fonts[0]!;
+  const f = fonts[0]!;
+  return {
+    ...f,
+    family: typeof mine.family === 'string' && mine.family ? mine.family.slice(0, 80) : f.family,
+    size: typeof mine.size === 'number' && mine.size >= 4 && mine.size <= 200 ? mine.size : f.size,
+    color: typeof mine.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(mine.color) ? mine.color : f.color,
+    bold: mine.bold === true,
+    italic: mine.italic === true,
+    underline: mine.underline === true,
+  };
+}
+
+/** The formats of parts of a text, as differences from the font of the whole, and its bulleted paragraphs. */
+function formatsOf(r: Reading, e: Item, t: ThemedLook | null, raw: TextOf, text: string, base: Font): { spans: TextSpan[]; bullets: number[] } {
+  const spans: TextSpan[] = [];
+  if (raw.runs > 1 || raw.map.length) {
+    const cuts = [...new Set([0, ...raw.map.map(([pos]) => pos), text.length])].filter((x) => x <= text.length).sort((a, b) => a - b);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const f = fontOf(r, e, t, rowAt(raw.map, cuts[i]!));
+      const d: SpanStyle = {
+        ...(f.bold !== base.bold ? { bold: f.bold } : {}),
+        ...(f.italic !== base.italic ? { italic: f.italic } : {}),
+        ...(f.underline !== base.underline ? { underline: f.underline } : {}),
+        ...(f.color !== base.color ? { color: f.color } : {}),
+        ...(f.size !== base.size ? { size: f.size } : {}),
+        ...(f.family !== base.family ? { family: f.family } : {}),
+      };
+      if (Object.keys(d).length) spans.push({ from: cuts[i]!, to: cuts[i + 1]!, ...d });
+    }
+  }
+  const bullets: number[] = [];
+  text.split('\n').reduce((at, line, i) => {
+    if (line && num(r.doc.cascade.rowCell(e, 'Paragraph', rowAt(raw.pmap, at), 'Bullet', 'TextStyle'), 0) !== 0) bullets.push(i);
+    return at + line.length + 1;
+  }, 0);
+  return { spans: normalizeSpans(text.length, spans), bullets };
+}
+
+/** Gives a shape its text with its formats: those Nova noted when the text is its own, else those of Visio. */
+function giveText(r: Reading, e: Item, shape: Shape, raw: TextOf, seen: string, base: Font): void {
+  const text = userRow(e, NOVA.text) ? novaText(e, shape, seen) : seen;
+  shape.text = text;
+  const kept = text !== seen ? note(e, NOVA.formats) : undefined;
+  const f = kept ? readFormats(kept, text) : text === seen && text ? formatsOf(r, e, look(r, e), raw, text, base) : {};
+  if (f.spans?.length) shape.spans = f.spans;
+  if (f.bullets?.length) shape.bullets = f.bullets;
+}
 
 const luminance = (c: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255) as [number, number, number];
@@ -529,7 +607,8 @@ function composite(r: Reading, e: Item, m: Matrix): Shape {
   const [body] = of('body');
   const raw = textOf(e);
   const style: Style = body ? novaStyle(r, body) : { ...defaultStyle(), ...invisible };
-  const shape = makeShape(boxOf(r, m, e.w, e.h), stencil ?? 'rect', style, fontOf(r, e, look(r, e), raw.row), '', r.layer ?? r.layerOf(e));
+  const base = baseFont(r, e, look(r, e), raw, true);
+  const shape = makeShape(boxOf(r, m, e.w, e.h), stencil ?? 'rect', style, base, '', r.layer ?? r.layerOf(e));
   if (!stencil && body) shape.geometry = outlinesOf(r, body).outlines;
 
   const [picture] = of('picture');
@@ -553,11 +632,82 @@ function composite(r: Reading, e: Item, m: Matrix): Shape {
     // the compartments of a class
     const seen = joinCompartments(texts.map((p) => textOf(p).value));
     const mine = note(e, NOVA.text);
-    shape.text = typeof mine === 'string' && joinCompartments(compartments(resolveText(mine, data))) === seen ? mine : seen;
+    const template = typeof mine === 'string' && joinCompartments(compartments(resolveText(mine, data))) === seen;
+    shape.text = template ? (mine as string) : seen;
     const second = texts[1] ?? texts[0]!;
-    shape.font = { ...fontOf(r, second, look(r, second), textOf(second).row), align: 'center', valign: 'middle' };
-  } else shape.text = novaText(e, shape, raw.value);
+    shape.font = { ...baseFont(r, second, look(r, second), textOf(second), true), align: 'center', valign: 'middle' };
+    const kept = template && shape.text !== seen ? note(e, NOVA.formats) : undefined;
+    if (kept) Object.assign(shape, readFormats(kept, shape.text));
+    else if (shape.text === seen) {
+      const spans: TextSpan[] = [];
+      const bullets: number[] = [];
+      let at = 0;
+      let line = 0;
+      for (const part of texts) {
+        const value = textOf(part).value;
+        if (at > seen.length) break;
+        const f = formatsOf(r, part, look(r, part), textOf(part), value, baseFont(r, part, look(r, part), textOf(part), true));
+        spans.push(...f.spans.map((x) => ({ ...x, from: x.from + at, to: x.to + at })));
+        bullets.push(...f.bullets.map((b) => b + line));
+        at += value.length + '\n---\n'.length;
+        line += value.split('\n').length + 1;
+      }
+      const clean = normalizeSpans(seen.length, spans);
+      if (clean.length) shape.spans = clean;
+      const marked = bullets.filter((b) => b < seen.split('\n').length);
+      if (marked.length) shape.bullets = marked;
+    }
+  } else giveText(r, e, shape, raw, raw.value, base);
   return shape;
+}
+
+/** Puts on the connectors the labels that were moved and the turns that Nova would not choose by itself. */
+function settleLines(page: Page, lines: LineRead[]): void {
+  for (const line of lines) {
+    const i = page.connectors.findIndex((c) => c.id === line.id);
+    let c = page.connectors[i];
+    if (!c) continue;
+    if (c.routing === 'elbow') {
+      let bends: { x: number; y: number }[] | undefined;
+      if (line.ours) {
+        const kept = line.kept as { bends?: unknown; ends?: { x: number; y: number }[] } | undefined;
+        const r = routeOf(c, page);
+        const now = [r.points[0]!, r.points[r.points.length - 1]!];
+        // the turns hold while the ends are where they were when they were written
+        if (Array.isArray(kept?.bends) && kept.ends?.every((q, k) => Math.hypot(q.x - now[k]!.x, q.y - now[k]!.y) < 12)) bends = kept.bends as { x: number; y: number }[];
+      } else if (line.drawn.length > 2) {
+        const inner = line.drawn.slice(1, -1);
+        const differs = (k: Connector) => {
+          const mine = routeOf(k, page).points;
+          return inner.some((q) => distToPolyline(q, mine) > 6);
+        };
+        if (differs(c)) {
+          // the turns only make sense from the points Visio left and arrived at
+          const at = (end: End, q: { x: number; y: number }): End | null => {
+            if (!('shape' in end)) return end;
+            const s = page.shapes.find((x) => x.id === end.shape);
+            const near = s && portsOf(s).map((p) => ({ i: p.index, d: Math.hypot(p.point.x - q.x, p.point.y - q.y) })).sort((a, b) => a.d - b.d)[0];
+            return near && near.d < 24 ? { shape: end.shape, port: near.i } : null;
+          };
+          const from = at(c.from, line.drawn[0]!);
+          const to = at(c.to, line.drawn[line.drawn.length - 1]!);
+          if (from && to) {
+            const joined = { ...c, from, to };
+            c = joined;
+            if (differs(joined)) bends = inner;
+          }
+        }
+      }
+      const clean = bends?.slice(0, 200).filter((q) => Number.isFinite(q?.x) && Number.isFinite(q?.y)).map((q) => ({ x: r2(q.x), y: r2(q.y) }));
+      if (clean?.length) c = { ...c, bends: clean };
+    }
+    if (line.pin && line.drawn.length > 1) {
+      const mid = midOf(line.drawn);
+      const offset = { x: r2(line.pin.x - mid.x), y: r2(line.pin.y - mid.y) };
+      if (Math.hypot(offset.x, offset.y) > 4) c = { ...c, labelOffset: offset };
+    }
+    page.connectors[i] = c;
+  }
 }
 
 /** The pools Nova wrote take the titles, sizes and order of their lanes from the lanes of the drawing. */
@@ -698,8 +848,7 @@ function visit(r: Reading, own: Raw, parent: Matrix, context: Master | undefined
   const hidden = num(r.doc.cascade.cell(e, 'HideText', 'TextStyle'), 0) === 1;
   const raw = textOf(e);
   const text = hidden ? '' : raw.value;
-  if (text.trim() && raw.runs > 1) r.doc.notes.add('richText');
-  const font = fontOf(r, e, t, raw.row);
+  const font = baseFont(r, e, t, raw, !!userRow(e, NOVA.stencil));
   const block = textBlock(r, e);
   const isGroup = kids.length > 0;
   const gid = isGroup ? newId('g') : group;
@@ -756,8 +905,11 @@ function visit(r: Reading, own: Raw, parent: Matrix, context: Master | undefined
   }
   if (main) {
     restore(main, e);
-    if (!apart && userRow(e, NOVA.text)) main.text = novaText(e, main, text);
+    // (a picture that could not be shown has a text of its own)
+    if (!apart && text && main.text === text) giveText(r, e, main, raw, text, font);
+    else if (!apart && userRow(e, NOVA.text)) main.text = novaText(e, main, text);
   }
+  if (label) giveText(r, e, label, raw, text, font);
   if (r.picture && main && userRow(e, NOVA.stencil)) {
     const p = r.picture;
     const smaller = p.box.w < main.w - 0.5 || p.box.h < main.h - 0.5;
@@ -834,6 +986,11 @@ function addConnectors(r: Reading, connects: Node[]): void {
     const text = num(r.doc.cascade.cell(e, 'HideText', 'TextStyle'), 0) === 1 ? '' : raw.value;
     if (text.trim() && raw.runs > 1) r.doc.notes.add('richText');
     const bends = first?.length ?? 2;
+    // the line as it is drawn, on the page: where its label and its turns are
+    const frame = mul(m, placement(r, e));
+    const drawn = (first ?? []).map(([nx, ny]) => point(apply(frame, [geo.area[0] + nx * geo.area[2], geo.area[1] + (1 - ny) * geo.area[3]])));
+    const hasPin = e.own.cells.has('TxtPinX') || !!e.master?.cells.has('TxtPinX');
+    const pin = hasPin && drawn.length > 1 ? point(apply(frame, [size(r, e, 'TxtPinX', 0), size(r, e, 'TxtPinY', 0)])) : undefined;
     const layer = r.layer ?? r.layerOf(e);
     r.page.connectors.push({
       id,
@@ -848,7 +1005,10 @@ function addConnectors(r: Reading, connects: Node[]): void {
       text,
       font: { ...fontOf(r, e, t, raw.row), align: 'center', valign: 'middle' },
       ...(layer ? { layer } : {}),
+      // dynamic connectors of Visio go around the shapes
+      ...((ours ? userRow(e, NOVA.avoid) : num(r.doc.cascade.cell(e, 'ObjType', 'LineStyle'), 0) === 2) ? { avoid: true } : {}),
     });
+    r.lines.push({ id, drawn, pin: text ? pin : undefined, kept: note(e, NOVA.bends), ours: ours !== undefined });
   }
 }
 
@@ -975,6 +1135,7 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
     });
     const layerByIx = new Map(rows.map((row, i) => [row.key, layers[i]!]));
     const lanes: LaneRead[] = [];
+    const lines: LineRead[] = [];
     const sheetsOnPage = new Map<string, { shape: Shape; item: Item; m: Matrix }>();
     const back: Layer | undefined = chain.length ? { id: newId('ly'), name: 'Fondo', visible: true, locked: true, printable: true } : undefined;
 
@@ -989,6 +1150,7 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
         rels: q.rels,
         pageNames,
         lanes,
+        lines,
         layer: forced,
         sheets: forced ? new Map() : sheetsOnPage,
         connectors: [],
@@ -1030,6 +1192,8 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
       // what is inside each container follows from where it is, as in Nova
       Object.assign(page, assignMembership(page));
     }
+    if (cell('LineJumpCode', 1) === 0) page.jumps = false;
+    settleLines(page, lines);
     pageByVisioId.set(p.id, { page, sheetToShape: new Map([...sheetsOnPage].map(([k, v]) => [k, v.shape.id])) });
   });
 

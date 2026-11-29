@@ -46,7 +46,7 @@ function ColorMenu({ ui, kind }: { ui: DiagramUI; kind: 'fill' | 'stroke' | 'fon
             <ChevronDown size={12} />
           </button>
         </PopoverTrigger>
-        <PopoverSurface>
+        <PopoverSurface data-keeps-text={kind === 'font' ? true : undefined}>
           <div className="nv-swatches" role="group" aria-label={label}>
             {PALETTE.flat().map((col) => (
               <button key={col} type="button" style={{ background: col }} aria-label={col} title={col} onClick={() => apply(col)} />
@@ -70,13 +70,15 @@ function ColorMenu({ ui, kind }: { ui: DiagramUI; kind: 'fill' | 'stroke' | 'fon
 function FontGroup({ ui }: { ui: DiagramUI }) {
   const c = ui.ctl;
   useSyncExternalStore(c.subscribe, c.getVersion);
-  const f = c.selectedShapes()[0]?.font ?? c.selectedConnectors()[0]?.font;
+  const f = c.currentFont();
   const family = f?.family ?? 'Segoe UI';
   const size = f?.size ?? 13;
   const names = FONT_NAMES.includes(family) ? FONT_NAMES : [family, ...FONT_NAMES];
   const sizes = FONT_SIZES.includes(size) ? FONT_SIZES : [...FONT_SIZES, size].sort((a, b) => a - b);
   const off = !c.hasSelection;
   return (
+    // using what is here does not close the text being written
+    <div data-keeps-text>
     <Rows>
       <Row>
         <select className="nv-select" style={{ width: 120 }} aria-label={t('Fuente')} title={t('Fuente')} value={family} disabled={off} onChange={(e) => c.setFont({ family: e.target.value })}>
@@ -93,6 +95,7 @@ function FontGroup({ ui }: { ui: DiagramUI }) {
             </option>
           ))}
         </select>
+        <Item item={btn('diagram.bullets')} />
       </Row>
       <Row>
         <Item item={btn('diagram.bold')} />
@@ -106,6 +109,7 @@ function FontGroup({ ui }: { ui: DiagramUI }) {
         <Item item={btn('diagram.alignText.right')} />
       </Row>
     </Rows>
+    </div>
   );
 }
 
@@ -195,6 +199,7 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
           sub('Extremo inicial', 'arrowStartMenu', ARROWS.map(([a]) => `diagram.arrowStart.${a}`), 'EI', 'arrowRight'),
           sub('Extremo final', 'arrowEndMenu', ARROWS.map(([a]) => `diagram.arrowEnd.${a}`), 'EF', 'arrowRight'),
           { kind: 'button', command: 'diagram.connect', size: 'small', iconOnly: true, keytip: 'KC' },
+          { kind: 'dropdown', id: 'routeMenu', label: 'Recorrido', icon: 'route', size: 'small', iconOnly: true, keytip: 'RE', entries: ['diagram.connector.avoid', 'diagram.page.jumps', 'diagram.connector.resetRoute', 'diagram.connector.centerLabel'].map((command) => ({ kind: 'command' as const, command })) },
         ],
       },
     ],
@@ -523,6 +528,7 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
     label: 'Revisar',
     keytip: 'RV',
     groups: [
+      { id: 'proof', label: 'Revisión', icon: 'spell', items: [{ kind: 'button', command: 'diagram.spelling', size: 'large', keytip: 'OR' }] },
       { id: 'find', label: 'Buscar', icon: 'search', items: [{ kind: 'button', command: 'diagram.find', size: 'large', keytip: 'BF' }, { kind: 'button', command: 'diagram.replace', size: 'large', keytip: 'BR' }] },
       {
         id: 'imgOcr',

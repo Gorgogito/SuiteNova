@@ -1,60 +1,20 @@
 import { t } from '@suitenova/core-ui';
-import { renameLane, settleContainers, updateConnectors, updatePage, updateShapes, type Diagram, type Page } from '@suitenova/diagram-core';
+import { settleContainers, updatePage, type Diagram } from '@suitenova/diagram-core';
 import { expandReplacement, findInText, replaceAllInText, type Compiled, type Match } from '@suitenova/find-core';
 import type { FindHost, FindRequest, FindStatus } from '../find';
 import type { DiagramCtl } from './ctl';
+import { changeable, places, rewrite, type Place } from './places';
 
-/** Where a match is: the text of a shape or a connector, the title of a lane, or the text read in a picture. */
-interface Place {
-  pageId: string;
-  pageName: string;
-  id: string;
-  kind: 'shape' | 'connector' | 'lane' | 'picture';
-  lane?: string;
-  text: string;
-}
 type Found = Place & { match: Match };
 
-function places(d: Diagram): Place[] {
-  return d.pages.flatMap((p) => {
-    const at = (x: Omit<Place, 'pageId' | 'pageName'>): Place => ({ pageId: p.id, pageName: p.name, ...x });
-    return [
-      ...p.shapes.flatMap((s) => {
-        const read = (s.image?.ocr as { text?: unknown } | undefined)?.text;
-        return [
-          ...(s.text ? [at({ id: s.id, kind: 'shape', text: s.text })] : []),
-          ...(s.container?.lanes ?? []).map((l) => at({ id: s.id, kind: 'lane', lane: l.id, text: l.title })),
-          ...(typeof read === 'string' && read ? [at({ id: s.id, kind: 'picture', text: read })] : []),
-        ];
-      }),
-      ...p.connectors.filter((c) => c.text).map((c) => at({ id: c.id, kind: 'connector', text: c.text })),
-    ];
-  });
-}
-
 const matches = (d: Diagram, q: Compiled): Found[] => places(d).flatMap((p) => findInText(q, p.text).map((match) => ({ ...p, match })));
-
-/** The text of a place changed in its page; unchanged when the place does not allow it. */
-function rewrite(page: Page, p: Place, text: string): Page {
-  if (p.kind === 'connector') return updateConnectors(page, [p.id], { text });
-  if (p.kind === 'lane') return renameLane(page, p.id, p.lane!, text);
-  return updateShapes(page, [p.id], { text });
-}
 
 /** Search and replace in a diagram: the text of shapes, connectors and lanes of every page (and of its pictures, to find only). */
 export function diagramFindHost(ctl: DiagramCtl): FindHost {
   let last: FindRequest | null = null;
   let cur = -1;
   const status = (list: Found[]): FindStatus => ({ count: list.length, current: list.length ? cur : -1 });
-  const page = (id: string) => ctl.diagram.pages.find((p) => p.id === id)!;
-  /** What can be written over: not a picture, not a locked shape or layer. */
-  const changeable = (f: Place): boolean => {
-    if (f.kind === 'picture') return false;
-    const p = page(f.pageId);
-    const item = f.kind === 'connector' ? p.connectors.find((c) => c.id === f.id) : p.shapes.find((s) => s.id === f.id);
-    const layer = p.layers?.find((l) => l.id === item?.layer) ?? p.layers?.[0];
-    return !!item && !layer?.locked && !(item as { locked?: boolean }).locked;
-  };
+  const writable = (f: Place) => changeable(ctl.diagram, f);
   const show = (f: Found | undefined) => {
     if (!f) return;
     if (ctl.pageId !== f.pageId) ctl.goToPage(f.pageId);
@@ -90,7 +50,7 @@ export function diagramFindHost(ctl: DiagramCtl): FindHost {
       if (!list.length) return status(list);
       cur = Math.min(Math.max(cur, 0), list.length - 1);
       const f = list[cur]!;
-      if (changeable(f)) {
+      if (writable(f)) {
         const put = expandReplacement(req.query, f.match, template);
         const text = f.text.slice(0, f.match.start) + put + f.text.slice(f.match.end);
         if (ctl.pageId !== f.pageId) ctl.goToPage(f.pageId);
@@ -111,7 +71,7 @@ export function diagramFindHost(ctl: DiagramCtl): FindHost {
       let total = 0;
       let next = ctl.diagram;
       for (const p of places(ctl.diagram)) {
-        if (!changeable(p)) continue;
+        if (!writable(p)) continue;
         const r = replaceAllInText(req.query, p.text, template);
         if (!r.count || r.text === p.text) continue;
         total += r.count;

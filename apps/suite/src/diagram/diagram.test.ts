@@ -10,6 +10,7 @@ import './messages-more2';
 import './messages-image';
 import './messages-comments';
 import './messages-draw';
+import './messages-text';
 import { diagramTabs } from './ribbonDef';
 
 function setup() {

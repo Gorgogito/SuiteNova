@@ -125,7 +125,7 @@ describe('geometry', () => {
 
 describe('text', () => {
   it('keeps the formatting most of the characters use, and counts the formats', () => {
-    expect(flattenText('<Text><cp IX="0"/>Re<cp IX="1"/> y mucho <fld IX="0">más</fld></Text>')).toBe('<Text cp="1" runs="2">Re y mucho más</Text>');
+    expect(flattenText('<Text><cp IX="0"/><pp IX="1"/>Re<cp IX="1"/> y &amp; mucho <fld IX="0">más</fld></Text>')).toBe('<Text cp="1" runs="2" map="0:0,2:1" pmap="0:1">Re y &amp; mucho más</Text>');
   });
 });
 
@@ -227,6 +227,42 @@ describe('masters, groups and placing', () => {
   it('does not go on for ever when masters repeat themselves', async () => {
     const loop = { id: 1, name: 'x', shapes: `<Shape ID="5" Type="Group">${box(1, 1, 1, 1)}<Shapes><Shape ID="6" Master="1">${box(1, 1, 1, 1)}</Shape><Shape ID="7" Master="1">${box(1, 1, 1, 1)}</Shape></Shapes></Shape>` };
     await expect(one(`<Shape ID="1" Master="1">${box(2, 2, 1, 1)}</Shape>`, { masters: [loop] })).rejects.toThrow(/demasiadas formas/);
+  });
+});
+
+describe('formats and routes made in Visio', () => {
+  const chars = section('Character', { '0': { Size: 0.125, Color: '#000000' }, '1': { Size: 0.25, Style: 1, Color: '#ff0000' } });
+  const paras = section('Paragraph', { '0': { HorzAlign: 1 }, '1': { HorzAlign: 0, Bullet: 1 } });
+
+  it('keeps the formats of parts of a text and its bullets', async () => {
+    const p = await one(`<Shape ID="1">${box(3, 3, 3, 2)}${rect(3, 2)}${chars}${paras}<Text><cp IX="1"/><pp IX="0"/>Título<cp IX="0"/>\n<pp IX="1"/>uno\ndos y bastante más</Text></Shape>`);
+    const s = p.shapes[0]!;
+    expect(s.text).toBe('Título\nuno\ndos y bastante más');
+    expect(s.font.size).toBe(12);
+    expect(s.spans).toEqual([{ from: 0, to: 6, bold: true, color: '#ff0000', size: 24 }]);
+    expect(s.bullets).toEqual([1, 2]);
+  });
+
+  it('counts the positions of the formats in lines ended as Visio ends them', async () => {
+    const p = await one(`<Shape ID="1">${box(3, 3, 3, 2)}${rect(3, 2)}${chars}${paras}<Text><cp IX="0"/><pp IX="0"/>una línea larga\r\nb\r\n<cp IX="1"/><pp IX="1"/>fin</Text></Shape>`);
+    expect(p.shapes[0]!.spans).toMatchObject([{ from: 18, to: 21 }]);
+    expect(p.shapes[0]!.bullets).toEqual([2]);
+  });
+
+  it('keeps the turns of a connector that Nova would not draw, and where its label is', async () => {
+    const way = `<Section N="Geometry" IX="0">${row('MoveTo', 1, { X: 0, Y: 0 })}${row('LineTo', 2, { X: 1, Y: 0 })}${row('LineTo', 3, { X: 1, Y: 2 })}${row('LineTo', 4, { X: 4, Y: 2 })}${row('LineTo', 5, { X: 4, Y: 0 })}</Section>`;
+    const { diagram } = await read({
+      pages: [{ name: 'P', sheet: cells({ LineJumpCode: 0 }), shapes: `<Shape ID="1">${box(2, 4, 1, 1)}${rect(1, 1)}<Text>A</Text></Shape><Shape ID="2">${box(7, 4, 1, 1)}${rect(1, 1)}<Text>B</Text></Shape><Shape ID="3">${cells({ PinX: 4.5, PinY: 4, Width: 4, Height: 0, LocPinX: 2, LocPinY: 0, BeginX: 2.5, BeginY: 4, EndX: 6.5, EndY: 4, ObjType: 2, TxtPinX: 2.5, TxtPinY: 2.4 })}${way}<Text>va</Text></Shape>`, connects: '<Connect FromSheet="3" FromCell="BeginX" ToSheet="1" ToCell="PinX"/><Connect FromSheet="3" FromCell="EndX" ToSheet="2" ToCell="PinX"/>' }],
+    });
+    const pg = diagram.pages[0]!;
+    const k = pg.connectors[0]!;
+    expect(pg.jumps).toBe(false);
+    expect(k.avoid).toBe(true);
+    expect(k.bends).toEqual([{ x: 336, y: 384 }, { x: 336, y: 192 }, { x: 624, y: 192 }]);
+    // the turns go with the points Visio used: the sides that look at each other
+    expect([(k.from as { port: unknown }).port, (k.to as { port: unknown }).port]).toEqual([1, 3]);
+    // the label was above the middle of the line
+    expect(k.labelOffset!.y).toBeLessThan(-20);
   });
 });
 

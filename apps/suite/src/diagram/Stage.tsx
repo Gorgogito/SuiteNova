@@ -1,13 +1,14 @@
 import { t } from '@suitenova/core-ui';
 import {
-  boundsOf, centerOf, connectorRender, slotOffset, hitContainerFrame, laneBoxes, withMembers, expandSelection, rotateBlock, scaleShapes, topGroupId, visibleConnectors, visibleShapes, contentBounds, cornersOf, hitConnector, hitShape, isGlued, newConnector, normalizeAngle, portsOf, resizeShape, resolveEnd, referencePoint, rotatePoint, shapeRender, shapesInRect, snap, unionRects, updateConnectors, updateShapes,
+  boundsOf, centerOf, connectorRender, hitContainerFrame, laneBoxes, withMembers, expandSelection, rotateBlock, scaleShapes, topGroupId, visibleConnectors, visibleShapes, contentBounds, cornersOf, hitConnector, hitShape, isGlued, newConnector, normalizeAngle, portsOf, resizeShape, resolveEnd, referencePoint, rotatePoint, shapeRender, shapesInRect, snap, unionRects, updateConnectors, updateShapes,
   type Connector, type End, type Handle, type Page, type Point, type Shape, type TextRun,
 } from '@suitenova/diagram-core';
-import { addGuide, moveGuide, quickShapes, snapBox, stencilOf, type Side, type SnapLine } from '@suitenova/diagram-core';
+import { addGuide, distToPolyline, insertIntoConnector, jumpPaths, moveGuide, moveSegment, quickShapes, routeOf, snapBox, stencilOf, type Side, type SnapLine } from '@suitenova/diagram-core';
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DiagramCtl } from './ctl';
 import { Ruler, type View } from './Rulers';
 import { StencilThumb } from './StencilPanel';
+import { TextEditor } from './TextEditor';
 
 const MARGIN = 160;
 const HANDLES: [Handle, number, number][] = [
@@ -16,7 +17,9 @@ const HANDLES: [Handle, number, number][] = [
 const CURSOR: Record<Handle, string> = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
 
 type Gesture =
-  | { k: 'move'; start: Point; ids: string[]; conns: string[]; primary: Shape | null; moved: boolean; sub: string | null }
+  | { k: 'move'; start: Point; ids: string[]; conns: string[]; primary: Shape | null; moved: boolean; sub: string | null; into?: string | null }
+  | { k: 'segment'; id: string; index: number; start: Point; points: Point[]; moved: boolean }
+  | { k: 'label'; id: string; start: Point; at: Point; moved: boolean }
   | { k: 'lanegrip'; pool: string; lane: string }
   | { k: 'block'; mode: 'resize' | 'rotate'; handle?: Handle; ids: string[]; box: { x: number; y: number; w: number; h: number }; a0: number }
   | { k: 'resize'; id: string; handle: Handle }
@@ -95,11 +98,11 @@ const ShapeView = memo(function ShapeView({ shape }: { shape: Shape }) {
 });
 
 const ConnectorView = memo(
-  function ConnectorView({ c, page }: { c: Connector; page: Page; a?: Shape; b?: Shape; sf?: number; st?: number }) {
+  function ConnectorView({ c, page, d }: { c: Connector; page: Page; d: string }) {
     const r = connectorRender(c, page);
     return (
       <g data-connector-id={c.id}>
-        <path d={r.route.d} fill="none" stroke={r.stroke} strokeWidth={r.strokeWidth} strokeDasharray={r.dasharray} strokeLinejoin="round" />
+        <path d={d} fill="none" stroke={r.stroke} strokeWidth={r.strokeWidth} strokeDasharray={r.dasharray} strokeLinejoin="round" />
         {r.arrows.map((a, i) => (
           <path key={i} d={a.d} fill={a.fill ? r.stroke : page.background} stroke={r.stroke} strokeWidth={r.strokeWidth} strokeLinejoin="round" />
         ))}
@@ -112,9 +115,12 @@ const ConnectorView = memo(
       </g>
     );
   },
-  // the route also depends on the other connectors that end at the same connection points (their spacing)
-  (p, n) => p.c === n.c && p.a === n.a && p.b === n.b && p.sf === n.sf && p.st === n.st && p.page.background === n.page.background,
+  // the path says all of the route: it also changes with the shapes in the way and the lines it crosses
+  (p, n) => p.c === n.c && p.d === n.d && p.page.background === n.page.background,
 );
+
+/** A connector label shows where it can be grabbed; a short stretch has no handle. */
+const MIN_STRETCH = 14;
 
 export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: number; y: number }, target: MenuTarget) => void }) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
@@ -124,9 +130,10 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   const [hover, setHover] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [rubber, setRubber] = useState<{ a: Point; b: Point; target: { shape: string; port: number | 'auto' } | null } | null>(null);
-  const [typedText, setTypedText] = useState<{ id: string; v: string } | null>(null);
   const [snapLines, setSnapLines] = useState<SnapLine[]>([]);
   const [space, setSpace] = useState(false);
+  /** The connector a shape being dragged over it would split. */
+  const [insertAt, setInsertAt] = useState<string | null>(null);
   const [quick, setQuick] = useState<{ shape: string; side: Side } | null>(null);
   // where the pointer is, on the rulers: moved by hand so that the canvas is not drawn again at every move
   const markH = useRef<HTMLDivElement>(null);
@@ -160,6 +167,24 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   const isVisibleItem = (it: { layer?: string }) => visibleShapes({ ...page, shapes: [it as Shape] }).length === 1;
   const connectorAt = (p: Point): Connector | null => {
     for (let i = page.connectors.length - 1; i >= 0; i--) if (ctl.canSelect(page.connectors[i]!) && hitConnector(page.connectors[i]!, page, p, 6 / scale)) return page.connectors[i]!;
+    return null;
+  };
+  /** The connector whose label is under a point. */
+  const labelUnder = (p: Point): Connector | null => {
+    for (let i = page.connectors.length - 1; i >= 0; i--) {
+      const c = page.connectors[i]!;
+      if (!c.text.trim() || !ctl.canSelect(c)) continue;
+      const b = connectorRender(c, page).label?.box;
+      if (b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return c;
+    }
+    return null;
+  };
+  /** The connector near the middle of a shape, which it would split if it were let go there. */
+  const splitBy = (on: Page, centre: Point): string | null => {
+    for (let i = on.connectors.length - 1; i >= 0; i--) {
+      const c = on.connectors[i]!;
+      if (ctl.canSelect(c) && distToPolyline(centre, routeOf(c, on).points) <= 10 / scale) return c.id;
+    }
     return null;
   };
   /** The glue target under the pointer: a port when close to one, else "auto" on the shape under it. */
@@ -264,6 +289,12 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       g.current = { k: 'rotate', id: el.getAttribute('data-rotate')! };
       return;
     }
+    const stretch = el.getAttribute('data-segment');
+    if (stretch !== null) {
+      const c = page.connectors.find((x) => x.id === el.getAttribute('data-segment-for'));
+      if (c) g.current = { k: 'segment', id: c.id, index: Number(stretch), start: p, points: routeOf(c, page).points, moved: false };
+      return;
+    }
     const endpoint = el.getAttribute('data-endpoint') as 'from' | 'to' | null;
     if (endpoint) {
       g.current = { k: 'endpoint', id: el.getAttribute('data-endpoint-for')!, which: endpoint };
@@ -281,9 +312,15 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       return;
     }
 
-    const c = connectorAt(p);
+    const label = labelUnder(p);
+    const c = label ?? connectorAt(p);
     const s = shapeAt(p);
     // connectors lie above shapes, so they win where both are under the pointer
+    if (label && !additive) {
+      if (!ctl.selConnectors.includes(label.id) || ctl.selShapes.length) ctl.setSelection([], [label.id]);
+      g.current = { k: 'label', id: label.id, start: p, at: label.labelOffset ?? { x: 0, y: 0 }, moved: false };
+      return;
+    }
     if (c) {
       if (additive) ctl.toggle('connector', c.id);
       else if (!ctl.selConnectors.includes(c.id) || ctl.selShapes.length) ctl.setSelection([], [c.id]);
@@ -378,7 +415,18 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       });
       return;
     }
-    if (cur.k === 'move') {
+    if (cur.k === 'segment') {
+      if (!cur.moved && Math.hypot(p.x - cur.start.x, p.y - cur.start.y) * scale < 3) return;
+      cur.moved = true;
+      const bends = moveSegment(cur.points, cur.index, { x: snap(p.x, step), y: snap(p.y, step) });
+      ctl.previewWith((pg) => updateConnectors(pg, [cur.id], { bends: bends.length ? bends : undefined }));
+    } else if (cur.k === 'label') {
+      if (!cur.moved && Math.hypot(p.x - cur.start.x, p.y - cur.start.y) * scale < 4) return;
+      cur.moved = true;
+      const off = { x: Math.round(cur.at.x + p.x - cur.start.x), y: Math.round(cur.at.y + p.y - cur.start.y) };
+      // let go near the middle of the line, the label goes back to it
+      ctl.previewWith((pg) => updateConnectors(pg, [cur.id], { labelOffset: Math.hypot(off.x, off.y) * scale < 6 ? undefined : off }));
+    } else if (cur.k === 'move') {
       const dx0 = p.x - cur.start.x;
       const dy0 = p.y - cur.start.y;
       if (!cur.moved && Math.hypot(dx0, dy0) * scale < 4) return;
@@ -403,6 +451,11 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
         lines = snapBox({ ...box, x: box.x + dx, y: box.y + dy }, others, guides, 0.5).lines;
       }
       setSnapLines(lines);
+      // a single shape with no lines of its own, let go on a connector, goes into it
+      const lone = cur.ids.length === 1 && !cur.conns.length ? moving[0] : undefined;
+      const free = lone && !lone.container && !base.connectors.some((c) => [c.from, c.to].some((e) => isGlued(e) && e.shape === lone.id));
+      cur.into = free ? splitBy(base, { x: lone.x + dx + lone.w / 2, y: lone.y + dy + lone.h / 2 }) : null;
+      setInsertAt(cur.into);
       ctl.previewWith((pg) => {
         const moved = pg.shapes.map((s) => (cur.ids.includes(s.id) && !ctl.isFrozen(s) ? { ...s, x: s.x + dx, y: s.y + dy } : s));
         let q: Page = { ...pg, shapes: moved };
@@ -467,7 +520,8 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       if (!c) return;
       const tg = targetAt(p);
       const end: End = tg ? { shape: tg.shape, port: tg.port } : { x: snap(p.x, step), y: snap(p.y, step) };
-      ctl.previewWith((pg) => updateConnectors(pg, [c.id], { [cur.which]: end }));
+      // joined somewhere else, the line chooses its way again
+      ctl.previewWith((pg) => updateConnectors(pg, [c.id], { [cur.which]: end, bends: undefined }));
       setRubber(tg ? { a: p, b: p, target: tg } : null);
     }
   };
@@ -476,6 +530,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
     const cur = g.current;
     g.current = null;
     setSnapLines([]);
+    setInsertAt(null);
     if (!cur) return;
     if (cur.k === 'pan') return;
     const p = toPage(e);
@@ -498,8 +553,10 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       } else ctl.endGesture(cur.moved);
       return;
     }
-    if (cur.k === 'move') {
-      ctl.endGesture(cur.moved);
+    if (cur.k === 'segment' || cur.k === 'label') ctl.endGesture(cur.moved);
+    else if (cur.k === 'move') {
+      const into = cur.moved ? cur.into : null;
+      ctl.endGesture(cur.moved, into ? (pg) => insertIntoConnector(pg, into, cur.ids[0]!) ?? pg : undefined);
       // a click on a member of an already selected group picks just that member
       if (!cur.moved && cur.sub) ctl.setSelection([cur.sub], []);
     } else if (cur.k === 'block' || cur.k === 'lanegrip') ctl.endGesture(true);
@@ -528,7 +585,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const p = toPage(e);
-    const c = connectorAt(p);
+    const c = labelUnder(p) ?? connectorAt(p);
     const hitShapeAt = c ? null : shapeAt(p);
     if (hitShapeAt?.container?.kind === 'pool') {
       const lb = laneBoxes(hitShapeAt).find((l) => p.x >= l.title.x && p.x <= l.title.x + l.title.w && p.y >= l.title.y && p.y <= l.title.y + l.title.h);
@@ -586,6 +643,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
           setRubber(null);
           setMarquee(null);
           setSnapLines([]);
+          setInsertAt(null);
         } else if (ctl.painter) ctl.stopPainter();
         else if (ctl.tool !== 'select') ctl.setTool('select');
         else {
@@ -619,7 +677,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       ctl.touch();
       return onMenu(client, { kind: 'guide', id: guide, point });
     }
-    const c = mouse ? connectorAt(point) : (ctl.selectedShapes().length ? null : (ctl.selectedConnectors()[0] ?? null));
+    const c = mouse ? (labelUnder(point) ?? connectorAt(point)) : (ctl.selectedShapes().length ? null : (ctl.selectedConnectors()[0] ?? null));
     const sh = c ? null : mouse ? shapeAt(point) : (ctl.selectedShapes()[0] ?? null);
     if (c) {
       if (!ctl.selConnectors.includes(c.id)) ctl.setSelection([], [c.id]);
@@ -714,17 +772,6 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   // text editor
   const editingShape = ctl.editing ? page.shapes.find((s) => s.id === ctl.editing) : undefined;
   const editingConn = ctl.editing ? page.connectors.find((c) => c.id === ctl.editing) : undefined;
-  const typed = useRef<{ type: (v: string) => void } | null>(null);
-  useLayoutEffect(() => {
-    const id = ctl.editing;
-    const item = editingShape ?? editingConn;
-    setTypedText(null);
-    if (!id || !item) return;
-    const y = ctl.startTyping(item.text, (v) => ctl.setText(id, v));
-    if (ctl.editSeed !== null) y.type(ctl.editSeed);
-    typed.current = y;
-    return y.done;
-  }, [ctl.editing]); // eslint-disable-line react-hooks/exhaustive-deps
   const typedLane = useRef<{ type: (v: string) => void } | null>(null);
   useLayoutEffect(() => {
     const le = ctl.editingLane;
@@ -735,17 +782,6 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
     typedLane.current = y;
     return y.done;
   }, [ctl.editingLane]); // eslint-disable-line react-hooks/exhaustive-deps
-  // what the editor shows: what has been typed, or what it opened with
-  const draft = typedText && typedText.id === ctl.editing ? typedText.v : (ctl.editSeed ?? (editingShape ?? editingConn)?.text ?? '');
-  const finishEdit = (accept: boolean) => {
-    const id = ctl.editing;
-    if (!id) return;
-    ctl.editing = null;
-    if (accept) ctl.setText(id, draft);
-    ctl.touch();
-    scroller.current?.focus({ preventScroll: true });
-  };
-
   // ---- drawing helpers
   const single = ctl.selShapes.length === 1 && !ctl.selConnectors.length ? page.shapes.find((s) => s.id === ctl.selShapes[0]) : undefined;
   const showPorts = (id: string | null) => (id ? page.shapes.find((s) => s.id === id) : undefined);
@@ -763,6 +799,11 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
   const guideLine = (gd: { axis: 'x' | 'y'; pos: number }) => (gd.axis === 'x' ? { x1: gd.pos, y1: oy, x2: gd.pos, y2: oy + eh } : { x1: ox, y1: gd.pos, x2: ox + ew, y2: gd.pos });
   const onScreen: View = { ox, oy, scale, ...seen };
   const rulers = ctl.options.rulers;
+  const jumps = jumpPaths(page);
+  const oneLine = chosenLines.length === 1 && !chosenShapes.length && chosenLines[0]!.routing === 'elbow' && ctl.canSelect(chosenLines[0]!) ? chosenLines[0]! : undefined;
+  // the connector a shape is going into keeps its path: it does not go around that shape while it is dragged over it
+  const before = insertAt ? ctl.basePage.connectors.find((c) => c.id === insertAt) : undefined;
+  const insertPath = before ? routeOf(before, ctl.basePage).d : null;
 
   return (
     <div className={`dg-stage${rulers ? ' has-rulers' : ''}`}>
@@ -780,7 +821,12 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       }}
       onContextMenu={onContextMenu}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('application/x-nova-stencil') || e.dataTransfer.types.includes('Files')) e.preventDefault();
+        const stencil = e.dataTransfer.types.includes('application/x-nova-stencil');
+        if (stencil || e.dataTransfer.types.includes('Files')) e.preventDefault();
+        if (stencil) setInsertAt(splitBy(page, toPage(e)));
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setInsertAt(null);
       }}
       onDrop={(e) => {
         if (e.dataTransfer.files.length) {
@@ -792,7 +838,8 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
         if (!id) return;
         e.preventDefault();
         const p = toPage(e);
-        ctl.addStencil(id, p);
+        setInsertAt(null);
+        ctl.addStencil(id, p, splitBy(page, p) ?? undefined);
       }}
     >
       <div className="dg-canvas" style={{ width: ew * scale, height: eh * scale }}>
@@ -839,7 +886,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
           </g>
           <g className="dg-connectors">
             {visibleConnectors(page).map((c) => (
-              <ConnectorView key={c.id} c={c} page={page} sf={slotOffset(c, 'from', page)} st={slotOffset(c, 'to', page)} a={isGlued(c.from) ? shapeById.get(c.from.shape) : undefined} b={isGlued(c.to) ? shapeById.get(c.to.shape) : undefined} />
+              <ConnectorView key={c.id} c={c} page={page} d={c.id === insertAt && insertPath ? insertPath : (jumps.get(c.id) ?? routeOf(c, page).d)} />
             ))}
           </g>
 
@@ -943,6 +990,30 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
               });
             })}
           </g>
+          {/* the stretches of the selected connector can be dragged */}
+          {oneLine && (() => {
+            const route = routeOf(oneLine, page);
+            const box = connectorRender(oneLine, page).label?.box;
+            const k = 1 / scale;
+            return (
+              <g className="dg-segments">
+                {route.points.slice(1).map((b, i) => {
+                  const a = route.points[i]!;
+                  if (Math.hypot(b.x - a.x, b.y - a.y) < MIN_STRETCH * k) return null;
+                  const level = Math.abs(a.y - b.y) < 0.01;
+                  let x = (a.x + b.x) / 2;
+                  let y = (a.y + b.y) / 2;
+                  // the label keeps its own room
+                  if (box && x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4) {
+                    x = a.x + (b.x - a.x) * 0.15;
+                    y = a.y + (b.y - a.y) * 0.15;
+                  }
+                  return <rect key={i} className="dg-segment" x={x - 4 * k} y={y - 4 * k} width={8 * k} height={8 * k} transform={`rotate(45 ${x} ${y})`} data-segment={i} data-segment-for={oneLine.id} style={{ cursor: level ? 'ns-resize' : 'ew-resize' }} />;
+                })}
+              </g>
+            );
+          })()}
+          {insertPath && <path className="dg-insert" d={insertPath} />}
           {snapLines.map((l, i) => (
             <line key={i} className={`dg-snap dg-snap--${l.kind}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} strokeWidth={1 / scale} data-snap={l.kind} />
           ))}
@@ -1078,46 +1149,22 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
         })()}
         {(editingShape || editingConn) &&
           (() => {
+            const item = (editingShape ?? editingConn)!;
             const box = editingShape ? { x: editingShape.x, y: editingShape.y, w: editingShape.w, h: editingShape.h, rot: editingShape.rot } : (() => {
-              const mid = connectorRender(editingConn!, page).route.mid;
+              const mid = routeOf(editingConn!, page).mid;
               return { x: mid.x - 70, y: mid.y - 14, w: 140, h: 28, rot: 0 };
             })();
-            const font = editingShape ? editingShape.font : editingConn!.font;
             return (
-              <textarea
-                className="dg-editor"
-                aria-label={t('Texto de la forma')}
-                autoFocus
-                value={draft}
-                spellCheck={false}
-                style={{
-                  left: (box.x - ox) * scale,
-                  top: (box.y - oy) * scale,
-                  width: Math.max(60, box.w * scale),
-                  height: Math.max(28, box.h * scale),
-                  transform: `rotate(${box.rot}deg)`,
-                  fontFamily: font.family,
-                  fontSize: font.size * scale,
-                  fontWeight: font.bold ? 700 : 400,
-                  fontStyle: font.italic ? 'italic' : 'normal',
-                  color: font.color,
-                  textAlign: font.align,
-                }}
-                onFocus={(e) => {
-                  // typing over a shape goes on after what was typed; opening it chooses the whole text
-                  if (ctl.editSeed === null) e.currentTarget.select();
-                  else e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length);
-                }}
-                onChange={(e) => {
-                  setTypedText({ id: ctl.editing!, v: e.target.value });
-                  typed.current?.type(e.target.value);
-                }}
-                onBlur={() => finishEdit(true)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Escape') finishEdit(false);
-                  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finishEdit(true);
-                }}
+              <TextEditor
+                key={item.id}
+                ctl={ctl}
+                id={item.id}
+                rich={!!editingShape}
+                initial={{ text: item.text, spans: editingShape?.spans ?? [], bullets: editingShape?.bullets ?? [] }}
+                font={item.font}
+                scale={scale}
+                style={{ left: (box.x - ox) * scale, top: (box.y - oy) * scale, width: Math.max(60, box.w * scale), height: Math.max(28, box.h * scale), transform: `rotate(${box.rot}deg)` }}
+                onLeave={() => scroller.current?.focus({ preventScroll: true })}
               />
             );
           })()}

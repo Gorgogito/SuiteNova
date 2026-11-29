@@ -21,25 +21,37 @@ export const parser = new XMLParser({
 /**
  * The text of a shape mixes characters with marks that say which formatting row applies (`<cp IX="1"/>`), which a
  * general XML reader would put out of order. Before parsing, each `<Text>` is reduced to its characters, with the row
- * most of them use (`cp`) and how many rows are used (`runs`).
+ * most of them use (`cp`), how many rows are used (`runs`), and where each row of characters (`map`) and of paragraphs
+ * (`pmap`) starts: `position:row` pairs.
  */
 export function flattenText(xml: string): string {
   return xml.replace(/<Text>([\s\S]*?)<\/Text>/g, (_m, inner: string) => {
     const count = new Map<string, number>();
     let row = '0';
     let plain = '';
-    for (const part of inner.split(/(<[^>]*>)/)) {
+    /** Characters so far, an entity counting as one. */
+    let length = 0;
+    const map: string[] = [];
+    const pmap: string[] = [];
+    // Visio ends lines with two characters: the marks count positions in the text with one
+    for (const part of inner.replace(/\r\n?/g, '\n').split(/(<[^>]*>)/)) {
       if (!part.startsWith('<')) {
         plain += part;
+        length += part.replace(/&(#x?[0-9a-fA-F]+|\w+);/g, ' ').length;
         const n = part.replace(/\s+/g, '').length;
         if (n) count.set(row, (count.get(row) ?? 0) + n);
         continue;
       }
-      const cp = /^<cp\s+IX=['"](\d+)['"]/.exec(part);
-      if (cp) row = cp[1]!;
+      const mark = /^<(cp|pp)\s+IX=['"](\d+)['"]/.exec(part);
+      if (!mark) continue;
+      if (mark[1] === 'pp') pmap.push(`${length}:${mark[2]}`);
+      else {
+        row = mark[2]!;
+        map.push(`${length}:${row}`);
+      }
     }
     const main = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '0';
-    return `<Text cp="${main}" runs="${count.size}">${plain}</Text>`;
+    return `<Text cp="${main}" runs="${count.size}" map="${map.join(',')}" pmap="${pmap.join(',')}">${plain}</Text>`;
   });
 }
 
@@ -65,7 +77,7 @@ export interface Raw {
   cells: Map<string, Cell>;
   /** By name, plus the index for geometry (`Geometry0`, `Geometry1`…). */
   sections: Map<string, Section>;
-  text?: { value: string; row: string; runs: number };
+  text?: { value: string; row: string; runs: number; map: [number, number][]; pmap: [number, number][] };
   kids: Raw[];
   /** Relationship id of the embedded picture or object. */
   foreign?: { type: string; rel: string };
@@ -91,7 +103,8 @@ export function readShape(node: Node, depth = 0): Raw {
     sections.set(name === 'Geometry' ? `Geometry${s['@_IX'] ?? 0}` : name, { del: s['@_Del'] === '1', cells: cellMap(s), rows });
   }
   const t = node?.Text?.[0];
-  const text = t === undefined ? undefined : typeof t === 'string' ? { value: t, row: '0', runs: 1 } : { value: String(t['#text'] ?? ''), row: String(t['@_cp'] ?? '0'), runs: Number(t['@_runs'] ?? 1) };
+  const marks = (v: unknown): [number, number][] => String(v ?? '').split(',').filter(Boolean).slice(0, 4000).map((x) => x.split(':').map(Number) as [number, number]);
+  const text = t === undefined ? undefined : typeof t === 'string' ? { value: t, row: '0', runs: 1, map: [], pmap: [] } : { value: String(t['#text'] ?? ''), row: String(t['@_cp'] ?? '0'), runs: Number(t['@_runs'] ?? 1), map: marks(t['@_map']), pmap: marks(t['@_pmap']) };
   const fd = node?.ForeignData;
   const rel = fd?.Rel?.[0]?.['@_id'];
   return {

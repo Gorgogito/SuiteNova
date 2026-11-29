@@ -1,5 +1,6 @@
 import type { CommentMessage, CommentThread, ContainerProps, DataField, Group, Guide, Lane, Layer, ShapeImage, ShapeLink } from './model';
-import { defaultFont, defaultStyle, newId, type Outline, type Arrow, type Connector, type Dash, type Diagram, type End, type Font, type Page, type Routing, type Shape, type Style } from './model';
+import { defaultFont, defaultStyle, newId, type Outline, type Arrow, type Connector, type Dash, type Diagram, type End, type Font, type Page, type Routing, type Shape, type Style, type TextSpan } from './model';
+import { normalizeSpans } from './richtext';
 import { hasStencil } from './stencils';
 
 export function serializeDiagram(d: Diagram): string {
@@ -40,6 +41,26 @@ function readFont(r: any): Font {
     align: oneOf(r?.align, ['left', 'center', 'right'] as const, 'center'),
     valign: oneOf(r?.valign, ['top', 'middle', 'bottom'] as const, 'middle'),
   };
+}
+
+/** The formats of parts of a text and its bulleted paragraphs, checked. */
+export function readFormats(s: any, text: string): { spans?: TextSpan[]; bullets?: number[] } {
+  const spans = normalizeSpans(
+    text.length,
+    (Array.isArray(s?.spans) ? s.spans.slice(0, 2000) : []).map((x: any): TextSpan => ({
+      from: num(x?.from),
+      to: num(x?.to),
+      ...(typeof x?.bold === 'boolean' ? { bold: x.bold } : {}),
+      ...(typeof x?.italic === 'boolean' ? { italic: x.italic } : {}),
+      ...(typeof x?.underline === 'boolean' ? { underline: x.underline } : {}),
+      ...(color(x?.color, '') ? { color: color(x.color, '') } : {}),
+      ...(typeof x?.size === 'number' && Number.isFinite(x.size) ? { size: Math.min(200, Math.max(4, x.size)) } : {}),
+      ...(typeof x?.family === 'string' && x.family ? { family: x.family.slice(0, 80) } : {}),
+    })),
+  );
+  const lines = text.split('\n').length;
+  const bullets = [...new Set<number>((Array.isArray(s?.bullets) ? s.bullets.slice(0, 2000) : []).filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < lines))].sort((a, b) => a - b);
+  return { ...(spans.length ? { spans } : {}), ...(bullets.length ? { bullets } : {}) };
 }
 
 function readOutlines(raw: any[]): Outline[] {
@@ -152,6 +173,7 @@ export function parseDiagram(text: string): ParseResult {
       return id;
     };
     const shapes: Shape[] = (Array.isArray(rp?.shapes) ? rp.shapes : []).map((s: any): Shape => {
+      const text = str(s?.text).slice(0, 5000);
       const stencil = str(s?.stencil);
       if (!hasStencil(stencil)) warnings.push(`Página ${pi + 1}: la forma "${stencil}" no existe y se dibuja como rectángulo.`);
       return {
@@ -162,8 +184,9 @@ export function parseDiagram(text: string): ParseResult {
         w: Math.min(20000, Math.max(1, num(s?.w, 100))),
         h: Math.min(20000, Math.max(1, num(s?.h, 60))),
         rot: ((num(s?.rot) % 360) + 360) % 360,
-        text: str(s?.text).slice(0, 5000),
+        text,
         style: readStyle(s?.style),
+        ...readFormats(s, text),
         font: readFont(s?.font),
         locked: bool(s?.locked),
         ...(Array.isArray(s?.geometry) && s.geometry.length ? { geometry: readOutlines(s.geometry) } : {}),
@@ -246,6 +269,9 @@ export function parseDiagram(text: string): ParseResult {
         endArrow: oneOf(c?.endArrow, ARROWS, 'arrow'),
         text: str(c?.text).slice(0, 1000),
         font: readFont(c?.font ?? { size: 12 }),
+        ...(c?.avoid === true ? { avoid: true } : {}),
+        ...(Array.isArray(c?.bends) && c.bends.length ? { bends: c.bends.slice(0, 200).map((b: any) => ({ x: num(b?.x), y: num(b?.y) })) } : {}),
+        ...(c?.labelOffset && (num(c.labelOffset.x) || num(c.labelOffset.y)) ? { labelOffset: { x: num(c.labelOffset.x), y: num(c.labelOffset.y) } } : {}),
         ...(layers.length && typeof c?.layer === 'string' && layerSet.has(c.layer) ? { layer: c.layer } : {}),
       });
     }
@@ -262,6 +288,7 @@ export function parseDiagram(text: string): ParseResult {
       ...(groups.length ? { groups } : {}),
       ...(threads.length ? { threads } : {}),
       ...(guides.length ? { guides } : {}),
+      ...(rp?.jumps === false ? { jumps: false } : {}),
       ...(typeof rp?.spread === 'number' && Number.isFinite(rp.spread) ? { spread: Math.min(60, Math.max(0, rp.spread)) } : {}),
     };
   });

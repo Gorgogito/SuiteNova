@@ -347,6 +347,44 @@ describe('containers and swimlanes', () => {
   });
 });
 
+describe('formats, routes and labels', () => {
+  const spans = [{ from: 0, to: 6, bold: true, size: 22, color: '#c00000' }, { from: 7, to: 10, italic: true, underline: true, family: 'Consolas' }];
+  const b = builder()
+    .put('Título uno y dos\nprimero\nsegundo', 'rect', 150, 150, { w: 220, h: 120, spans, bullets: [1, 2] })
+    .put('Clase\n---\nuno\ndos\n---\ntres()', 'umlClass', 450, 150, { w: 180, h: 150, spans: [{ from: 10, to: 13, italic: true }], bullets: [3] })
+    .put('Hola {{quien}}, adiós', 'process', 150, 400, { w: 220, data: [{ name: 'quien', value: 'Ana', type: 'text' }], spans: [{ from: 0, to: 4, bold: true }] });
+  const d = diagramOf(b.page);
+
+  it('writes a row for each format and marks where each starts', async () => {
+    const { page } = await written(d);
+    const first = page.split(/(?=<Shape ID=)/).find((x) => x.includes('Título'))!;
+    // a row for each stretch, in order, with all its cells
+    expect(first.match(/<Row IX="\d"><Cell N="Font"/g)).toHaveLength(4);
+    expect(first).toContain('<cp IX="0"/><pp IX="0"/>Título<cp IX="1"/> <cp IX="2"/>uno<cp IX="3"/> y dos\n<pp IX="1"/>primero\nsegundo</Text>');
+    expect(first.match(/<Cell N="FontScale" V="1"\/>/g)).toHaveLength(3);
+    expect(first).toContain('<Cell N="Bullet" V="1"/>');
+  });
+
+  it('brings formats and bullets back, also in classes and in texts with data', async () => {
+    await expectSame(d);
+  });
+
+  it('brings back avoiding, turns, label places and jumps, and drops the turns when an end moved in Visio', async () => {
+    const k = builder().put('A', 'rect', 100, 100).put('B', 'rect', 500, 300)
+      .link('A', 'B', { text: 'va', avoid: true, bends: [{ x: 250, y: 100 }, { x: 250, y: 300 }], labelOffset: { x: 20, y: -15 } });
+    const page = { ...k.page, jumps: false };
+    const back = await expectSame(diagramOf(page));
+    expect(back.pages[0]!.jumps).toBe(false);
+    // the second shape an inch lower, as if moved in Visio
+    const { diagram } = await readAfter(diagramOf(page), (x) => {
+      const moved = sheetWith(x, 'B');
+      return x.replace(moved, moved.replace(/<Cell N="PinY" V="([^"]+)"/, (_m, v: string) => `<Cell N="PinY" V="${Number(v) - 1}"`));
+    });
+    expect(diagram.pages[0]!.connectors[0]!.bends).toBeUndefined();
+    expect(diagram.pages[0]!.connectors[0]!.avoid).toBe(true);
+  });
+});
+
 describe('guides', () => {
   it('go to Visio as its guides and come back', async () => {
     const p = { ...builder().put('A', 'rect', 100, 100).page, guides: [{ id: 'a', axis: 'x' as const, pos: 192 }, { id: 'b', axis: 'y' as const, pos: 96 }] };

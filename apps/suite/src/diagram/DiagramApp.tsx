@@ -14,6 +14,8 @@ import { diagramFindHost } from './find-host';
 import { contextMenu } from './menu';
 import { SizePane } from './SizePane';
 import './messages-draw';
+import './messages-text';
+import { DiagramSpellDialog } from './dlg-spell';
 import type { ModuleInfo } from '../modules';
 import { backstageEntries, fileCommands } from '../options';
 import { useCloseGuard } from '../close-guard';
@@ -59,7 +61,12 @@ const SHORTCUTS: [string, string][] = [
   ['Supr', 'Eliminar la selección'],
   ['Flechas (Mayús = 1 px)', 'Mover la selección'],
   ['Doble clic, Intro o F2', 'Editar el texto de una forma o de un conector'],
-  ['Ctrl+Intro', 'Terminar la edición del texto'],
+  ['Ctrl+Intro o Mayús+Tab', 'Terminar la edición del texto'],
+  ['Ctrl+B / I / U al escribir', 'Negrita, cursiva o subrayado de las letras seleccionadas'],
+  ['F7', 'Revisar la ortografía de todo el diagrama'],
+  ['Arrastrar un rombo de un conector', 'Mover ese tramo'],
+  ['Arrastrar el rótulo de un conector', 'Cambiarlo de sitio'],
+  ['Soltar una forma sobre un conector', 'Meterla en medio'],
   ['Mayús al cambiar tamaño o girar', 'Mantener proporción / girar de 15 en 15°'],
   ['Alt al arrastrar', 'Ignorar la cuadrícula y las guías'],
   ['Ctrl+rueda', 'Acercar o alejar'],
@@ -681,6 +688,7 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
         {ctl.pane === 'size' && <SizePane ctl={ctl} />}
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/bmp" multiple hidden aria-hidden="true" tabIndex={-1} data-testid="dg-image-input" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; void onImageFiles(fs); }} />
       </div>
+      {dialog === 'spelling' && <DiagramSpellDialog ctl={ctl} onClose={close} />}
       {dialog === 'macros' && <MacroListDialog ctl={ctl} onClose={close} onEdit={() => setDialog('macroEditor')} />}
       {dialog === 'macroEditor' && <MacroEditorDialog ctl={ctl} onClose={close} />}
       {dialog === 'macroSecurity' && <MacroSecurity ctl={ctl} onClose={close} />}

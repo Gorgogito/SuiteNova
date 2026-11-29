@@ -100,7 +100,7 @@ export async function exportVsdx(d: Diagram): Promise<Uint8Array> {
   zip.file(
     'visio/pages/pages.xml',
     `${HEAD}<Pages xmlns="${NS}" xmlns:r="${NS_R}" xml:space="preserve">${d.pages
-      .map((p, i) => `<Page ID="${i}" NameU="${attr(names[i]!)}" Name="${attr(names[i]!)}"><PageSheet>${cell('PageWidth', inch(p.width))}${cell('PageHeight', inch(p.height))}${cell('PageScale', 1)}${cell('DrawingScale', 1)}${layerSheet(p)}</PageSheet><Rel r:id="rId${i + 1}"/></Page>`)
+      .map((p, i) => `<Page ID="${i}" NameU="${attr(names[i]!)}" Name="${attr(names[i]!)}"><PageSheet>${cell('PageWidth', inch(p.width))}${cell('PageHeight', inch(p.height))}${cell('PageScale', 1)}${cell('DrawingScale', 1)}${cell('LineJumpCode', p.jumps === false ? 0 : 1)}${layerSheet(p)}</PageSheet><Rel r:id="rId${i + 1}"/></Page>`)
       .join('')}</Pages>`,
   );
   zip.file('visio/pages/_rels/pages.xml.rels', `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${d.pages.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page${i + 1}.xml"/>`).join('')}</Relationships>`);

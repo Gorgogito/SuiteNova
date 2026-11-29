@@ -1,0 +1,31 @@
+import { registerMessages } from '@suitenova/core-ui';
+
+// English: connectors (going around shapes, turns, labels, jumps), formats of parts of a text, bullets and spelling.
+registerMessages('en', {
+  'Viñetas': 'Bullets',
+  'Pone o quita viñetas en los párrafos seleccionados (o en todo el texto de las formas).': 'Adds or removes bullets in the selected paragraphs (or in all the text of the shapes).',
+  'Recorrido': 'Path',
+  'Esquivar formas': 'Avoid shapes',
+  'Los conectores en ángulo rodean las formas que hay en su camino. Vale para los seleccionados o, sin ninguno, para los nuevos.': 'Right-angle connectors go around the shapes in their way. It applies to the selected ones or, with none selected, to new ones.',
+  'Restablecer recorrido': 'Reset path',
+  'Quita los tramos movidos a mano: el conector vuelve al camino que elige Nova.': 'Removes the stretches moved by hand: the connector goes back to the path Nova chooses.',
+  'Centrar el rótulo': 'Centre the label',
+  'Devuelve el texto del conector al medio de la línea.': 'Puts the text of the connector back in the middle of the line.',
+  'Saltos de línea': 'Line jumps',
+  'Donde dos conectores se cruzan, el horizontal salta sobre el otro (en esta página).': 'Where two connectors cross, the level one hops over the other (on this page).',
+  'Ortografía…': 'Spelling…',
+  'Revisa la ortografía de las formas, las líneas y los carriles de todas las páginas.': 'Checks the spelling of the shapes, lines and lanes of every page.',
+  'Revisión': 'Proofing',
+  'Ctrl+Intro o Mayús+Tab': 'Ctrl+Enter or Shift+Tab',
+  'Ctrl+B / I / U al escribir': 'Ctrl+B / I / U while writing',
+  'Negrita, cursiva o subrayado de las letras seleccionadas': 'Bold, italic or underline the selected letters',
+  'F7': 'F7',
+  'Revisar la ortografía de todo el diagrama': 'Check the spelling of the whole diagram',
+  'Arrastrar un rombo de un conector': 'Drag a diamond of a connector',
+  'Mover ese tramo': 'Move that stretch',
+  'Arrastrar el rótulo de un conector': 'Drag the label of a connector',
+  'Cambiarlo de sitio': 'Move it elsewhere',
+  'Soltar una forma sobre un conector': 'Drop a shape on a connector',
+  'Meterla en medio': 'Insert it in the middle',
+  'bloqueada': 'locked',
+});

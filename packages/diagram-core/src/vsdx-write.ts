@@ -1,11 +1,12 @@
 import { containerParts, laneBoxes } from './container';
 import { boundsOf, centerOf, rotatePoint, unionRects, type Rect } from './geometry';
 import { layerIdOf, layersOf } from './layers';
-import { isGlued, type Connector, type DataField, type Font, type Page, type Shape, type ShapeImage, type Style } from './model';
+import { isGlued, type Connector, type DataField, type Font, type Page, type Shape, type ShapeImage, type Style, type TextSpan } from './model';
+import { compartmentRanges, segments, sliceSpans } from './richtext';
 import { connectorRender, resolveText } from './render';
 import { stencilOf, type PathDef } from './stencils';
 import { escXml } from './svg';
-import { NOVA, VISIO_ARROW, compartments } from './vsdx-nova';
+import { NOVA, VISIO_ARROW } from './vsdx-nova';
 import { mix } from './vsdx-theme';
 
 /*
@@ -364,39 +365,76 @@ function dataXml(data: DataField[]): string {
   );
 }
 
+/** What a row of characters or paragraphs after the first needs to say: Visio takes zero for what such a row leaves out. */
+const CHARACTER_REST = ['Case', 'Pos', 'Letterspace', 'ColorTrans', 'Strikethru', 'DoubleStrikethrough', 'DblUnderline', 'Overline'].map((n) => cell(n, 0)).join('') + cell('FontScale', 1) + cell('ComplexScriptSize', -1);
+const PARAGRAPH_REST = ['IndRight', 'SpBefore', 'SpAfter', 'BulletFont', 'TextPosAfterBullet', 'Flags'].map((n) => cell(n, 0)).join('') + cell('SpLine', -1.2) + cell('BulletStr', '') + cell('BulletFontSize', -1);
+/** A bullet hangs this far to the left of its text, as Nova draws it. */
+const indent = (marked: boolean, size: number): string => cell('IndFirst', marked ? `-${inch(size)}` : 0) + cell('IndLeft', marked ? inch(size) : 0);
+
 /**
- * The text of a sheet with its format. Where it shows a datum (`{{name}}`) of text or number, Visio gets a field tied
- * to that datum, so that it changes with it there too. `owner` is the sheet that holds the data when it is another one.
+ * The text of a sheet with its format, its formats by parts and its bullets. Where it shows a datum (`{{name}}`) of
+ * text or number, Visio gets a field tied to that datum, so that it changes with it there too. `owner` is the sheet
+ * that holds the data when it is another one.
  */
-function textXml(raw: string, font: Font, data: DataField[] | undefined, owner = ''): { sections: string[]; inner: string } {
+function textXml(raw: string, font: Font, data: DataField[] | undefined, owner = '', spans: TextSpan[] = [], bullets: number[] = []): { sections: string[]; inner: string } {
   const rows = dataRows(data ?? []);
   const fields: string[] = [];
-  let inner = '';
-  let from = 0;
-  for (const m of raw.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
+  // Visio counts on a row of characters for each stretch of one format, in the order of the text
+  const looks: Font[] = [];
+  const parts = segments(raw.length, spans).map((p) => ({ from: p.from, to: p.to, row: looks.push({ ...font, ...p.style }) - 1 }));
+  if (!looks.length) looks.push(font);
+  // and the same with paragraphs: a row each time they start or stop having a bullet
+  const paragraphs: boolean[] = [];
+  const starts = new Map<number, number>();
+  raw.split('\n').reduce((at, line, i) => {
+    const marked = bullets.includes(i);
+    if (!paragraphs.length || paragraphs[paragraphs.length - 1] !== marked) starts.set(at, paragraphs.push(marked) - 1);
+    return at + line.length + 1;
+  }, 0);
+  const holes = [...raw.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].flatMap((m) => {
     const found = rows.find((r) => r.field.name.toLowerCase() === m[1]!.toLowerCase());
-    if (!found) continue;
-    inner += escXml(clean(raw.slice(from, m.index)));
-    from = m.index + m[0].length;
-    const { value, type } = found.field;
+    return found ? [{ from: m.index, to: m.index + m[0].length, found }] : [];
+  });
+  const cuts = [...new Set([0, raw.length, ...parts.flatMap((p) => [p.from, p.to]), ...(bullets.length ? [...starts.keys()] : []), ...holes.flatMap((h) => [h.from, h.to])])].filter((x) => x <= raw.length).sort((x, y) => x - y);
+  let inner = '';
+  let row = -1;
+  let covered = 0;
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const from = cuts[i]!;
+    if (from < covered) continue;
+    const here = parts.find((p) => p.from <= from && p.to > from)?.row ?? 0;
+    if (looks.length > 1 && here !== row) inner += `<cp IX="${(row = here)}"/>`;
+    if (bullets.length && starts.has(from)) inner += `<pp IX="${starts.get(from)}"/>`;
+    const hole = holes.find((h) => h.from === from);
+    if (!hole) {
+      inner += escXml(clean(raw.slice(from, cuts[i + 1])));
+      continue;
+    }
+    covered = hole.to;
+    const { value, type } = hole.found.field;
     const numeric = type === 'number' && value !== '' && Number.isFinite(Number(value));
     if (value !== '' && (numeric || !type || type === 'text')) {
       inner += `<fld IX="${fields.length}">${escXml(clean(value))}</fld>`;
       // the format is the one Visio gives a field it inserts: the value as it is
-      fields.push(`<Row IX="${fields.length}">${cell('Value', value, `${owner}Prop.${found.row}`, numeric ? undefined : 'STR')}${cell('Format', 'esc(0)', 'FIELDPICTURE(0)', 'STR')}${cell('Type', 0)}${cell('UICat', 0)}${cell('UICod', 255)}${cell('UIFmt', 0)}${cell('Calendar', 0)}${cell('ObjectKind', 0)}</Row>`);
+      fields.push(`<Row IX="${fields.length}">${cell('Value', value, `${owner}Prop.${hole.found.row}`, numeric ? undefined : 'STR')}${cell('Format', 'esc(0)', 'FIELDPICTURE(0)', 'STR')}${cell('Type', 0)}${cell('UICat', 0)}${cell('UICod', 255)}${cell('UIFmt', 0)}${cell('Calendar', 0)}${cell('ObjectKind', 0)}</Row>`);
     } else inner += escXml(clean(value));
   }
-  inner += escXml(clean(raw.slice(from)));
-  const style = (font.bold ? 1 : 0) | (font.italic ? 2 : 0) | (font.underline ? 4 : 0);
+  const align = font.align === 'left' ? 0 : font.align === 'center' ? 1 : 2;
   return {
     sections: [
-      section('Character', [`<Row IX="0">${cell('Font', font.family)}${cell('Color', hex(font.color))}${cell('Style', style)}${cell('Size', inch(font.size))}</Row>`]),
-      section('Paragraph', [`<Row IX="0">${cell('HorzAlign', font.align === 'left' ? 0 : font.align === 'center' ? 1 : 2)}</Row>`]),
+      section('Character', looks.map((f, i) => `<Row IX="${i}">${cell('Font', f.family)}${cell('Color', hex(f.color))}${cell('Style', (f.bold ? 1 : 0) | (f.italic ? 2 : 0) | (f.underline ? 4 : 0))}${cell('Size', inch(f.size))}${i ? CHARACTER_REST : ''}</Row>`)),
+      section(
+        'Paragraph',
+        // a bulleted paragraph starts at the left, as Nova draws it
+        (bullets.length ? paragraphs : [false]).map((marked, i) => `<Row IX="${i}">${cell('HorzAlign', marked ? 0 : align)}${marked ? cell('Bullet', 1) : ''}${i || marked ? `${marked ? '' : cell('Bullet', 0)}${indent(marked, font.size)}${PARAGRAPH_REST}` : ''}</Row>`),
+      ),
       ...(fields.length ? [section('Field', fields)] : []),
     ],
     inner,
   };
 }
+
+const fontNote = (f: Font): string => JSON.stringify({ family: f.family, size: f.size, color: f.color, bold: f.bold, italic: f.italic, underline: f.underline });
 
 const VALIGN = { top: 0, middle: 1, bottom: 2 } as const;
 
@@ -551,26 +589,34 @@ export function pageXml(page: Page, ctx: PageContext): PageXml {
     const spec = st.text?.(s.w, s.h) ?? whole;
     const shown = isClass || (spec.w > 0 && spec.h > 0);
     const visible = resolveText(s.text, s.data);
-    if (s.text && (isClass || !shown || visible !== s.text)) t.user.push([NOVA.text, JSON.stringify(s.text)]);
+    if (s.text && (isClass || !shown || visible !== s.text)) {
+      t.user.push([NOVA.text, JSON.stringify(s.text)]);
+      if (s.spans || s.bullets) t.user.push([NOVA.formats, JSON.stringify({ spans: s.spans, bullets: s.bullets })]);
+    }
     if (isClass) {
       // each compartment is a text of its own, as Nova draws it
       const head = 30;
       const rest = Math.max(1, (s.h - head) / 2);
       const rects = [{ x: 0, y: 0, w: s.w, h: head }, { x: 0, y: head, w: s.w, h: rest }, { x: 0, y: head + rest, w: s.w, h: rest }];
-      const parts = compartments(s.text);
+      const ranges = compartmentRanges(s.text);
       rects.forEach((rect, i) => {
         const font: Font = i === 0 ? { ...s.font, bold: true, align: 'center', valign: 'middle' } : { ...s.font, align: 'left', valign: 'top' };
         const k = sheet();
-        const text = textXml(parts[i] ?? '', font, s.data, `Sheet.${t.id}!`);
+        const [from, to] = ranges[i] ?? [s.text.length, s.text.length];
+        const part = s.text.slice(from, to);
+        const first = s.text.slice(0, from).split('\n').length - 1;
+        const bullets = (s.bullets ?? []).map((b) => b - first).filter((b) => b >= 0 && b < part.split('\n').length);
+        const text = textXml(part, font, s.data, `Sheet.${t.id}!`, sliceSpans(s.spans, from, to), bullets);
         k.cells = [...xform(rect, { id: t.id, ...whole }), cell('FillPattern', 0), cell('LinePattern', 0), cell('VerticalAlign', VALIGN[font.valign]), ...member(s)];
-        k.user.push([NOVA.part, 'text']);
+        k.user.push([NOVA.part, 'text'], ...(s.spans ? [[NOVA.font, fontNote(font)] as [string, string]] : []));
         k.sections.push(...text.sections);
         k.text = text.inner;
         t.kids.push(k);
       });
     } else {
+      if (s.spans) t.user.push([NOVA.font, fontNote(s.font)]);
       // the format is kept even where no text shows
-      const text = textXml(shown ? s.text : '', s.font, s.data);
+      const text = shown ? textXml(s.text, s.font, s.data, '', s.spans, s.bullets) : textXml('', s.font, s.data);
       t.cells.push(...(shown ? textBlockCells(spec, s.w, s.h, s.font.valign) : [cell('VerticalAlign', VALIGN[s.font.valign])]));
       t.sections.push(...text.sections);
       if (shown && s.text) t.text = text.inner;
@@ -796,4 +842,8 @@ function connector(k: Sheet, c: Connector, page: Page, sheetIds: Map<string, num
     k.text = text.inner;
   }
   k.user.push([NOVA.connector, c.routing], [NOVA.arrows, `${c.startArrow},${c.endArrow}`]);
+  if (c.avoid) k.user.push([NOVA.avoid, '1']);
+  // the turns made by hand hold while the ends are where they were
+  if (c.bends?.length) k.user.push([NOVA.bends, JSON.stringify({ bends: c.bends, ends: [a, b] })]);
+
 }

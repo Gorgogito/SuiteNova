@@ -19,6 +19,13 @@ export const NOVA = {
   arrows: 'NovaArrows',
   /** The text as written in Nova (JSON), when what Visio shows differs from it. */
   text: 'NovaText',
+  /** The font of the shape, when parts of its text have another (JSON). */
+  font: 'NovaFont',
+  /** The formats and bullets of that text (JSON). */
+  formats: 'NovaFormats',
+  /** A connector that goes around shapes, and the turns made by hand (JSON, with its ends). */
+  avoid: 'NovaAvoid',
+  bends: 'NovaBends',
   /** The data of the shape is shown under it. */
   showData: 'NovaShowData',
   /** Properties of a container or pool (JSON). */

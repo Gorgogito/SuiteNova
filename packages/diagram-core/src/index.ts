@@ -13,4 +13,6 @@ export * from './layers';
 export * from './container';
 export * from './find';
 export * from './draw';
+export * from './avoid';
+export * from './richtext';
 export * from './layout';
