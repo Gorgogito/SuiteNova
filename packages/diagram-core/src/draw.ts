@@ -25,6 +25,9 @@ const QUICK: Record<string, string[]> = {
   uml: ['umlClass', 'umlUseCase', 'umlComponent', 'umlNote'],
   network: ['netServer', 'netPc', 'netRouter', 'netCloud'],
   bpmn: ['bpmnTask', 'bpmnXor', 'bpmnIntermediate', 'bpmnEnd'],
+  org: ['orgPosition', 'orgManager', 'orgAssistant', 'orgVacancy'],
+  timeline: ['milestone', 'timelineInterval', 'timelinePhase', 'timelineEvent'],
+  plan: ['planWall', 'planDoor', 'planWindow', 'planColumn'],
 };
 
 /** The shapes offered next to the arrows of a shape: those of its family. */
@@ -37,6 +40,9 @@ export function nextStencil(stencil: string): string {
   if (stencil === 'terminator' || stencil === 'decision') return 'process';
   if (stencil === 'bpmnStart' || stencil === 'bpmnXor') return 'bpmnTask';
   if (stencil === 'text') return 'rect';
+  // under whoever leads, those who are led
+  if (stencil === 'orgExecutive') return 'orgManager';
+  if (stencil === 'orgManager') return 'orgPosition';
   return stencilOf(stencil).category === 'extra' ? 'process' : stencil;
 }
 

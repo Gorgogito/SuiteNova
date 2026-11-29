@@ -8,6 +8,7 @@
   background: var(--nv-canvas-bg);
 }
 .dg-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -199,6 +200,97 @@
   cursor: text;
   -webkit-user-select: text;
   user-select: text;
+}
+/* templates: cards with a small picture */
+.dg-templates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+.dg-templates button {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  padding: 8px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 6px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  cursor: pointer;
+}
+.dg-templates button:hover,
+.dg-templates button:focus-visible {
+  border-color: var(--colorBrandStroke1);
+}
+.dg-templates img {
+  width: 100%;
+  height: 96px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--colorNeutralStroke3);
+}
+.dg-templates span {
+  font-size: 12px;
+  color: var(--colorNeutralForeground3);
+}
+.dg-welcome {
+  position: absolute;
+  z-index: 20;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  width: min(760px, calc(100% - 48px));
+  max-height: calc(100% - 64px);
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+}
+.dg-welcome header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+}
+.dg-welcome label {
+  font-size: 12px;
+}
+/* galleries of Visio in the panel of shapes */
+.dg-galleryhead {
+  display: flex;
+  align-items: stretch;
+}
+.dg-galleryhead .dg-grouphead {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-item img {
+  object-fit: contain;
+}
+.dg-opengallery {
+  margin: 6px 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 4px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  cursor: pointer;
 }
 /* quick styles: a column for each colour */
 .dg-quickgrid {

@@ -142,6 +142,9 @@ const sub = (label: string, prefix: string, ids: string[], keytip: string, icon 
   entries: ids.map((id) => ({ kind: 'command' as const, command: id })),
 });
 
+/** The families of shapes that share a button of the ribbon. */
+const MORE = ['org', 'timeline', 'plan'];
+
 /** The ribbon of Nova Diagram. Every item is bound to a registered command. */
 export function diagramTabs(ui: DiagramUI): RibbonTab[] {
   const home: RibbonTab = {
@@ -292,15 +295,31 @@ export function diagramTabs(ui: DiagramUI): RibbonTab[] {
         id: 'shapes',
         label: 'Formas',
         icon: 'shapes',
-        items: CATEGORIES.map((c, i) => ({
-          kind: 'dropdown' as const,
-          id: `cat-${c.id}`,
-          label: c.name,
-          icon: 'shapes',
-          size: 'large' as const,
-          keytip: ['FB', 'FF', 'FU', 'FR', 'FP'][i]!,
-          entries: STENCILS.filter((s) => s.category === c.id).map((s) => ({ kind: 'command' as const, command: `diagram.add.${s.id}` })),
-        })),
+        items: [
+          ...CATEGORIES.filter((c) => !MORE.includes(c.id)).map((c, i) => ({
+            kind: 'dropdown' as const,
+            id: `cat-${c.id}`,
+            label: c.name,
+            icon: 'shapes',
+            size: 'large' as const,
+            keytip: ['FB', 'FF', 'FU', 'FR', 'FP', 'FE'][i]!,
+            entries: STENCILS.filter((s) => s.category === c.id).map((s) => ({ kind: 'command' as const, command: `diagram.add.${s.id}` })),
+          })),
+          // the rest, each family under its name, and the galleries of Visio
+          {
+            kind: 'dropdown' as const,
+            id: 'cat-more',
+            label: 'Más formas',
+            icon: 'shapes',
+            size: 'large' as const,
+            keytip: 'FM',
+            entries: [
+              ...CATEGORIES.filter((c) => MORE.includes(c.id)).flatMap((c) => [{ kind: 'header' as const, label: c.name }, ...STENCILS.filter((s) => s.category === c.id).map((s) => ({ kind: 'command' as const, command: `diagram.add.${s.id}` }))]),
+              { kind: 'separator' as const },
+              { kind: 'command' as const, command: 'diagram.gallery.open' },
+            ],
+          },
+        ],
       },
       {
         id: 'pictures',

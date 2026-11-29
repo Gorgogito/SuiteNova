@@ -16,6 +16,10 @@ import { SizePane } from './SizePane';
 import './messages-draw';
 import './messages-text';
 import './messages-look';
+import './messages-templates';
+import { openGallery } from './galleries';
+import { TemplatesDialog, Welcome, say, welcomeWanted } from './Templates';
+import { templateOf } from '@suitenova/diagram-core';
 import { PageSetup, PrintForm } from './dlg-page';
 import { DiagramSpellDialog } from './dlg-spell';
 import type { ModuleInfo } from '../modules';
@@ -349,6 +353,19 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
       ctl,
       openDialog: (k) => setDialog(k),
       newWindow: () => void openModuleWindow('diagram', module.name),
+      openGallery: async () => {
+        const f = await pickAndRead([{ name: 'Galería de Visio', extensions: ['vssx', 'vssm', 'vss'] }]).catch(() => null);
+        if (!f) return;
+        try {
+          const r = await openGallery(f.name, f.data);
+          ctl.stencilsAsked = { open: [r.gallery.id], n: ctl.stencilsAsked.n + 1 };
+          ctl.say(t('Galería «{name}»: {n} formas.', { name: r.gallery.name, n: r.gallery.masters.length }));
+          const notes = [...r.warnings, ...(r.kept ? [] : [t('No se pudo guardar en este equipo: estará hasta que cierres la ventana.')])];
+          if (notes.length) window.alert(t('La galería se abrió, pero:') + '\n\n' + notes.join('\n'));
+        } catch (e) {
+          window.alert(t('No se pudo abrir "{name}": {error}', { name: f.name, error: t((e as Error).message) }));
+        }
+      },
       open: async () => {
         if (ctl.unsaved && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
         const f = await pickAndRead(OPEN_FILTERS).catch((e) => {
@@ -459,6 +476,28 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
     };
   }, [registry, ui, ctl]);
 
+  /** A template takes this window while nothing is in it; otherwise it opens another. */
+  const startFrom = useCallback(
+    (id: string) => {
+      const tpl = templateOf(id);
+      if (!tpl) return;
+      if (ctl.welcome || ctl.pristine) ctl.useTemplate(tpl, say);
+      else void openModuleWindow('diagram', module.name, undefined, { template: id });
+    },
+    [ctl, module.name],
+  );
+
+  // a new window offers the templates, unless it was asked to open something
+  useEffect(() => {
+    const asked = new URLSearchParams(location.search);
+    const tpl = templateOf(asked.get('template') ?? '');
+    if (tpl) ctl.useTemplate(tpl, say);
+    else if (!asked.get('open') && welcomeWanted() && ctl.pristine) {
+      ctl.welcome = true;
+      ctl.touch();
+    }
+  }, [ctl]);
+
   useEffect(() => {
     const path = new URLSearchParams(location.search).get('open');
     if (!path || !isTauri()) return;
@@ -538,6 +577,7 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
     const pages = backstageEntries(module.name).filter((e) => e.kind === 'page');
     return [
       { kind: 'command', command: 'diagram.new' },
+      { kind: 'command', command: 'diagram.template' },
       { kind: 'command', command: 'diagram.open' },
       { kind: 'separator' },
       { kind: 'command', command: 'diagram.save' },
@@ -595,8 +635,9 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
             </button>
           </div>
         )}
-        <StencilPanel ctl={ctl} onImage={() => ui.insertImage()} />
+        <StencilPanel ctl={ctl} onImage={() => ui.insertImage()} onOpenGallery={() => void ui.openGallery()} />
         <div className="dg-main">
+          {ctl.welcome && <Welcome onPick={startFrom} onClose={() => ctl.closeWelcome()} />}
           {ctl.finding && (
             <FindPanel key={ctl.finding.replace ? 'replace' : 'find'} className="dg-findbar" host={findHost} replace={ctl.finding.replace} onClose={() => ctl.closeFind()} />
           )}
@@ -628,6 +669,7 @@ export function DiagramApp({ module }: { module: ModuleInfo }) {
         {ctl.pane === 'size' && <SizePane ctl={ctl} />}
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/bmp" multiple hidden aria-hidden="true" tabIndex={-1} data-testid="dg-image-input" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; void onImageFiles(fs); }} />
       </div>
+      {dialog === 'templates' && <TemplatesDialog onPick={startFrom} onClose={close} />}
       {dialog === 'spelling' && <DiagramSpellDialog ctl={ctl} onClose={close} />}
       {dialog === 'macros' && <MacroListDialog ctl={ctl} onClose={close} onEdit={() => setDialog('macroEditor')} />}
       {dialog === 'macroEditor' && <MacroEditorDialog ctl={ctl} onClose={close} />}

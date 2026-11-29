@@ -9,6 +9,7 @@ import type { DiagramCtl } from './ctl';
 import { Ruler, type View } from './Rulers';
 import { StencilThumb } from './StencilPanel';
 import { TextEditor } from './TextEditor';
+import { masterOfGallery } from './galleries';
 import { backgroundChain, fromUnit, paperOf, type DrawnGradient, type FieldContext } from '@suitenova/diagram-core';
 
 const MARGIN = 160;
@@ -868,7 +869,7 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
       onContextMenu={onContextMenu}
       onDragOver={(e) => {
         const stencil = e.dataTransfer.types.includes('application/x-nova-stencil');
-        if (stencil || e.dataTransfer.types.includes('Files')) e.preventDefault();
+        if (stencil || e.dataTransfer.types.includes('application/x-nova-master') || e.dataTransfer.types.includes('Files')) e.preventDefault();
         if (stencil) setInsertAt(splitBy(page, toPage(e)));
       }}
       onDragLeave={(e) => {
@@ -878,6 +879,13 @@ export function Stage({ ctl, onMenu }: { ctl: DiagramCtl; onMenu?: (at: { x: num
         if (e.dataTransfer.files.length) {
           e.preventDefault();
           ctl.onImageFiles?.([...e.dataTransfer.files], toPage(e));
+          return;
+        }
+        const [gallery, master] = e.dataTransfer.getData('application/x-nova-master').split('|');
+        const kept = gallery && master ? masterOfGallery(gallery, master) : undefined;
+        if (kept) {
+          e.preventDefault();
+          ctl.addMaster(kept, toPage(e));
           return;
         }
         const id = e.dataTransfer.getData('application/x-nova-stencil');

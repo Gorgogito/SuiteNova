@@ -20,4 +20,6 @@ export * from './fields';
 export * from './units';
 export * from './print';
 export * from './pages';
+export * from './templates';
+export * from './masters';
 export * from './layout';

@@ -13,8 +13,8 @@ export function fitToScreen(width: number, height: number): { width: number; hei
 }
 
 /** Open a module in its own window. */
-export async function openModuleWindow(moduleId: string, title: string, openPath?: string): Promise<void> {
-  const extra = openPath ? `&open=${encodeURIComponent(openPath)}` : '';
+export async function openModuleWindow(moduleId: string, title: string, openPath?: string, params: Record<string, string> = {}): Promise<void> {
+  const extra = (openPath ? `&open=${encodeURIComponent(openPath)}` : '') + Object.entries(params).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('');
   const url = `index.html?app=${encodeURIComponent(moduleId)}${extra}`;
   if (isTauri()) {
     const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');

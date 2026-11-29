@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { defaultFont, defaultStyle, newDiagram, newId, type Arrow, type CommentThread, type Connector, type DataField, type Diagram, type End, type Font, type Layer, type Outline, type Page, type Shape, type ShapeLink, type Style, type TextSpan, type Gradient } from './model';
+import { MAX_MASTERS, masterOf, type StencilMaster, type VssxResult } from './masters';
 import { fieldNamed } from './fields';
 import { printCells, printFrom, unitFromVisio } from './vsdx-page';
 import { readPrint, readQuick, readTheme } from './io';
@@ -1109,21 +1110,101 @@ function pageTheme(doc: Doc, sheet: Raw): PageTheme | null {
   return { colors, format: byId(n('EffectSchemeIndex')) ?? colors, connectors: byId(n('ConnectorSchemeIndex')) ?? colors, fonts: byId(n('FontSchemeIndex')) ?? colors, variationColor: n('VariationColorIndex'), variationStyle: n('VariationStyleIndex') };
 }
 
-export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
+/** The page of Nova that a page of Visio (or the drawing of a master) makes. */
+function buildPage(doc: Doc, p: RawPage, id: string, pageNames: Map<string, string>): { page: Page; sheetToShape: Map<string, string> } {
+  const cell = (k: string, d: number) => num(p.sheet.cells.get(k)?.v, d);
+  // a scaled drawing is measured in drawing units: the paper is smaller by this factor
+  const scale = cell('PageScale', 1) / (cell('DrawingScale', 1) || 1) || 1;
+  const W = cell('PageWidth', 11.69) * scale;
+  const H = cell('PageHeight', 8.27) * scale;
+  const page: Page = { id, name: p.name, width: Math.round(W * PX), height: Math.round(H * PX), grid: 8, background: '#ffffff', shapes: [], connectors: [] };
+  pageSetup(page, p, scale);
+
+  // layers
+  const rows = [...(p.sheet.sections.get('Layer')?.rows.values() ?? [])];
+  const layers: Layer[] = rows.map((row) => {
+    const v = (n: string, d: number) => num(row.cells.get(n)?.v, d);
+    return { id: newId('ly'), name: row.cells.get('Name')?.v || `Capa ${Number(row.key) + 1}`, visible: v('Visible', 1) === 1, locked: v('Lock', 0) === 1, printable: v('Print', 1) === 1 };
+  });
+  const layerByIx = new Map(rows.map((row, i) => [row.key, layers[i]!]));
+  const lanes: LaneRead[] = [];
+  const lines: LineRead[] = [];
+  const sheetsOnPage = new Map<string, { shape: Shape; item: Item; m: Matrix }>();
+
+  const read = (q: RawPage) => {
+    const theme = pageTheme(doc, q.sheet);
+    doc.cascade.themed = !!theme;
+    const r: Reading = {
+      doc,
+      theme,
+      page,
+      height: H,
+      rels: q.rels,
+      pageNames,
+      lanes,
+      lines,
+      sheets: sheetsOnPage,
+      connectors: [],
+      glued: new Set((q.contents?.Connects?.Connect ?? []).map((c: Node) => String(c['@_FromSheet']))),
+      layerOf: (e) => {
+        const member = doc.cascade.cell(e, 'LayerMember', 'LineStyle');
+        const mine = (typeof member === 'string' ? member.split(';') : []).map((k) => layerByIx.get(k)).filter((l): l is Layer => !!l);
+        if (mine.length > 1) doc.notes.add('manyLayers');
+        const chosen = mine.find((l) => l.visible) ?? mine[0];
+        return chosen?.id;
+      },
+    };
+    const root: Matrix = [scale, 0, 0, scale, 0, 0, 0];
+    for (const s of q.contents?.Shapes?.Shape ?? []) {
+      const raw = readShape(s);
+      if (raw.attrs.Type === 'Guide') addPageGuide(r, raw, scale);
+      else visit(r, raw, scale === 1 ? IDENTITY : root, undefined, undefined, 0);
+    }
+    addConnectors(r, q.contents?.Connects?.Connect ?? []);
+  };
+  read(p);
+
+  settleLanes(page, lanes);
+
+  if (layers.length) {
+    // what is on no layer of Visio needs one of its own: Nova puts it on the first
+    // (a group, which draws nothing of its own, may well be on none)
+    const needsDefault = [...page.shapes, ...page.connectors].some((it) => !it.layer);
+    const free: Layer | undefined = needsDefault ? { id: newId('ly'), name: 'Sin capa', visible: true, locked: false, printable: true } : undefined;
+    if (free) for (const it of [...page.shapes, ...page.connectors]) if (!it.layer) it.layer = free.id;
+    page.layers = [...(free ? [free] : []), ...layers];
+    const usable = (l: Layer | undefined) => !!l && l.visible && !l.locked;
+    const marked = layers[rows.findIndex((row) => row.cells.get('Active')?.v === '1')];
+    page.activeLayer = (usable(marked) ? marked! : (page.layers.find(usable) ?? page.layers[0]!)).id;
+  }
+  if (page.shapes.some((s) => s.container)) {
+    // what is inside each container follows from where it is, as in Nova
+    Object.assign(page, assignMembership(page));
+  }
+  if (cell('LineJumpCode', 1) === 0) page.jumps = false;
+  settleLines(page, lines);
+  return { page, sheetToShape: new Map([...sheetsOnPage].map(([k, v]) => [k, v.shape.id])) };
+}
+
+/** A master as the file lists it, with the part that holds its shapes. */
+interface MasterEntry {
+  node: Node;
+  part: string;
+  contents: Node;
+  rels: Map<string, { type: string; target: string }>;
+}
+
+/** What a package of Visio shares between its pages: style sheets, colours, themes and masters. */
+async function loadPackage(data: Uint8Array, broken: string, foreign: string): Promise<{ zip: JSZip; doc: Doc; docRels: Map<string, { type: string; target: string }>; masters: MasterEntry[] }> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(data);
   } catch {
-    throw new Error('El archivo no es un .vsdx válido (los .vsd antiguos no se pueden abrir: guárdalo como .vsdx en Visio).');
+    throw new Error(broken);
   }
   const documentXml = await zip.file('visio/document.xml')?.async('string');
-  if (documentXml === undefined) throw new Error('El archivo no es un dibujo de Visio (.vsdx).');
+  if (documentXml === undefined) throw new Error(foreign);
   const docRels = await relsOf(zip, 'visio/document.xml');
-  const partOf = (type: string, d: string) => [...docRels.values()].find((x) => x.type.endsWith(type))?.target ?? d;
-  const pagesPart = partOf('/pages', 'visio/pages/pages.xml');
-  const pagesXml = await zip.file(pagesPart)?.async('string');
-  if (!pagesXml) throw new Error('El dibujo no tiene páginas.');
-  const pageRels = await relsOf(zip, pagesPart);
 
   const root = parseXml(documentXml)?.VisioDocument;
   const sheets = new Map<string, Raw>((root?.StyleSheets?.StyleSheet ?? []).map((s: Node) => [String(s['@_ID']), readShape(s)]));
@@ -1137,22 +1218,34 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
   }
 
   // masters (the shapes that page shapes are instances of)
-  const mastersPart = partOf('/masters', '');
+  const masters: MasterEntry[] = [];
+  const mastersPart = [...docRels.values()].find((x) => x.type.endsWith('/masters'))?.target;
   const mx = mastersPart ? await zip.file(mastersPart)?.async('string') : undefined;
-  if (mx) {
+  if (mastersPart && mx) {
     const mrels = await relsOf(zip, mastersPart);
     for (const m of parseXml(mx)?.Masters?.Master ?? []) {
       const rid = m?.Rel?.[0]?.['@_id'];
       const part = rid ? mrels.get(rid)?.target : undefined;
       const body = part ? await zip.file(part)?.async('string') : undefined;
       if (!part || !body) continue;
-      const tops: Raw[] = (parseXml(body)?.MasterContents?.Shapes?.Shape ?? []).map((s: Node) => readShape(s));
+      const contents = parseXml(body)?.MasterContents;
+      const tops: Raw[] = (contents?.Shapes?.Shape ?? []).map((s: Node) => readShape(s));
       doc.masters.set(String(m['@_ID']), { name: String(m['@_NameU'] ?? m['@_Name'] ?? ''), tops, byId: indexShapes(tops), part });
       const rels = await relsOf(zip, part);
       doc.masterRels.set(part, rels);
       await loadMedia(doc, rels);
+      masters.push({ node: m, part, contents, rels });
     }
   }
+  return { zip, doc, docRels, masters };
+}
+
+export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
+  const { zip, doc, docRels } = await loadPackage(data, 'El archivo no es un .vsdx válido (los .vsd antiguos no se pueden abrir: guárdalo como .vsdx en Visio).', 'El archivo no es un dibujo de Visio (.vsdx).');
+  const pagesPart = [...docRels.values()].find((x) => x.type.endsWith('/pages'))?.target ?? 'visio/pages/pages.xml';
+  const pagesXml = await zip.file(pagesPart)?.async('string');
+  if (!pagesXml) throw new Error('El dibujo no tiene páginas.');
+  const pageRels = await relsOf(zip, pagesPart);
 
   const raw: RawPage[] = [];
   for (const pg of parseXml(pagesXml)?.Pages?.Page ?? []) {
@@ -1186,12 +1279,8 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
   const pageByVisioId = new Map<string, { page: Page; sheetToShape: Map<string, string> }>();
 
   shown.forEach((p, index) => {
-    const cell = (k: string, d: number) => num(p.sheet.cells.get(k)?.v, d);
-    // a scaled drawing is measured in drawing units: the paper is smaller by this factor
-    const scale = cell('PageScale', 1) / (cell('DrawingScale', 1) || 1) || 1;
-    const W = cell('PageWidth', 11.69) * scale;
-    const H = cell('PageHeight', 8.27) * scale;
-    const page: Page = { id: ids[index]!, name: p.name, width: Math.round(W * PX), height: Math.round(H * PX), grid: 8, background: '#ffffff', shapes: [], connectors: [] };
+    const built = buildPage(doc, p, ids[index]!, pageNames);
+    const page = built.page;
     diagram.pages.push(page);
     if (p.background) page.isBackground = true;
     // the background drawn behind it, never in a circle
@@ -1203,78 +1292,37 @@ export async function importVsdx(data: Uint8Array): Promise<VsdxResult> {
       return !!next && loops(next, seen);
     };
     if (behind >= 0 && !loops(p)) page.backPage = ids[behind]!;
-    pageSetup(page, p, scale);
-
-    // layers
-    const rows = [...(p.sheet.sections.get('Layer')?.rows.values() ?? [])];
-    const layers: Layer[] = rows.map((row) => {
-      const v = (n: string, d: number) => num(row.cells.get(n)?.v, d);
-      return { id: newId('ly'), name: row.cells.get('Name')?.v || `Capa ${Number(row.key) + 1}`, visible: v('Visible', 1) === 1, locked: v('Lock', 0) === 1, printable: v('Print', 1) === 1 };
-    });
-    const layerByIx = new Map(rows.map((row, i) => [row.key, layers[i]!]));
-    const lanes: LaneRead[] = [];
-    const lines: LineRead[] = [];
-    const sheetsOnPage = new Map<string, { shape: Shape; item: Item; m: Matrix }>();
-
-    const read = (q: RawPage) => {
-      const theme = pageTheme(doc, q.sheet);
-      doc.cascade.themed = !!theme;
-      const r: Reading = {
-        doc,
-        theme,
-        page,
-        height: H,
-        rels: q.rels,
-        pageNames,
-        lanes,
-        lines,
-        sheets: sheetsOnPage,
-        connectors: [],
-        glued: new Set((q.contents?.Connects?.Connect ?? []).map((c: Node) => String(c['@_FromSheet']))),
-        layerOf: (e) => {
-          const member = doc.cascade.cell(e, 'LayerMember', 'LineStyle');
-          const mine = (typeof member === 'string' ? member.split(';') : []).map((k) => layerByIx.get(k)).filter((l): l is Layer => !!l);
-          if (mine.length > 1) doc.notes.add('manyLayers');
-          const chosen = mine.find((l) => l.visible) ?? mine[0];
-          return chosen?.id;
-        },
-      };
-      const root: Matrix = [scale, 0, 0, scale, 0, 0, 0];
-      for (const s of q.contents?.Shapes?.Shape ?? []) {
-        const raw = readShape(s);
-        if (raw.attrs.Type === 'Guide') addPageGuide(r, raw, scale);
-        else visit(r, raw, scale === 1 ? IDENTITY : root, undefined, undefined, 0);
-      }
-      addConnectors(r, q.contents?.Connects?.Connect ?? []);
-    };
-    read(p);
-
-    settleLanes(page, lanes);
-
-    if (layers.length) {
-      // what is on no layer of Visio needs one of its own: Nova puts it on the first
-      // (a group, which draws nothing of its own, may well be on none)
-      const needsDefault = [...page.shapes, ...page.connectors].some((it) => !it.layer);
-      const free: Layer | undefined = needsDefault ? { id: newId('ly'), name: 'Sin capa', visible: true, locked: false, printable: true } : undefined;
-      if (free) for (const it of [...page.shapes, ...page.connectors]) if (!it.layer) it.layer = free.id;
-      page.layers = [...(free ? [free] : []), ...layers];
-      const usable = (l: Layer | undefined) => !!l && l.visible && !l.locked;
-      const marked = layers[rows.findIndex((row) => row.cells.get('Active')?.v === '1')];
-      page.activeLayer = (usable(marked) ? marked! : (page.layers.find(usable) ?? page.layers[0]!)).id;
-    }
-    if (page.shapes.some((s) => s.container)) {
-      // what is inside each container follows from where it is, as in Nova
-      Object.assign(page, assignMembership(page));
-    }
-    if (cell('LineJumpCode', 1) === 0) page.jumps = false;
-    settleLines(page, lines);
-    pageByVisioId.set(p.id, { page, sheetToShape: new Map([...sheetsOnPage].map(([k, v]) => [k, v.shape.id])) });
+    pageByVisioId.set(p.id, built);
   });
 
   await readComments(zip, docRels, pageByVisioId);
   if (!diagram.pages.length) diagram.pages.push(newDiagram().pages[0]!);
   if (diagram.pages.every((p) => p.isBackground)) delete diagram.pages[0]!.isBackground;
   return { diagram, warnings: doc.notes.list() };
+}
+
+/**
+ * The masters of a stencil of Visio (.vssx) as groups of shapes of Nova, each drawn as a page of its own would be.
+ */
+export async function importVssx(data: Uint8Array): Promise<VssxResult> {
+  const { doc, masters } = await loadPackage(data, 'El archivo no es una galería de Visio .vssx válida (las .vss antiguas no se pueden abrir: guárdala como .vssx en Visio).', 'El archivo no es una galería de formas de Visio (.vssx).');
+  const out: StencilMaster[] = [];
+  let empty = 0;
+  for (const m of masters) {
+    if (out.length >= MAX_MASTERS) break;
+    if (m.node['@_Hidden'] === '1') continue;
+    const name = String(m.node['@_Name'] ?? m.node['@_NameU'] ?? `Patrón ${out.length + 1}`);
+    const sheet = readShape(m.node.PageSheet?.[0] ?? m.node.PageSheet);
+    const { page } = buildPage(doc, { id: String(m.node['@_ID']), name, background: false, sheet, contents: m.contents, rels: m.rels }, newId('pg'), new Map());
+    const master = masterOf(page, String(m.node['@_ID']), name, m.node['@_Prompt'] === undefined ? '' : String(m.node['@_Prompt']));
+    if (master) out.push(master);
+    else empty++;
+  }
+  const warnings = doc.notes.list();
+  if (empty) warnings.push(`${empty} patrón(es) sin nada que dibujar se omitieron.`);
+  if (masters.length > MAX_MASTERS) warnings.push(`La galería tiene más de ${MAX_MASTERS} patrones: se trajeron los primeros.`);
+  if (!out.length) throw new Error('La galería no tiene ninguna forma que se pueda usar.');
+  return { masters: out, warnings };
 }
 
 /** Units, scale, printing and theme of a page: from the cells of its sheet, and the note of Nova where it still holds. */

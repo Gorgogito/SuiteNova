@@ -12,6 +12,7 @@ import './messages-comments';
 import './messages-draw';
 import './messages-text';
 import './messages-look';
+import './messages-templates';
 import '../themes/messages';
 import { diagramTabs } from './ribbonDef';
 
@@ -21,6 +22,7 @@ function setup() {
     ctl,
     openDialog: () => undefined,
     newWindow: () => undefined,
+    openGallery: async () => undefined,
     open: async () => undefined,
     save: async () => undefined,
     importVsdx: async () => undefined,

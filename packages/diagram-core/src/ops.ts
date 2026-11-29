@@ -1,6 +1,6 @@
 import { boundsOf, centerOf, referencePoint, resolveEnd, rotatePoint, snap, type Point, type Rect } from './geometry';
 import { defaultFont, defaultStyle, isGlued, newId, newPage, type Connector, type Diagram, type End, type Font, type Page, type Routing, type Shape, type Style } from './model';
-import { stencilOf } from './stencils';
+import { PLAN_SCALE, stencilOf } from './stencils';
 import { normalizeGroups } from './groups';
 import { containerDefaults } from './container';
 import type { Group } from './model';
@@ -34,7 +34,10 @@ export function createShape(stencil: string, x: number, y: number, over: Partial
 
 /** Add a shape centred on (cx, cy). */
 export function addShape(page: Page, stencil: string, cx: number, cy: number, over: Partial<Shape> = {}): { page: Page; shape: Shape } {
-  const base = createShape(stencil, 0, 0, over);
+  // the shapes of a plan keep their real size whatever the scale of the page
+  const st = stencilOf(stencil);
+  const k = st.category === 'plan' && page.scale ? PLAN_SCALE / page.scale : 1;
+  const base = createShape(stencil, 0, 0, k === 1 ? over : { w: Math.max(4, Math.round(st.w * k * 100) / 100), h: Math.max(4, Math.round(st.h * k * 100) / 100), ...over });
   const placed = { ...base, x: snap(cx - base.w / 2, page.grid), y: snap(cy - base.h / 2, page.grid), ...(page.activeLayer && !over.layer ? { layer: page.activeLayer } : {}) };
   const shape = page.theme && !over.style ? themedShape(placed, page.theme) : placed;
   return { page: { ...page, shapes: shape.container ? [shape, ...page.shapes] : [...page.shapes, shape] }, shape };

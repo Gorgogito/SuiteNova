@@ -7,12 +7,14 @@ import { COLOR_NAME, FIELD_LABEL, GRADIENTS, GRADIENT_LABEL, KIND_NAME, TRANSPAR
 import type { DiagramCtl } from './ctl';
 import { resetPicture } from './pichost';
 
-export type DiagramDialog = 'printSetup' | 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
+export type DiagramDialog = 'templates' | 'printSetup' | 'spelling' | 'page' | 'rename' | 'png' | 'about' | 'shortcuts' | 'link' | 'layout' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'imageAlt' | 'imageText';
 
 export interface DiagramUI {
   ctl: DiagramCtl;
   openDialog(kind: DiagramDialog): void;
   newWindow(): void;
+  /** Opens a .vssx file of Visio as a gallery of shapes. */
+  openGallery(): Promise<void>;
   open(): Promise<void>;
   save(saveAs: boolean): Promise<void>;
   importVsdx(): Promise<void>;
@@ -59,6 +61,8 @@ export function diagramCommands(ui: DiagramUI): CommandDef[] {
 
   // ---- file
   add({ id: 'diagram.new', label: 'Diagrama nuevo', icon: 'new', shortcut: 'Ctrl+N', run: () => ui.newWindow() });
+  add({ id: 'diagram.template', label: 'Nuevo desde plantilla…', icon: 'new', description: 'Diagramas de partida: flujo, funciones cruzadas, organigrama, BPMN, red, línea del tiempo y plano.', run: () => ui.openDialog('templates') });
+  add({ id: 'diagram.gallery.open', label: 'Abrir galería (.vssx)…', icon: 'shapes', description: 'Trae las formas de una galería de Visio (.vssx) al panel de formas; se quedan en este equipo.', run: () => void ui.openGallery() });
   add({ id: 'diagram.open', label: 'Abrir…', icon: 'open', shortcut: 'Ctrl+O', run: () => void ui.open() });
   add({ id: 'diagram.save', label: 'Guardar', icon: 'save', shortcut: 'Ctrl+S', description: 'Guarda el diagrama como archivo de Nova Diagram (.novadiagram).', run: () => void ui.save(false) });
   add({ id: 'diagram.saveAs', label: 'Guardar como…', icon: 'save', shortcut: 'Ctrl+Shift+S', run: () => void ui.save(true) });

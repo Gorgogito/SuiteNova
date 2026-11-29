@@ -2,7 +2,7 @@ import type { Style } from './model';
 
 /**
  * Shapes are drawn from the same data on screen and in every export. They are our own drawings of common symbols
- * (flowchart, UML, network, BPMN), not Microsoft Visio stencils.
+ * (flowchart, UML, network, BPMN, organization charts, timelines, floor plans), not Microsoft Visio stencils.
  */
 export interface PathDef {
   d: string;
@@ -56,6 +56,9 @@ export const CATEGORIES: { id: string; name: string }[] = [
   { id: 'uml', name: 'UML' },
   { id: 'network', name: 'Redes' },
   { id: 'bpmn', name: 'BPMN' },
+  { id: 'org', name: 'Organigrama' },
+  { id: 'timeline', name: 'Línea del tiempo' },
+  { id: 'plan', name: 'Plano de planta' },
   { id: 'extra', name: 'Imágenes y contenedores' },
 ];
 
@@ -420,6 +423,84 @@ def({
   text: () => ({ x: 0, y: 0, w: 0, h: 0 }),
   style: { fill: '#ffffff' },
 });
+
+// ---------------------------------------------------------------- more flowchart symbols
+def({ id: 'storedData', name: 'Datos almacenados', category: 'flow', w: 120, h: 60, paths: (w, h) => [{ d: `M${n(w * 0.16)},0 H${n(w)} A${n(w * 0.16)},${n(h / 2)} 0 0 0 ${n(w)},${n(h)} H${n(w * 0.16)} A${n(w * 0.16)},${n(h / 2)} 0 0 1 ${n(w * 0.16)},0 Z`, fill: 'main' }], text: (w, h) => ({ x: w * 0.16, y: h * 0.04, w: w * 0.66, h: h * 0.92 }) });
+def({ id: 'display', name: 'Pantalla', category: 'flow', w: 120, h: 60, paths: (w, h) => [{ d: `M0,${n(h / 2)} L${n(w * 0.18)},0 H${n(w * 0.82)} A${n(w * 0.18)},${n(h / 2)} 0 0 1 ${n(w * 0.82)},${n(h)} H${n(w * 0.18)} Z`, fill: 'main' }], text: inset(0.18, 0.05) });
+def({ id: 'manualOp', name: 'Operación manual', category: 'flow', w: 120, h: 60, paths: (w, h) => [{ d: P([[0, 0], [w, 0], [w * 0.8, h], [w * 0.2, h]]), fill: 'main' }], text: inset(0.18, 0.05) });
+def({ id: 'card', name: 'Tarjeta', category: 'flow', w: 120, h: 60, paths: (w, h) => [{ d: P([[w * 0.16, 0], [w, 0], [w, h], [0, h], [0, h * 0.32]]), fill: 'main' }], text: inset(0.06, 0.08) });
+def({ id: 'sortStep', name: 'Ordenar', category: 'flow', w: 80, h: 80, paths: (w, h) => [{ d: diamond(w, h), fill: 'main' }, { d: L([0, h / 2], [w, h / 2]), fill: 'none' }], text: () => ({ x: 0, y: 0, w: 0, h: 0 }) });
+def({ id: 'extract', name: 'Extraer', category: 'flow', w: 70, h: 60, paths: (w, h) => [{ d: P([[w / 2, 0], [w, h], [0, h]]), fill: 'main' }], text: (w, h) => ({ x: w * 0.25, y: h * 0.5, w: w * 0.5, h: h * 0.48 }) });
+def({ id: 'internalStorage', name: 'Almacenamiento interno', category: 'flow', w: 120, h: 70, paths: (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: L([14, 0], [14, h]), fill: 'none' }, { d: L([0, 14], [w, 14]), fill: 'none' }], text: (w, h) => ({ x: 18, y: 18, w: w - 22, h: h - 22 }) });
+
+// ---------------------------------------------------------------- more network devices
+const below = (w: number, h: number): TextSpec => ({ x: -20, y: h + 2, w: w + 40, h: 22, wrap: false });
+def({ id: 'netDatabase', name: 'Base de datos', category: 'network', w: 60, h: 76, paths: cylinder, text: below });
+def({ id: 'netStorage', name: 'Almacenamiento en red', category: 'network', w: 76, h: 70, paths: (w, h) => [0, 1, 2].flatMap((i) => [{ d: RR(0, (h / 3) * i + 1, w, h / 3 - 3, 3), fill: 'main' as const }, { d: E(w * 0.14, (h / 3) * i + h / 6, 2.5, 2.5), fill: 'stroke' as const }, { d: L([w * 0.3, (h / 3) * i + h / 6], [w * 0.88, (h / 3) * i + h / 6]), fill: 'none' as const }]), text: below });
+def({ id: 'netPhone', name: 'Teléfono', category: 'network', w: 76, h: 60, paths: (w, h) => [{ d: P([[w * 0.08, h * 0.35], [w * 0.92, h * 0.35], [w, h], [0, h]]), fill: 'main' }, { d: `M${n(w * 0.04)},${n(h * 0.26)} C${n(w * 0.2)},${n(-h * 0.06)} ${n(w * 0.8)},${n(-h * 0.06)} ${n(w * 0.96)},${n(h * 0.26)} L${n(w * 0.74)},${n(h * 0.3)} C${n(w * 0.66)},${n(h * 0.14)} ${n(w * 0.34)},${n(h * 0.14)} ${n(w * 0.26)},${n(h * 0.3)} Z`, fill: 'main' }, { d: E(w / 2, h * 0.67, w * 0.14, h * 0.16), fill: 'light' }], text: below });
+def({ id: 'netMobile', name: 'Teléfono móvil', category: 'network', w: 40, h: 72, paths: (w, h) => [{ d: RR(0, 0, w, h, 7), fill: 'main' }, { d: R(w * 0.1, h * 0.1, w * 0.8, h * 0.74), fill: 'light' }, { d: E(w / 2, h * 0.92, 2.5, 2.5), fill: 'stroke' }], text: below });
+def({ id: 'netAccessPoint', name: 'Punto de acceso', category: 'network', w: 70, h: 60, paths: (w, h) => [{ d: RR(w * 0.1, h * 0.68, w * 0.8, h * 0.32, 4), fill: 'main' }, { d: L([w / 2, h * 0.68], [w / 2, h * 0.36]), fill: 'none', width: 1.4 }, { d: E(w / 2, h * 0.34, 3, 3), fill: 'stroke' }, { d: `M${n(w * 0.32)},${n(h * 0.46)} A${n(w * 0.24)},${n(h * 0.26)} 0 0 1 ${n(w * 0.32)},${n(h * 0.14)}`, fill: 'none' }, { d: `M${n(w * 0.68)},${n(h * 0.14)} A${n(w * 0.24)},${n(h * 0.26)} 0 0 1 ${n(w * 0.68)},${n(h * 0.46)}`, fill: 'none' }, { d: `M${n(w * 0.2)},${n(h * 0.55)} A${n(w * 0.38)},${n(h * 0.4)} 0 0 1 ${n(w * 0.2)},${n(h * 0.04)}`, fill: 'none' }, { d: `M${n(w * 0.8)},${n(h * 0.04)} A${n(w * 0.38)},${n(h * 0.4)} 0 0 1 ${n(w * 0.8)},${n(h * 0.55)}`, fill: 'none' }], text: below });
+
+// ---------------------------------------------------------------- more BPMN
+const event = (w: number, h: number): PathDef[] => [{ d: E(w / 2, h / 2, w / 2, h / 2), fill: 'main' }, { d: E(w / 2, h / 2, w / 2 - 4, h / 2 - 4), fill: 'none' }];
+def({ id: 'bpmnTimer', name: 'Evento temporizador', category: 'bpmn', w: 40, h: 40, paths: (w, h) => [...event(w, h), { d: E(w / 2, h / 2, w * 0.24, h * 0.24), fill: 'none' }, { d: L([w / 2, h * 0.33], [w / 2, h / 2], [w * 0.63, h * 0.56]), fill: 'none' }], text: below });
+def({ id: 'bpmnMessage', name: 'Evento de mensaje', category: 'bpmn', w: 40, h: 40, paths: (w, h) => [...event(w, h), { d: R(w * 0.27, h * 0.34, w * 0.46, h * 0.32), fill: 'none' }, { d: L([w * 0.27, h * 0.34], [w / 2, h * 0.52], [w * 0.73, h * 0.34]), fill: 'none' }], text: below });
+def({ id: 'bpmnUserTask', name: 'Tarea de usuario', category: 'bpmn', w: 130, h: 70, paths: (w, h) => [{ d: RR(0, 0, w, h, 10), fill: 'main' }, { d: E(15, 11, 4, 4), fill: 'none' }, { d: 'M7,25 C7,15 23,15 23,25 Z', fill: 'none' }], text: (w, h) => ({ x: w * 0.06, y: h * 0.2, w: w * 0.88, h: h * 0.74 }) });
+def({ id: 'bpmnDataStore', name: 'Almacén de datos BPMN', category: 'bpmn', w: 60, h: 56, paths: (w, h) => [...cylinder(w, h), { d: `M0,${n(h * 0.26)} A${n(w / 2)},${n(h * 0.16)} 0 0 0 ${n(w)},${n(h * 0.26)}`, fill: 'none' }], text: below });
+def({ id: 'bpmnEventGateway', name: 'Compuerta basada en eventos', category: 'bpmn', w: 50, h: 50, paths: (w, h) => [{ d: diamond(w, h), fill: 'main' }, { d: E(w / 2, h / 2, w * 0.23, h * 0.23), fill: 'none' }, { d: E(w / 2, h / 2, w * 0.18, h * 0.18), fill: 'none' }, { d: P(regular(5, w * 0.22, h * 0.22).map(([x, y]) => [x! + w * 0.39, y! + h * 0.39])), fill: 'none' }], text: below });
+def({ id: 'bpmnComplex', name: 'Compuerta compleja', category: 'bpmn', w: 50, h: 50, paths: (w, h) => [{ d: diamond(w, h), fill: 'main' }, { d: L([w / 2, h * 0.24], [w / 2, h * 0.76]), fill: 'none', width: 1.6 }, { d: L([w * 0.24, h / 2], [w * 0.76, h / 2]), fill: 'none', width: 1.6 }, { d: L([w * 0.32, h * 0.32], [w * 0.68, h * 0.68]), fill: 'none', width: 1.6 }, { d: L([w * 0.68, h * 0.32], [w * 0.32, h * 0.68]), fill: 'none', width: 1.6 }], text: below });
+
+// ---------------------------------------------------------------- organization chart
+const person = (cx: number, cy: number, r: number): PathDef[] => [{ d: E(cx, cy, r, r), fill: 'light' }, { d: E(cx, cy - r * 0.3, r * 0.34, r * 0.34), fill: 'none' }, { d: `M${n(cx - r * 0.62)},${n(cy + r * 0.66)} C${n(cx - r * 0.55)},${n(cy)} ${n(cx + r * 0.55)},${n(cy)} ${n(cx + r * 0.62)},${n(cy + r * 0.66)}`, fill: 'none' }];
+def({ id: 'orgExecutive', name: 'Directivo', category: 'org', w: 170, h: 70, paths: (w, h) => [{ d: RR(0, 0, w, h, 6), fill: 'main' }, { d: R(0, 0, w, 10), fill: 'stroke' }], text: (w, h) => ({ x: 6, y: 12, w: w - 12, h: h - 16 }), style: { fill: '#cfe0f5' } });
+def({ id: 'orgManager', name: 'Jefatura', category: 'org', w: 160, h: 64, paths: (w, h) => [{ d: RR(0, 0, w, h, 5), fill: 'main' }, { d: R(0, 0, 9, h), fill: 'stroke' }], text: (w, h) => ({ x: 12, y: 3, w: w - 16, h: h - 6 }), style: { fill: '#e2ecfa' } });
+def({ id: 'orgPosition', name: 'Puesto', category: 'org', w: 150, h: 56, paths: (w, h) => [{ d: RR(0, 0, w, h, 5), fill: 'main' }], text: inset(0.04) });
+def({ id: 'orgPerson', name: 'Puesto con persona', category: 'org', w: 190, h: 60, paths: (w, h) => [{ d: RR(0, 0, w, h, 6), fill: 'main' }, ...person(h / 2, h / 2, h * 0.36)], text: (w, h) => ({ x: h, y: 3, w: w - h - 6, h: h - 6 }) });
+def({ id: 'orgAssistant', name: 'Asistente', category: 'org', w: 150, h: 56, paths: (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: R(4, 4, w - 8, h - 8), fill: 'none' }], text: inset(0.06, 0.1), style: { fill: '#f6f0dc' } });
+def({ id: 'orgVacancy', name: 'Puesto vacante', category: 'org', w: 150, h: 56, paths: (w, h) => [{ d: RR(0, 0, w, h, 5), fill: 'main' }], text: inset(0.04), style: { dash: 'dash' } });
+def({ id: 'orgTeam', name: 'Equipo', category: 'org', w: 160, h: 70, paths: (w, h) => [{ d: RR(10, 0, w - 10, h - 10, 5), fill: 'main' }, { d: RR(5, 5, w - 10, h - 10, 5), fill: 'main' }, { d: RR(0, 10, w - 10, h - 10, 5), fill: 'main' }], text: (w, h) => ({ x: 4, y: 13, w: w - 18, h: h - 16 }) });
+
+// ---------------------------------------------------------------- timeline
+const above = (w: number): TextSpec => ({ x: -55, y: -44, w: w + 110, h: 42 });
+/** Along a bar, connection points every quarter, above and below. */
+const along: PortDef[] = [
+  { x: 0.5, y: 0, dir: 'n' }, { x: 1, y: 0.5, dir: 'e' }, { x: 0.5, y: 1, dir: 's' }, { x: 0, y: 0.5, dir: 'w' },
+  { x: 0.25, y: 0, dir: 'n' }, { x: 0.75, y: 0, dir: 'n' }, { x: 0.25, y: 1, dir: 's' }, { x: 0.75, y: 1, dir: 's' },
+];
+def({ id: 'timelineBar', name: 'Barra de tiempo', category: 'timeline', w: 600, h: 24, paths: (w, h) => [{ d: R(0, h * 0.32, w, h * 0.36), fill: 'main' }, { d: L([0, 0], [0, h]), fill: 'none', width: 2 }, { d: L([w, 0], [w, h]), fill: 'none', width: 2 }], ports: along, text: () => ({ x: 0, y: 0, w: 0, h: 0 }), style: { fill: '#9db8dc' } });
+def({ id: 'milestone', name: 'Hito', category: 'timeline', w: 24, h: 24, paths: (w, h) => [{ d: diamond(w, h), fill: 'main' }], text: above, style: { fill: '#e8923a' } });
+def({ id: 'timelineMarker', name: 'Marcador', category: 'timeline', w: 22, h: 26, paths: (w, h) => [{ d: P([[0, 0], [w, 0], [w / 2, h]]), fill: 'main' }], text: above, style: { fill: '#c0504d' } });
+def({ id: 'timelinePin', name: 'Banderín', category: 'timeline', w: 30, h: 50, paths: (w, h) => [{ d: L([0, 0], [0, h]), fill: 'none', width: 1.4 }, { d: P([[0, 0], [w, h * 0.17], [0, h * 0.34]]), fill: 'main' }], ports: [{ x: 0, y: 0, dir: 'n' }, { x: 1, y: 0.17, dir: 'e' }, { x: 0, y: 1, dir: 's' }, { x: 0, y: 0.5, dir: 'w' }], text: (w) => ({ x: w + 4, y: -2, w: 120, h: 36 }), style: { fill: '#70ad47' } });
+def({ id: 'timelineInterval', name: 'Intervalo', category: 'timeline', w: 160, h: 24, paths: (w, h) => [{ d: RR(0, 0, w, h, h / 2), fill: 'main' }], text: inset(0.04, 0), style: { fill: '#fbe0bd' } });
+def({ id: 'timelinePhase', name: 'Fase', category: 'timeline', w: 170, h: 40, paths: (w, h) => [{ d: P([[0, 0], [w - 16, 0], [w, h / 2], [w - 16, h], [0, h], [16, h / 2]]), fill: 'main' }], text: (w, h) => ({ x: 18, y: 2, w: w - 36, h: h - 4 }), style: { fill: '#d6e6c8' } });
+def({ id: 'timelineEvent', name: 'Suceso', category: 'timeline', w: 130, h: 60, paths: (w, h) => [{ d: `M0,0 H${n(w)} V${n(h * 0.76)} H${n(w * 0.58)} L${n(w / 2)},${n(h)} L${n(w * 0.42)},${n(h * 0.76)} H0 Z`, fill: 'main' }], text: (w, h) => ({ x: 4, y: 2, w: w - 8, h: h * 0.72 }) });
+
+// ---------------------------------------------------------------- floor plan (sizes for a drawing at 1:50)
+/** Pixels of the page for a metre of the plan at 1:50, the scale these shapes are made for. */
+export const PLAN_METRE = 96 / 0.0254 / 50;
+export const PLAN_SCALE = 50;
+const plan = (id: string, name: string, mw: number, mh: number, paths: Stencil['paths'], over: Partial<Def> = {}) =>
+  def({ id, name, category: 'plan', w: Math.round(mw * PLAN_METRE), h: Math.round(mh * PLAN_METRE), paths, style: { fill: '#ffffff', stroke: '#333333', strokeWidth: 1 }, ...over });
+const empty = { text: () => ({ x: 0, y: 0, w: 0, h: 0 }) };
+plan('planWall', 'Pared', 3, 0.15, (w, h) => [{ d: R(0, 0, w, h), fill: 'stroke' }], { ...empty });
+plan('planRoom', 'Habitación', 4, 3, (w, h) => [{ d: R(0, 0, w, h), fill: 'main', width: 6 }], { text: inset(0.08) });
+plan('planDoor', 'Puerta', 0.9, 0.9, (w, h) => [{ d: R(0, h - 8, w, 8), fill: 'main', stroke: false }, { d: L([0, h], [0, 0]), fill: 'none', width: 2 }, { d: `M0,0 A${n(w)},${n(h)} 0 0 1 ${n(w)},${n(h)}`, fill: 'none' }], { ...empty });
+plan('planDoubleDoor', 'Puerta doble', 1.6, 0.8, (w, h) => [{ d: R(0, h - 8, w, 8), fill: 'main', stroke: false }, { d: L([0, h], [0, 0]), fill: 'none', width: 2 }, { d: L([w, h], [w, 0]), fill: 'none', width: 2 }, { d: `M0,0 A${n(w / 2)},${n(h)} 0 0 1 ${n(w / 2)},${n(h)}`, fill: 'none' }, { d: `M${n(w / 2)},${n(h)} A${n(w / 2)},${n(h)} 0 0 1 ${n(w)},0`, fill: 'none' }], { ...empty });
+plan('planWindow', 'Ventana', 1.2, 0.15, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: L([0, h / 2], [w, h / 2]), fill: 'none' }], { ...empty });
+plan('planStairs', 'Escalera', 1, 2.8, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, ...Array.from({ length: 9 }, (_, i) => ({ d: L([0, (h * (i + 1)) / 10], [w, (h * (i + 1)) / 10]), fill: 'none' as const })), { d: L([w / 2, h * 0.95], [w / 2, h * 0.07]), fill: 'none' }, { d: L([w * 0.35, h * 0.12], [w / 2, h * 0.05], [w * 0.65, h * 0.12]), fill: 'none' }], { ...empty });
+plan('planColumn', 'Columna', 0.3, 0.3, (w, h) => [{ d: R(0, 0, w, h), fill: 'stroke' }], { ...empty });
+plan('planDesk', 'Escritorio', 1.4, 0.7, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: R(w * 0.68, h * 0.12, w * 0.26, h * 0.76), fill: 'none' }]);
+plan('planChair', 'Silla', 0.5, 0.5, (w, h) => [{ d: RR(w * 0.08, h * 0.2, w * 0.84, h * 0.8, 4), fill: 'main' }, { d: RR(0, 0, w, h * 0.2, 3), fill: 'main' }], { ...empty });
+plan('planTable', 'Mesa', 1.6, 0.9, (w, h) => [{ d: RR(0, 0, w, h, 5), fill: 'main' }]);
+plan('planRoundTable', 'Mesa redonda', 1, 1, (w, h) => [{ d: E(w / 2, h / 2, w / 2, h / 2), fill: 'main' }], { text: inset(0.14) });
+plan('planSofa', 'Sofá', 2, 0.9, (w, h) => [{ d: RR(0, 0, w, h, 8), fill: 'main' }, { d: L([w * 0.1, h * 0.28], [w * 0.9, h * 0.28]), fill: 'none' }, { d: L([w * 0.1, 0], [w * 0.1, h]), fill: 'none' }, { d: L([w * 0.9, 0], [w * 0.9, h]), fill: 'none' }, { d: L([w / 2, h * 0.28], [w / 2, h]), fill: 'none' }], { ...empty });
+plan('planBed', 'Cama', 1.5, 2, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: RR(w * 0.08, h * 0.05, w * 0.38, h * 0.16, 5), fill: 'none' }, { d: RR(w * 0.54, h * 0.05, w * 0.38, h * 0.16, 5), fill: 'none' }, { d: L([0, h * 0.28], [w, h * 0.28]), fill: 'none' }], { ...empty });
+plan('planToilet', 'Inodoro', 0.4, 0.7, (w, h) => [{ d: RR(0, 0, w, h * 0.26, 3), fill: 'main' }, { d: E(w / 2, h * 0.63, w * 0.42, h * 0.36), fill: 'main' }], { ...empty });
+plan('planSink', 'Lavabo', 0.6, 0.45, (w, h) => [{ d: RR(0, 0, w, h, 4), fill: 'main' }, { d: E(w / 2, h * 0.56, w * 0.34, h * 0.32), fill: 'none' }, { d: E(w / 2, h * 0.14, 2, 2), fill: 'stroke' }], { ...empty });
+plan('planBathtub', 'Bañera', 1.7, 0.75, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: RR(w * 0.05, h * 0.1, w * 0.9, h * 0.8, h * 0.38), fill: 'none' }, { d: E(w * 0.14, h / 2, 2.5, 2.5), fill: 'stroke' }], { ...empty });
+plan('planStove', 'Cocina', 0.6, 0.6, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, ...[[0.28, 0.28], [0.72, 0.28], [0.28, 0.72], [0.72, 0.72]].map(([x, y]) => ({ d: E(w * x!, h * y!, w * 0.16, h * 0.16), fill: 'none' as const }))], { ...empty });
+plan('planCabinet', 'Armario', 1.2, 0.5, (w, h) => [{ d: R(0, 0, w, h), fill: 'main' }, { d: L([0, 0], [w / 2, h]), fill: 'none' }, { d: L([w / 2, 0], [w, h]), fill: 'none' }, { d: L([w / 2, 0], [w / 2, h]), fill: 'none' }]);
+plan('planPlant', 'Maceta', 0.5, 0.5, (w, h) => [{ d: E(w / 2, h / 2, w / 2, h / 2), fill: 'main' }, ...[0, 60, 120].map((a) => ({ d: L([w / 2 - Math.cos((a * Math.PI) / 180) * w * 0.42, h / 2 - Math.sin((a * Math.PI) / 180) * h * 0.42], [w / 2 + Math.cos((a * Math.PI) / 180) * w * 0.42, h / 2 + Math.sin((a * Math.PI) / 180) * h * 0.42]), fill: 'none' as const }))], { ...empty, style: { fill: '#dcefd5', stroke: '#3d6b35', strokeWidth: 1 } });
 
 export const STENCILS: Stencil[] = defs.map((d) => ({ ...d, ports: d.ports ?? four, text: d.text ?? whole }));
 const byId = new Map(STENCILS.map((s) => [s.id, s]));

@@ -4,7 +4,7 @@
  */
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { addShape, exportVsdx, importVsdx, newDiagram, parseDiagram, serializeDiagram, setShapeImage, shapeRender, type Page, type Shape } from './index';
+import { addShape, exportVsdx, importVsdx, newDiagram, parseDiagram, serializeDiagram, setShapeImage, shapeRender, type Page, type Shape, importVssx, insertMaster, newPage } from './index';
 import { arcThrough, ellipticalArc, geometryPaths, nurbs, type GeoRow } from './vsdx-geometry';
 import { applyMods, gradientColor, parseTheme, themedLook, type PageTheme } from './vsdx-theme';
 import { flattenText } from './vsdx-read';
@@ -41,7 +41,7 @@ function themeXml(id: number): string {
 
 interface Parts {
   pages: { name: string; shapes: string; sheet?: string; attrs?: string; connects?: string; rels?: string }[];
-  masters?: { id: number; name: string; shapes: string }[];
+  masters?: { id: number; name: string; shapes: string; sheet?: string; attrs?: string }[];
   sheets?: string;
   theme?: boolean;
   media?: Record<string, string>;
@@ -61,7 +61,7 @@ async function vsdx(p: Parts): Promise<Uint8Array> {
     if (q.rels) zip.file(`visio/pages/_rels/page${i}.xml.rels`, rels(q.rels));
   });
   if (p.masters) {
-    zip.file('visio/masters/masters.xml', `<Masters xmlns="${NS}" xmlns:r="${R}">${p.masters.map((m) => `<Master ID="${m.id}" NameU="${m.name}"><Rel r:id="m${m.id}"/></Master>`).join('')}</Masters>`);
+    zip.file('visio/masters/masters.xml', `<Masters xmlns="${NS}" xmlns:r="${R}">${p.masters.map((m) => `<Master ID="${m.id}" NameU="${m.name}" ${m.attrs ?? ''}><PageSheet>${m.sheet ?? ''}</PageSheet><Rel r:id="m${m.id}"/></Master>`).join('')}</Masters>`);
     zip.file('visio/masters/_rels/masters.xml.rels', rels(p.masters.map((m) => rel(`m${m.id}`, 'master', `master${m.id}.xml`)).join('')));
     for (const m of p.masters) zip.file(`visio/masters/master${m.id}.xml`, `<MasterContents xmlns="${NS}"><Shapes>${m.shapes}</Shapes></MasterContents>`);
   }
@@ -72,6 +72,55 @@ async function vsdx(p: Parts): Promise<Uint8Array> {
 const read = async (p: Parts) => importVsdx(await vsdx(p));
 const one = async (shapes: string, extra: Omit<Parts, 'pages'> = {}) => (await read({ ...extra, pages: [{ name: 'P', shapes }] })).diagram.pages[0]!;
 const byText = (p: Page, t: string): Shape => p.shapes.find((s) => s.text === t)!;
+
+describe('stencils of Visio', () => {
+  const gallery = async (masters: NonNullable<Parts['masters']>) => importVssx(await vsdx({ pages: [], masters }));
+
+  it('brings each master as what it draws, from its corner, with its name and what it is for', async () => {
+    const r = await gallery([
+      { id: 2, name: 'Caja', attrs: 'Prompt="Una caja"', shapes: `<Shape ID="1">${box(4, 4, 2, 1)}${rect(2, 1)}<Text>Caja</Text></Shape>` },
+      { id: 3, name: 'Dos', shapes: `<Shape ID="1">${box(1, 1, 1, 1)}${rect(1, 1)}</Shape><Shape ID="2">${box(3, 1, 1, 1)}${rect(1, 1)}</Shape>` },
+      { id: 4, name: 'Oculto', attrs: 'Hidden="1"', shapes: `<Shape ID="1">${box(1, 1, 1, 1)}${rect(1, 1)}</Shape>` },
+      { id: 5, name: 'Vacío', shapes: '' },
+    ]);
+    expect(r.masters.map((m) => [m.name, m.prompt, m.width, m.height, m.shapes.length])).toEqual([['Caja', 'Una caja', 192, 96, 1], ['Dos', undefined, 288, 96, 2]]);
+    expect(r.masters[0]!.shapes[0]).toMatchObject({ x: 0, y: 0, w: 192, h: 96, text: 'Caja' });
+    expect(r.warnings.join(' ')).toMatch(/1 patrón\(es\) sin nada/);
+  });
+
+  it('puts a master on a page as one group, in the layer in use', async () => {
+    const r = await gallery([{ id: 2, name: 'Dos', shapes: `<Shape ID="1">${box(1, 1, 1, 1)}${rect(1, 1)}</Shape><Shape ID="2">${box(3, 1, 1, 1)}${rect(1, 1)}</Shape>` }]);
+    const layer = { id: 'l1', name: 'Uno', visible: true, locked: false, printable: true };
+    const put = insertMaster({ ...newPage(), layers: [layer], activeLayer: 'l1' }, r.masters[0]!, 500, 300);
+    const [a, b] = put.page.shapes;
+    expect([a!.x, a!.y, b!.x]).toEqual([356, 252, 548]);
+    expect(a!.group).toBeDefined();
+    expect(a!.group).toBe(b!.group);
+    expect(put.page.groups).toHaveLength(1);
+    expect(a!.layer).toBe('l1');
+    // another copy has ids of its own
+    const again = insertMaster(put.page, r.masters[0]!, 500, 500);
+    expect(new Set(again.page.shapes.map((s) => s.id)).size).toBe(4);
+    expect(parseDiagram(serializeDiagram({ ...newDiagram(), pages: [again.page] })).warnings).toEqual([]);
+  });
+
+  it('keeps the real size of a master drawn to scale on a page of another scale', async () => {
+    // drawn at 1:100
+    const sheet = '<Cell N="PageScale" V="1"/><Cell N="DrawingScale" V="100"/>';
+    const r = await gallery([{ id: 2, name: 'Mesa', sheet, shapes: `<Shape ID="1">${box(100, 100, 200, 100)}${rect(200, 100)}</Shape>` }]);
+    const m = r.masters[0]!;
+    expect(m.scale).toBe(100);
+    expect(m.width).toBeCloseTo(192);
+    const on50 = insertMaster({ ...newPage(), scale: 50 }, m, 500, 300).page.shapes[0]!;
+    expect(on50.w).toBeCloseTo(384);
+    expect(insertMaster(newPage(), { ...m, scale: undefined }, 500, 300).page.shapes[0]!.w).toBeCloseTo(192);
+  });
+
+  it('refuses what is not a stencil', async () => {
+    await expect(importVssx(new Uint8Array([1, 2, 3]))).rejects.toThrow(/vssx/);
+    await expect(gallery([])).rejects.toThrow(/ninguna forma/);
+  });
+});
 
 describe('theme colours', () => {
   const theme = parseTheme(themeXml(59))!;

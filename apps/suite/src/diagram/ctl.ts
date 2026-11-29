@@ -18,6 +18,7 @@ import type { TextStyle, Written } from './text-pm';
 import { rewrite, type Place } from './places';
 import { applyBackground, applyBorder, applyQuickStyle, backgroundChain, backgroundEverywhere, blend, diagramThemes, fieldsOf, fitPage, setBackPage, setBackground, setPageTheme, type BackgroundKind, type BorderKind, type FieldContext, type PageTheme, type PrintSetup, type QuickStyle } from '@suitenova/diagram-core';
 import type { GradientKind } from './LookControls';
+import { insertMaster, type StencilMaster, type Template } from '@suitenova/diagram-core';
 import { DiagramImageOcr } from './ocr-images';
 
 const MAX_UNDO = 100;
@@ -274,6 +275,7 @@ export class DiagramCtl {
 
   commit(next: Diagram): void {
     if (next === this.diagram) return;
+    this.welcome = false;
     if (this.recording && !this.macroRt.running) recordChange(this.recording, this.diagram, next, this.pageId);
     this.past.push(this.diagram);
     if (this.past.length > MAX_UNDO) this.past.shift();
@@ -340,6 +342,7 @@ export class DiagramCtl {
   }
 
   load(loaded: Diagram, name: string | null, path: string | null): void {
+    this.welcome = false;
     const { macros, ...d } = loaded;
     this.macros = macros ?? [];
     applyOpenPolicy(this, this.macros, path);
@@ -364,6 +367,34 @@ export class DiagramCtl {
   }
   reset(): void {
     this.load(newDiagram(), null, null);
+  }
+  /** The templates offered over the empty page of a new window. */
+  welcome = false;
+  closeWelcome(): void {
+    if (!this.welcome) return;
+    this.welcome = false;
+    this.touch();
+  }
+  /** Nothing has been drawn, opened or saved here yet: a template can take this window. */
+  get pristine(): boolean {
+    return !this.unsaved && !this.filePath && !this.fileName && this.diagram.pages.length === 1 && !this.basePage.shapes.length && !this.basePage.connectors.length && !this.macros.length;
+  }
+  /** Categories of shapes the panel is asked to show open (`n` tells one asking from the next). */
+  stencilsAsked: { open: string[]; n: number } = { open: [], n: 0 };
+  /** Starts the drawing of a template in this window. */
+  useTemplate(tpl: Template, say: (text: string) => string): void {
+    this.load(tpl.build(say), null, null);
+    this.stencilsAsked = { open: tpl.stencils, n: this.stencilsAsked.n + 1 };
+    this.touch();
+  }
+  /** A copy of a shape of an opened gallery, at a point or near the middle of the page. */
+  addMaster(master: StencilMaster, at?: { x: number; y: number }): void {
+    this.finishText();
+    const p = this.basePage;
+    const n = p.shapes.length % 8;
+    const made = insertMaster(p, master, at?.x ?? p.width / 2 + n * 24 - 80, at?.y ?? p.height / 2 + n * 24 - 80);
+    this.edit(() => made.page);
+    this.setSelection(made.shapes, made.connectors);
   }
   markSaved(name: string, path: string | null): void {
     this.fileName = name;

@@ -10,10 +10,10 @@ const blank = (): Page => ({ ...newDiagram().pages[0]!, grid: 0 });
 const put = (page: Page, stencil: string, cx: number, cy: number, over = {}) => addShape(page, stencil, cx, cy, over);
 
 describe('stencils', () => {
-  it('has the six categories and unique ids', () => {
-    expect(CATEGORIES.map((c) => c.id)).toEqual(['basic', 'flow', 'uml', 'network', 'bpmn', 'extra']);
+  it('has its categories and unique ids', () => {
+    expect(CATEGORIES.map((c) => c.id)).toEqual(['basic', 'flow', 'uml', 'network', 'bpmn', 'org', 'timeline', 'plan', 'extra']);
     expect(new Set(STENCILS.map((s) => s.id)).size).toBe(STENCILS.length);
-    expect(STENCILS.length).toBeGreaterThanOrEqual(60);
+    expect(STENCILS.length).toBeGreaterThanOrEqual(110);
     for (const c of CATEGORIES) expect(STENCILS.some((s) => s.category === c.id), c.id).toBe(true);
   });
   it('every stencil draws valid path data inside a sane area and has usable connection points', () => {

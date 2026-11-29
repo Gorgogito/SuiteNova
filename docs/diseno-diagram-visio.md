@@ -245,3 +245,19 @@ ajustar), `units.ts`, `print.ts` y `vsdx-page.ts`; en la aplicación, `LookContr
 
 Sin probar: la aplicación de escritorio compilada, impresoras reales y dibujos de Visio de terceros con temas,
 degradados o escalas.
+
+### Fase 7 (hecha, 2026-11-28): plantillas y formas
+En la biblioteca, formas nuevas en `stencils.ts`, `templates.ts` y `masters.ts`, y `importVssx` en el importador; en
+la aplicación, `Templates.tsx` y `galleries.ts`.
+
+- **55 formas nuevas** dibujadas por nosotros (organigrama, línea del tiempo, plano de planta y más de flujo, redes y
+  BPMN): son 119.
+- **Galería al empezar** y en Archivo, con siete plantillas y la página en blanco.
+- **Galerías `.vssx` propias:** el importador de dibujos lee cada patrón como una página; se guardan en el equipo
+  (IndexedDB) y salen en el panel de formas.
+- **Cambios de comportamiento:** una ventana nueva ofrece las plantillas sobre la página; en Insertar, las familias
+  nuevas van en «Más formas».
+- **Pruebas:** 19 nuevas en la biblioteca, 6 de la aplicación y `scripts/e2e-diagram-templates.mjs` (7); las
+  plantillas, en Visio real, y las 362 galerías del Visio instalado (se abren 359; las otras no dibujan nada).
+
+Sin probar: la aplicación de escritorio compilada y galerías de terceros.
