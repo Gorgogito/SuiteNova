@@ -22,6 +22,8 @@ export interface PlanUI {
   print(): void;
   scrollToToday(): void;
   scrollToSelection(): void;
+  /** Copy, cut or paste through the clipboard of the system (the buttons and the menu). */
+  clipboard(kind: 'copy' | 'cut' | 'paste'): void;
   close(): void;
 }
 
@@ -82,7 +84,15 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.undo', label: 'Deshacer', icon: 'undo', shortcut: 'Ctrl+Z', yieldsToTyping: true, enabled: () => c.canUndo, run: () => c.undo() });
   add({ id: 'plan.redo', label: 'Rehacer', icon: 'redo', shortcut: ['Ctrl+Y', 'Ctrl+Shift+Z'], yieldsToTyping: true, enabled: () => c.canRedo, run: () => c.redo() });
 
+  const picked = () => gantt() && sel();
+  add({ id: 'plan.cut', label: 'Cortar', icon: 'cut', hint: 'Ctrl+X', description: 'Quita las tareas seleccionadas (o el contenido de las celdas) y las deja en el portapapeles.', enabled: picked, run: () => ui.clipboard('cut') });
+  add({ id: 'plan.copy', label: 'Copiar', icon: 'copy', hint: 'Ctrl+C', description: 'Copia las tareas o las celdas seleccionadas, también para otros programas.', enabled: picked, run: () => ui.clipboard('copy') });
+  add({ id: 'plan.paste', label: 'Pegar', icon: 'paste', hint: 'Ctrl+V', description: 'Pega tareas copiadas o celdas, por ejemplo de una hoja de cálculo.', enabled: gantt, run: () => ui.clipboard('paste') });
+  add({ id: 'plan.clear', label: 'Borrar contenido', icon: 'eraser', hint: 'Delete', description: 'Vacía las celdas seleccionadas (con tareas enteras seleccionadas, las elimina).', enabled: picked, run: () => c.clearSelection() });
+  add({ id: 'plan.fillDown', label: 'Rellenar hacia abajo', icon: 'fillDown', hint: 'Ctrl+D', description: 'Repite las celdas de la primera fila seleccionada (o de la de arriba) en las de debajo.', enabled: () => c.canFillDown, run: () => c.fillDown() });
+
   // ---- tasks
+  add({ id: 'plan.task.insert', label: 'Insertar tarea', icon: 'insertRow', hint: 'Insert', description: 'Añade una tarea vacía encima de la seleccionada.', enabled: () => gantt() && !c.grouped, run: () => c.insert() });
   add({ id: 'plan.task.add', label: 'Tarea nueva', icon: 'plus', shortcut: 'Ctrl+Alt+N', run: () => c.add() });
   add({ id: 'plan.task.milestone', label: 'Hito nuevo', icon: 'milestone', run: () => c.addMilestone() });
   add({ id: 'plan.task.delete', label: 'Eliminar tarea', icon: 'trash', shortcut: 'Ctrl+Delete', yieldsToTyping: true, enabled: sel, run: () => c.deleteSelected() });

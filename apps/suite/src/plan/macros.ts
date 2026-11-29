@@ -1,6 +1,6 @@
 import type { LibraryId } from '../macros/security';
 import { basic } from '@suitenova/base-core';
-import { addTask, deleteResource, deleteTasks, formatPredecessors, linkTasks, newResource, setDuration, setWork, shiftOutline, type Project, type Task } from '@suitenova/plan-core';
+import { addTask, deleteResource, deleteTasks, formatPredecessors, isEstimated, linkTasks, updateTask, newResource, setDuration, setWork, shiftOutline, type Project, type Task } from '@suitenova/plan-core';
 import '../macros/messages';
 import { collection, makeObject, type ParamTable } from '../macros/objects';
 import { MacroRuntime, type MacroRun } from '../macros/runtime';
@@ -125,6 +125,7 @@ export class PlanRuntime extends MacroRuntime {
           name: { get: () => t().name, set: (v) => setField(id, 'name', toStr(v)) },
           notes: { get: () => t().notes, set: (v) => setField(id, 'notes', toStr(v)) },
           duration: { get: () => s().duration, set: (v) => ctl.commit(setDuration(proj(), id, Math.max(0, Math.round(toNum(v))), t().elapsed)) },
+          estimated: { get: () => (isEstimated(proj(), indexOf(id)) ? -1 : 0), set: (v) => ctl.commit(updateTask(proj(), id, { estimated: toBool(v) || undefined })) },
           start: { get: () => toDate(s().start), set: (v) => setField(id, 'start', dateText(asDate(v))) },
           finish: { get: () => toDate(s().finish), set: (v) => setField(id, 'finish', dateText(asDate(v))) },
           percentcomplete: { get: () => t().percent, set: (v) => setField(id, 'percent', String(toNum(v))) },

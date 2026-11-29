@@ -8,12 +8,6 @@
   background: var(--colorNeutralBackground1);
   position: relative;
 }
-.pl-hint {
-  margin: auto;
-  text-align: center;
-  display: grid;
-  gap: 12px;
-}
 .pl-scroller {
   flex: 1;
   min-height: 0;
@@ -68,7 +62,8 @@
 .pl-tbody {
   position: relative;
 }
-.pl-tr {
+.pl-tr,
+.pl-entry {
   position: absolute;
   left: 0;
   display: flex;
@@ -96,6 +91,19 @@
   overflow: hidden;
   white-space: nowrap;
   min-width: 0;
+}
+.pl-td.is-range {
+  background: var(--colorNeutralBackground1Selected);
+}
+.pl-tr .pl-id {
+  cursor: pointer;
+}
+.pl-entry.is-active {
+  box-shadow: inset 3px 0 0 var(--colorBrandStroke1);
+}
+.pl-placeholder {
+  color: var(--colorNeutralForeground3);
+  font-style: italic;
 }
 .pl-td.is-cursor {
   outline: 2px solid var(--colorBrandStroke1);

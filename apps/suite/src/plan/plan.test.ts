@@ -27,6 +27,7 @@ function setup() {
     print: () => undefined,
     scrollToToday: () => undefined,
     scrollToSelection: () => undefined,
+    clipboard: () => undefined,
     close: () => undefined,
   };
   const registry = new CommandRegistry();
@@ -246,13 +247,18 @@ describe('PlanCtl editing', () => {
 });
 
 describe('PlanCtl work, resources and costs', () => {
-  it('assigns resources from the cell and rejects unknown ones', () => {
+  it('assigns resources from the cell, creating the ones that are not there', () => {
     const ctl = sample();
     ctl.project = { ...ctl.project, resources: [person('r1', 'Ana'), person('r2', 'Cemento', { type: 'material', rate: 5 })] };
     expect(ctl.commitCell(0, 'resources', 'ana[50%]; Cemento[3]')).toBeNull();
     expect(ctl.project.tasks[0]!.assignments).toMatchObject([{ resource: 'r1', units: 0.5 }, { resource: 'r2', units: 3 }]);
     expect(cell(ctl, 0, 'resources')).toBe('Ana[50%];Cemento[3]');
-    expect(ctl.commitCell(0, 'resources', 'Pepe')).toMatch(/No existe/);
+    expect(ctl.commitCell(0, 'resources', '[50%]')).toMatch(/No se entiende/);
+    expect(ctl.commitCell(0, 'resources', 'Ana; Pepe[25%]; pepe')).toBeNull();
+    expect(ctl.project.resources.map((r) => [r.name, r.type, r.maxUnits])).toEqual([['Ana', 'work', 1], ['Cemento', 'material', 1], ['Pepe', 'work', 1]]);
+    expect(cell(ctl, 0, 'resources')).toBe('Ana;Pepe[25%]');
+    ctl.undo();
+    expect(ctl.project.resources).toHaveLength(2);
   });
 
   it('follows the task type rules: fixed duration, fixed work and effort-driven', () => {

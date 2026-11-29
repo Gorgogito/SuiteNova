@@ -1,5 +1,5 @@
 import { t } from '@suitenova/core-ui';
-import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, nowIn, type Day, type Time } from '@suitenova/plan-core';
+import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, isEstimated, nowIn, type Day, type Time } from '@suitenova/plan-core';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cellText, columnDef, type ColumnDef } from './columns';
@@ -33,13 +33,14 @@ interface Geom {
   x2: number;
 }
 
-export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(function Gantt({ ctl, zoom }, ref) {
+export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMenu: (x: number, y: number) => void }>(function Gantt({ ctl, zoom, onMenu }, ref) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const scroller = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const [linkDrag, setLinkDrag] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [edit, setEdit] = useState<{ row: number; col: Column; text: string; original: string } | null>(null);
-  const [cursorCol, setCursorCol] = useState<Column>('name');
+  /** A drag that is selecting cells or whole rows. */
+  const picking = useRef<'cells' | 'rows' | null>(null);
   // what is on screen: only these rows and days are drawn, so a project with thousands of tasks stays light
   const [view, setView] = useState({ top: 0, left: 0, w: 1200, h: 600 });
   const raf = useRef(0);
@@ -90,7 +91,11 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   const width = Math.ceil(days * ppd);
   const x = (tm: Time) => (tm / 1440 - lo) * ppd;
   const xd = (d: Day) => (d - lo) * ppd;
-  const height = Math.max(display.length * ROW_H, ROW_H);
+  // the blank row after the last task, where writing starts a new one (not on paper, nor in a grouped table)
+  const n = project.tasks.length;
+  const entry = !ctl.fullRender && !ctl.grouped;
+  if (entry) pos.set(n, display.length);
+  const height = Math.max((display.length + (entry ? 1 : 0)) * ROW_H, ROW_H);
 
   // ---- window
   const full = ctl.fullRender;
@@ -288,7 +293,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
   // ---- table editing
   const startEdit = (row: number, col: Column, initial?: string) => {
     if (!ctl.cellEditable(row, col)) return;
-    const original = ctx ? cellText(ctx, row, col) : '';
+    const original = row < n && ctx ? cellText(ctx, row, col) : '';
     setEdit({ row, col, text: initial ?? original, original });
   };
   // the blur that fires when the input unmounts must not commit a cancelled edit
@@ -306,52 +311,103 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
     ctl.say(err ?? '');
     return !err;
   };
-  /** The cell after (or before) the active one, going on to the next row at the end. */
-  const nextCell = (col: Column, delta: 1 | -1) => {
-    const i = COLS.findIndex((c) => c.id === col) + delta;
-    if (i >= 0 && i < COLS.length) return setCursorCol(COLS[i]!.id);
-    const row = rowIndexes[rowIndexes.indexOf(ctl.active) + delta];
-    if (row === undefined) return;
-    ctl.select(row);
-    setCursorCol(COLS[delta > 0 ? 0 : COLS.length - 1]!.id);
-  };
   const focusGrid = () => scroller.current?.querySelector<HTMLElement>('.pl-table')?.focus();
 
   /** Keep the active row on screen while moving with the keyboard. */
+  const cursorRow = ctl.cursorRow;
   useEffect(() => {
     const el = scroller.current;
-    const p = pos.get(ctl.active);
+    const p = pos.get(cursorRow);
     if (!el || p === undefined || full) return;
     const y = HEAD_H + yOf(p);
     if (y < el.scrollTop + HEAD_H) el.scrollTop = y - HEAD_H;
     else if (y + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW_H - el.clientHeight;
-  }, [ctl.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cursorRow]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The menu of the secondary button where the keyboard is. */
+  const menuAtCursor = () => {
+    const box = (scroller.current?.querySelector('.pl-td.is-cursor') ?? scroller.current?.querySelector('.pl-table'))?.getBoundingClientRect();
+    if (box) onMenu(box.left + 12, box.bottom - 4);
+  };
 
   const onGridKey = (ev: React.KeyboardEvent) => {
-    if (edit) return;
-    const colIdx = Math.max(0, COLS.findIndex((c) => c.id === cursorCol));
-    const act = ctl.active;
+    const from = ev.target as HTMLElement;
+    // a button of the table (to fold a summary) keeps Enter and the space bar; the rest still moves the cursor
+    if (edit || from.tagName === 'INPUT' || (from.tagName === 'BUTTON' && (ev.key === 'Enter' || ev.key === ' '))) return;
+    const row = ctl.cursorRow;
+    const col = ctl.cursor;
+    const colIdx = COLS.findIndex((c) => c.id === col);
+    const mod = ev.ctrlKey || ev.metaKey;
     switch (ev.key) {
       case 'ArrowDown': ctl.moveSelection(1, ev.shiftKey); break;
       case 'ArrowUp': ctl.moveSelection(-1, ev.shiftKey); break;
-      case 'ArrowRight': if (!ev.altKey) setCursorCol(COLS[Math.min(COLS.length - 1, colIdx + 1)]!.id); else return; break;
-      case 'ArrowLeft': if (!ev.altKey) setCursorCol(COLS[Math.max(0, colIdx - 1)]!.id); else return; break;
-      case 'Enter':
+      case 'ArrowRight':
+      case 'ArrowLeft': {
+        if (ev.altKey) return;
+        const next = COLS[Math.max(0, Math.min(COLS.length - 1, colIdx + (ev.key === 'ArrowRight' ? 1 : -1)))]!;
+        ctl.setCursor(next.id, ev.shiftKey && !ctl.onEntry);
+        break;
+      }
+      case 'Enter': ctl.moveSelection(ev.shiftKey ? -1 : 1); break;
       case 'F2':
         if (ev.shiftKey) return;
-        if (act >= 0) startEdit(act, cursorCol);
+        if (row >= 0) startEdit(row, col);
         break;
-      case 'Home': ctl.select(rowIndexes[0] ?? 0); break;
-      case 'End': ctl.select(rowIndexes[rowIndexes.length - 1] ?? 0); break;
-      default:
+      case 'Tab':
+        // past the first or the last cell the keyboard leaves the table
+        if (mod || ev.altKey || !ctl.moveCell(ev.shiftKey ? -1 : 1)) return;
+        break;
+      case 'Delete':
+        if (mod || ev.altKey) return;
+        ctl.clearSelection();
+        break;
+      case 'Insert':
+        if (mod || ev.shiftKey || ev.altKey) return;
+        ctl.insert();
+        break;
+      case 'Home': ctl.selectCell(rowIndexes[0] ?? n, col); break;
+      case 'End': ctl.selectCell(rowIndexes[rowIndexes.length - 1] ?? n, col); break;
+      case 'ContextMenu': menuAtCursor(); break;
+      case 'F10':
+        if (!ev.shiftKey) return;
+        menuAtCursor();
+        break;
+      default: {
+        const key = ev.key.toLowerCase();
+        if (mod && !ev.altKey && !ev.shiftKey && key === 'a') ctl.selectAll();
+        else if (mod && !ev.altKey && !ev.shiftKey && key === 'd') ctl.fillDown();
+        else if (ev.key === ' ' && ev.shiftKey && !mod && ctl.active >= 0) ctl.selectRow(ctl.active);
         // typing starts editing with that character
-        if (act >= 0 && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ctl.cellEditable(act, cursorCol)) {
-          startEdit(act, cursorCol, ev.key);
-          break;
-        }
-        return;
+        else if (row >= 0 && ev.key.length === 1 && !mod && !ev.altKey && ctl.cellEditable(row, col)) startEdit(row, col, ev.key);
+        else return;
+      }
     }
     ev.preventDefault();
+  };
+
+  // ---- choosing cells with the pointer
+  const modeOf = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => (e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'range' : 'one');
+  const pressCell = (e: React.MouseEvent, r: number, c: Column) => {
+    if ((e.target as HTMLElement).closest('input')) return;
+    // the secondary button keeps a selection it is pressed on
+    if (e.button === 2 && ctl.selected.includes(r) && ctl.selectedColumns.includes(c)) return;
+    ctl.selectCell(r, c, e.button === 0 ? modeOf(e) : 'one');
+    if (e.button === 0) picking.current = 'cells';
+  };
+  const pressRow = (e: React.MouseEvent, r: number) => {
+    if (e.button === 2 && ctl.selected.includes(r) && ctl.wholeRows) return;
+    ctl.selectRow(r, e.button === 0 ? modeOf(e) : 'one');
+    if (e.button === 0) picking.current = 'rows';
+  };
+  const enterCell = (e: React.MouseEvent, r: number, c: Column | null) => {
+    if (!(e.buttons & 1) || !picking.current || edit) return void (picking.current = e.buttons & 1 ? picking.current : null);
+    if (picking.current === 'rows') ctl.selectRow(r, 'range');
+    else if (c !== null && (r !== ctl.active || c !== ctl.cursor)) ctl.selectCell(r, c, 'range');
+  };
+  const contextMenu = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('input')) return;
+    e.preventDefault();
+    onMenu(e.clientX, e.clientY);
   };
 
   if (!sched || !ctx) {
@@ -364,14 +420,49 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
 
   const statusX = project.statusDate !== null ? x(project.statusDate) : null;
   const nowT = nowIn(project.timeZone);
-  const select = (r: number, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => ctl.select(r, e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'range' : 'one');
+  const select = (r: number, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => ctl.select(r, modeOf(e));
+  const cols = ctl.selectedColumns;
+  const several = !ctl.wholeRows && (ctl.selected.length > 1 || cols.length > 1);
+  const cursor = ctl.cursor;
   const baseline = project.baselines[ctl.baselineShown];
+
+  function editor(r: number, c: ColumnDef) {
+    if (!edit) return null;
+    return (
+      <input
+        autoFocus
+        className="pl-edit"
+        aria-label={`${t(c.label)}, ${t('fila')} ${r + 1}`}
+        value={edit.text}
+        data-original={edit.original}
+        onFocus={(e) => e.currentTarget.setSelectionRange(edit.text.length, edit.text.length)}
+        onChange={(e) => setEdit({ ...edit, text: e.target.value })}
+        onBlur={() => finishEdit(true)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            // on to the cell below (above with Shift), as in a spreadsheet
+            if (finishEdit(true)) ctl.moveSelection(e.shiftKey ? -1 : 1);
+            focusGrid();
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            if (finishEdit(true)) ctl.moveCell(e.shiftKey ? -1 : 1);
+            focusGrid();
+          } else if (e.key === 'Escape') {
+            finishEdit(false);
+            focusGrid();
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div
       className="pl-scroller"
       ref={scroller}
       onKeyDown={onGridKey}
+      onMouseUp={() => (picking.current = null)}
       onScroll={(e) => {
         const el = e.currentTarget;
         el.style.setProperty('--st', `${el.scrollTop}px`);
@@ -381,7 +472,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
     >
       <div className="pl-inner" style={{ width: TABLE_W + width, height: HEAD_H + height }}>
         {/* ---------- task table ---------- */}
-        <div className="pl-table" style={{ width: TABLE_W }} role="grid" aria-label={t('Tareas')} aria-rowcount={display.length + 1} tabIndex={0} aria-activedescendant={ctl.active >= 0 && winSet.has(ctl.active) ? `pl-row-${ctl.active}` : undefined}>
+        <div className="pl-table" style={{ width: TABLE_W }} role="grid" aria-label={t('Tareas')} aria-rowcount={display.length + 1} tabIndex={0} aria-multiselectable="true" aria-activedescendant={entry && cursorRow === n ? `pl-row-${n}` : ctl.active >= 0 && winSet.has(ctl.active) ? `pl-row-${ctl.active}` : undefined}>
           <div className="pl-thead" role="row" style={{ height: HEAD_H }}>
             <div className="pl-th" role="columnheader" style={{ width: ID_W }}>
               #
@@ -424,12 +515,9 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                   data-row={r}
                   className={`pl-tr${isSel ? ' is-sel' : ''}${r === ctl.active ? ' is-active' : ''}${s.summary ? ' is-summary' : ''}${ctl.showCritical && s.critical ? ' is-critical' : ''}`}
                   style={{ height: ROW_H, top: yOf(dp) }}
-                  onMouseDown={(e) => {
-                    if ((e.target as HTMLElement).closest('input')) return;
-                    select(r, e);
-                  }}
+                  onContextMenu={contextMenu}
                 >
-                  <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W }}>
+                  <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W }} title={t('Seleccionar la tarea entera')} onMouseDown={(e) => pressRow(e, r)} onMouseEnter={(e) => enterCell(e, r, null)}>
                     {r + 1}
                   </div>
                   {COLS.map((c) => {
@@ -441,9 +529,11 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                         key={c.id}
                         role="gridcell"
                         aria-label={`${t(c.label)}, ${t('fila')} ${r + 1}`}
-                        className={`pl-td pl-${c.id.replace(':', '-')}${cursorCol === c.id && r === ctl.active ? ' is-cursor' : ''}${c.align === 'right' ? ' pl-num' : ''}`}
+                        aria-selected={isSel && (ctl.wholeRows || cols.includes(c.id))}
+                        className={`pl-td pl-${c.id.replace(':', '-')}${cursor === c.id && r === ctl.active ? ' is-cursor' : ''}${several && isSel && cols.includes(c.id) ? ' is-range' : ''}${c.align === 'right' ? ' pl-num' : ''}`}
                         style={{ width: c.width, paddingLeft: isName && !ctl.grouped ? 4 + (task.outline - 1) * 14 : undefined }}
-                        onMouseDown={() => setCursorCol(c.id)}
+                        onMouseDown={(e) => pressCell(e, r, c.id)}
+                        onMouseEnter={(e) => enterCell(e, r, c.id)}
                         onDoubleClick={() => startEdit(r, c.id)}
                       >
                         {isName &&
@@ -455,30 +545,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                             <span className="pl-fold-gap" />
                           ))}
                         {editing ? (
-                          <input
-                            autoFocus
-                            className="pl-edit"
-                            aria-label={`${t(c.label)}, ${t('fila')} ${r + 1}`}
-                            value={edit.text}
-                            data-original={edit.original}
-                            onFocus={(e) => e.currentTarget.setSelectionRange(edit.text.length, edit.text.length)}
-                            onChange={(e) => setEdit({ ...edit, text: e.target.value })}
-                            onBlur={() => finishEdit(true)}
-                            onKeyDown={(e) => {
-                              e.stopPropagation();
-                              if (e.key === 'Enter') {
-                                finishEdit(true);
-                                focusGrid();
-                              } else if (e.key === 'Tab') {
-                                e.preventDefault();
-                                if (finishEdit(true)) nextCell(c.id, e.shiftKey ? -1 : 1);
-                                focusGrid();
-                              } else if (e.key === 'Escape') {
-                                finishEdit(false);
-                                focusGrid();
-                              }
-                            }}
-                          />
+                          editor(r, c)
                         ) : (
                           <span className="pl-text" title={text}>
                             {text}
@@ -490,6 +557,27 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                 </div>
               );
             })}
+            {entry && sched && (
+              <div id={`pl-row-${n}`} role="row" aria-rowindex={display.length + 2} aria-selected={cursorRow === n} className={`pl-entry${cursorRow === n ? ' is-active' : ''}`} style={{ height: ROW_H, top: yOf(display.length) }} onContextMenu={contextMenu}>
+                <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W }} />
+                {COLS.map((c) => {
+                  const editing = edit?.row === n && edit.col === c.id;
+                  return (
+                    <div
+                      key={c.id}
+                      role="gridcell"
+                      aria-label={`${t(c.label)}, ${t('fila')} ${n + 1}`}
+                      className={`pl-td pl-${c.id.replace(':', '-')}${cursor === c.id && cursorRow === n ? ' is-cursor' : ''}`}
+                      style={{ width: c.width }}
+                      onMouseDown={(e) => !(e.target as HTMLElement).closest('input') && ctl.goEntry(c.id)}
+                      onDoubleClick={() => startEdit(n, c.id)}
+                    >
+                      {editing ? editor(n, c) : c.id === 'name' && n === 0 ? <span className="pl-text pl-placeholder">{t('Escribe aquí la primera tarea')}</span> : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -540,12 +628,12 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number }>(fun
                 const sel = ctl.selected.includes(b.index);
                 const crit = ctl.showCritical && s.critical;
                 const bl = baseline?.tasks[s.id];
-                const title = `${task.name}\n${formatTime(s.start)} – ${formatTime(s.finish)} · ${formatDuration(s.duration, task.elapsed && !s.summary, dayBasis(project, s.summary ? null : task))} · ${Math.round(s.percent)} %`;
+                const title = `${task.name}\n${formatTime(s.start)} – ${formatTime(s.finish)} · ${formatDuration(s.duration, task.elapsed && !s.summary, dayBasis(project, s.summary ? null : task), isEstimated(project, b.index))} · ${Math.round(s.percent)} %`;
                 const cls = `pl-bar${sel ? ' is-sel' : ''}${crit ? ' is-critical' : ''}${s.conflict ? ' is-conflict' : ''}${s.manual ? ' is-manual' : ''}${s.deadlineMissed ? ' is-late' : ''}`;
                 const pointer = { onPointerMove: onMove, onPointerUp: onUp };
                 const parts = s.segments.length ? s.segments : [{ start: s.start, finish: s.finish }];
                 return (
-                  <g key={s.id} className={cls} data-task-id={s.id} data-row={b.index} data-kind={s.summary ? 'summary' : s.milestone ? 'milestone' : 'task'} data-split={parts.length > 1 ? parts.length : undefined}>
+                  <g key={s.id} onContextMenu={(e) => { if (!(ctl.selected.includes(b.index) && ctl.wholeRows)) ctl.selectRow(b.index); contextMenu(e); }} className={cls} data-task-id={s.id} data-row={b.index} data-kind={s.summary ? 'summary' : s.milestone ? 'milestone' : 'task'} data-split={parts.length > 1 ? parts.length : undefined}>
                     <title>{title}</title>
                     {bl && !s.summary && <rect x={x(bl.start)} y={y + ROW_H - 8} width={Math.max(2, x(bl.finish) - x(bl.start))} height={3} className="pl-baseline" />}
                     {s.milestone ? (

@@ -32,6 +32,10 @@ const KEY_ALIASES: Record<string, string> = {
   plus: '+',
   minus: '-',
   return: 'enter',
+  up: 'arrowup',
+  down: 'arrowdown',
+  left: 'arrowleft',
+  right: 'arrowright',
 };
 
 export function parseShortcut(spec: string): ParsedShortcut {

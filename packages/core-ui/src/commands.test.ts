@@ -112,6 +112,17 @@ describe('CommandRegistry', () => {
     expect(undo).toHaveBeenCalledTimes(3);
   });
 
+  it('binds the arrow keys by their short names', () => {
+    const r = new CommandRegistry();
+    const run = vi.fn();
+    r.register({ id: 'up', label: 'Up', shortcut: 'Alt+Shift+Up', run });
+    r.register({ id: 'right', label: 'Right', shortcut: 'Alt+Shift+Right', run });
+    for (const k of ['ArrowUp', 'ArrowRight']) expect(r.handleKeyEvent(key({ key: k, altKey: true, shiftKey: true }))).toBe(true);
+    expect(r.handleKeyEvent(key({ key: 'ArrowUp' }))).toBe(false);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(r.shortcutLabel('up')).toBe('Alt+Shift+Up');
+  });
+
   it('unregisters', () => {
     const r = new CommandRegistry();
     const off = r.register({ id: 'a', label: 'A', run: () => {} });

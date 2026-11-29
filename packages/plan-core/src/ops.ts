@@ -1,4 +1,5 @@
-import { calendarById, dayOf, dayOfTime, minuteOfTime, newAssignment, newTask, subtreeEnd, timeOf, type Assignment, type Day, type Link, type LinkType, type Project, type Task, type TaskType, type Time } from './model';
+import { parseDateTime } from './dates';
+import { calendarById, dayOfTime, minuteOfTime, newAssignment, newTask, subtreeEnd, type Assignment, type Day, type Link, type LinkType, type Project, type Task, type TaskType, type Time } from './model';
 import { CalendarSet } from './calendar';
 import type { Schedule } from './schedule';
 import { derive, sumUnits } from './taskcalc';
@@ -8,12 +9,34 @@ const withTasks = (p: Project, tasks: Task[]): Project => ({ ...p, tasks });
 
 export function addTask(p: Project, afterIndex: number | null, init: Partial<Task> = {}): { project: Project; index: number } {
   const ref = afterIndex !== null && p.tasks[afterIndex] ? p.tasks[afterIndex]! : null;
-  const t: Task = { ...newTask(init.name ?? 'Tarea nueva', init.outline ?? ref?.outline ?? 1), duration: p.minutesPerDay, ...init };
+  const t = freshTask(p, init.name ?? 'Tarea nueva', init.outline ?? ref?.outline ?? 1, init);
   // a new task goes after the whole branch of the selected one
   const at = afterIndex === null || !ref ? p.tasks.length : subtreeEnd(p.tasks, afterIndex);
   const tasks = [...p.tasks];
   tasks.splice(at, 0, t);
   return { project: withTasks(p, tasks), index: at };
+}
+
+/** A task as it starts: one day, still to be confirmed unless a duration is given. */
+export function freshTask(p: Project, name: string, outline: number, init: Partial<Task> = {}): Task {
+  return { ...newTask(name, outline), duration: p.minutesPerDay, ...(init.duration === undefined ? { estimated: true } : {}), ...init };
+}
+
+/** Insert a task before the one at `at`, at its level (at the end, at the level of the last one). */
+export function insertTask(p: Project, at: number, init: Partial<Task> = {}): { project: Project; index: number } {
+  const index = Math.max(0, Math.min(p.tasks.length, at));
+  const outline = init.outline ?? p.tasks[index]?.outline ?? p.tasks[index - 1]?.outline ?? 1;
+  const tasks = [...p.tasks];
+  tasks.splice(index, 0, freshTask(p, init.name ?? '', outline, init));
+  return { project: withTasks(p, tasks), index };
+}
+
+/** Is the duration of the task at `i` a guess? A summary is as soon as one of its tasks is. */
+export function isEstimated(p: Project, i: number): boolean {
+  const end = subtreeEnd(p.tasks, i);
+  if (end === i + 1) return !!p.tasks[i]?.estimated;
+  for (let k = i + 1; k < end; k++) if (p.tasks[k]!.estimated && subtreeEnd(p.tasks, k) === k + 1) return true;
+  return false;
 }
 
 export function updateTask(p: Project, id: string, patch: Partial<Task>): Project {
@@ -108,32 +131,40 @@ export function unlinkTasks(p: Project, from: string, to: string): Project {
 export interface DurationValue {
   minutes: number;
   elapsed: boolean;
+  /** Written with a question mark: a guess still to be confirmed. */
+  estimated?: boolean;
 }
 
-const UNIT = '(min(?:utos?)?|m|h(?:oras?|rs?|ours?)?|d(?:[ií]as?|ays?)?|sem(?:anas?)?|w(?:eeks?)?|mes(?:es)?|mo(?:nths?)?)';
+// minutes, hours, days, weeks and months as written in Spanish and in English
+const UNIT = '(min(?:utos?|s)?|mi|ms|mes(?:es)?|me|mo(?:nths?)?|m|h(?:oras?|rs?|ours?)?|d(?:[ií]as?|ays?)?|sem(?:anas?)?|s|w(?:eeks?)?)';
 
 function unitMinutes(u: string, p: Pick<Project, 'minutesPerDay' | 'minutesPerWeek' | 'daysPerMonth'>, elapsed = false): number {
   const x = u.toLowerCase();
-  if (x === 'm' || x.startsWith('min')) return 1;
+  if (x === 'm' || x.startsWith('mi')) return 1;
   if (x.startsWith('h')) return 60;
-  if (x.startsWith('sem') || x.startsWith('w')) return elapsed ? 7 * 1440 : p.minutesPerWeek;
-  if (x.startsWith('mes') || x.startsWith('mo')) return elapsed ? 30 * 1440 : p.minutesPerDay * p.daysPerMonth;
+  if (x.startsWith('s') || x.startsWith('w')) return elapsed ? 7 * 1440 : p.minutesPerWeek;
+  if (x.startsWith('mo') || x.startsWith('me') || x === 'ms') return elapsed ? 30 * 1440 : p.minutesPerDay * p.daysPerMonth;
   return elapsed ? 1440 : p.minutesPerDay;
 }
 
-/** "5", "3d", "2sem", "12h", "90 min", "1.5 días", "3ed" (elapsed days), "2 meses" to minutes. Null when it is not a duration. */
+/**
+ * "5", "3d", "2sem", "2s", "12h", "90 min", "1.5 días", "2 meses", "1ms" to minutes; elapsed time as "3ed" or, as in
+ * Project in Spanish, "3dt"; a "?" marks a guess. Null when it is not a duration.
+ */
 export function parseDuration(text: string, p: Pick<Project, 'minutesPerDay' | 'minutesPerWeek' | 'daysPerMonth'>): DurationValue | null {
-  const m = new RegExp(`^\\s*(\\d+(?:[.,]\\d+)?)\\s*(e)?\\s*${UNIT}?\\s*$`, 'i').exec(text);
+  const m = new RegExp(`^\\s*(\\d+(?:[.,]\\d+)?)\\s*(e)?\\s*(?:${UNIT}(t)?\\.?)?\\s*(\\?)?\\s*$`, 'i').exec(text);
   if (!m) return null;
   const n = Number(m[1]!.replace(',', '.'));
-  const per = m[3] ? unitMinutes(m[3], p, !!m[2]) : m[2] ? 1440 : p.minutesPerDay;
-  return { minutes: Math.round(n * per), elapsed: !!m[2] };
+  const elapsed = !!(m[2] || m[4]);
+  const per = m[3] ? unitMinutes(m[3], p, elapsed) : elapsed ? 1440 : p.minutesPerDay;
+  return { minutes: Math.round(n * per), elapsed, ...(m[5] ? { estimated: true } : {}) };
 }
 
 const trimNum = (n: number): string => String(Math.round(n * 100) / 100).replace('.', ',');
 
 /** Minutes to "3d", "4h", "1,5d", "30min"; an elapsed duration gets an "e" ("3ed"). */
-export function formatDuration(minutes: number, elapsed: boolean, p: Pick<Project, 'minutesPerDay'>): string {
+export function formatDuration(minutes: number, elapsed: boolean, p: Pick<Project, 'minutesPerDay'>, estimated = false): string {
+  if (estimated) return `${formatDuration(minutes, elapsed, p)}?`;
   const e = elapsed ? 'e' : '';
   if (minutes === 0) return `0${e}d`;
   if (elapsed) {
@@ -171,7 +202,7 @@ export function parsePredecessors(text: string, p: Project, selfIndex: number): 
   for (const raw of text.split(/[,;]/)) {
     const part = raw.trim();
     if (!part) continue;
-    const m = new RegExp(`^(\\d+)\\s*([A-Za-z]{2})?\\s*(?:([+-])\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:(%)|(e)?\\s*${UNIT}?))?$`, 'i').exec(part);
+    const m = new RegExp(`^(\\d+)\\s*([A-Za-z]{2})?\\s*(?:([+-])\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:(%)|(e)?\\s*(?:${UNIT}(t)?\\.?)?))?$`, 'i').exec(part);
     if (!m) {
       const c = LINK_CODES[linkLanguage()];
       return { links: [], error: `No se entiende "${part}". Ejemplos: 3, 3${c.FS}+2d, 5${c.SS}-1d, 2${c.FF}+4h.` };
@@ -187,11 +218,11 @@ export function parsePredecessors(text: string, p: Project, selfIndex: number): 
       lag = Math.round(Number(m[4].replace(',', '.')));
       if (m[3] === '-') lag = -lag;
     } else if (m[4]) {
-      const per = m[7] ? unitMinutes(m[7], p, !!m[6]) : m[6] ? 1440 : p.minutesPerDay;
+      const per = m[7] ? unitMinutes(m[7], p, !!(m[6] || m[8])) : m[6] ? 1440 : p.minutesPerDay;
       lag = Math.round(Number(m[4].replace(',', '.')) * per);
       if (m[3] === '-') lag = -lag;
     }
-    links.push({ task: target.id, type, lag, ...(m[4] && m[5] ? { percent: true } : m[6] ? { elapsed: true } : {}) });
+    links.push({ task: target.id, type, lag, ...(m[4] && m[5] ? { percent: true } : m[6] || m[8] ? { elapsed: true } : {}) });
   }
   return { links };
 }
@@ -223,40 +254,11 @@ export function formatPredecessors(p: Project, t: Task): string {
     .join(';');
 }
 
-/** ISO (2025-03-14, 2025-03-14 10:30) or day-first (14/03/2025, 14/03/2025 10:30, 14-3-25) to a time; `defaultMinute` when no hour is given. */
-export function parseDateTime(text: string, defaultMinute = 480): Time | null {
-  const t = text.trim();
-  let hh = defaultMinute;
-  let rest = t;
-  const hm = /[T\s]+(\d{1,2}):(\d{2})\s*$/.exec(t);
-  if (hm) {
-    const h = +hm[1]!;
-    const mi = +hm[2]!;
-    if (h > 23 || mi > 59) return null;
-    hh = h * 60 + mi;
-    rest = t.slice(0, hm.index).trim();
-  }
-  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(rest);
-  let day: Day | null = null;
-  if (m) day = validDay(+m[1]!, +m[2]!, +m[3]!);
-  else {
-    m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(rest);
-    if (m) day = validDay(m[3]!.length === 2 ? 2000 + +m[3]! : +m[3]!, +m[2]!, +m[1]!);
-  }
-  return day === null ? null : timeOf(day, hh);
-}
-
 /** Kept for callers that only deal with whole days. */
 export const parseDateText = (text: string): number | null => {
   const t = parseDateTime(text, 0);
   return t === null ? null : dayOfTime(t);
 };
-
-function validDay(y: number, mo: number, d: number): number | null {
-  const day = dayOf(y, mo, d);
-  const back = new Date(day * 86400000);
-  return back.getUTCFullYear() === y && back.getUTCMonth() === mo - 1 && back.getUTCDate() === d ? day : null;
-}
 
 export const formatDate = (day: Day): string => {
   const x = new Date(day * 86400000);
@@ -268,10 +270,10 @@ export const formatTime = (t: Time, withHour = true): string => (withHour ? `${f
 // ---------- the rules of the task types ----------
 
 /** Set the duration. With fixed work the units follow (the same work in a different time); otherwise work follows. */
-export function setDuration(p: Project, id: string, minutes: number, elapsed?: boolean): Project {
+export function setDuration(p: Project, id: string, minutes: number, elapsed?: boolean, estimated = false): Project {
   const t = p.tasks.find((x) => x.id === id);
   if (!t) return p;
-  const patch: Partial<Task> = { duration: Math.max(0, Math.round(minutes)) };
+  const patch: Partial<Task> = { duration: Math.max(0, Math.round(minutes)), estimated: estimated || undefined };
   if (elapsed !== undefined) patch.elapsed = elapsed;
   const d = derive(t, p.resources);
   if (t.type === 'work' && t.work !== null && d.units > 0 && minutes > 0) {

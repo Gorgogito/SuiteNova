@@ -90,6 +90,8 @@ export interface Task {
   /** Working minutes of the task's calendar, or elapsed minutes when `elapsed` (0 = milestone). */
   duration: number;
   elapsed: boolean;
+  /** The duration is a guess still to be confirmed (shown as "3d?"). */
+  estimated?: boolean;
   type: TaskType;
   effortDriven: boolean;
   /** Planned work in minutes. Only used when the type or effort-driven rule makes work the fixed value. */

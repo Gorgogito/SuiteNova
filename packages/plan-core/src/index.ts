@@ -8,6 +8,8 @@ export * from './fields';
 export * from './network';
 export * from './reports';
 export * from './ops';
+export * from './dates';
+export * from './transfer';
 export * from './io';
 export * from './mspdi';
 export * from './subproject';

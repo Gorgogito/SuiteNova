@@ -1,11 +1,13 @@
 import {
   addTask, assignResource, deleteTasks, fieldContext, filteredRows, formatDate, groupTasks, insertProject, linkTasks, moveBranch, newProject, nowIn, schedule, setBaseline, shiftOutline, splitTask, subtreeEnd, unlinkTasks, updateTask, wouldCycle,
+  branchIds, copyTasks, formatTable, freshTask, insertTask, parseTable, pasteTasks, readTaskClip, writeTaskClip,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
 } from '@suitenova/plan-core';
 import { getLocale, t } from '@suitenova/core-ui';
-import { DEFAULT_COLUMNS, applyCell, isEditable } from './columns';
+import { DEFAULT_COLUMNS, applyCell, canStartWith, cellText, clearCell, columnDef, isEditable } from './columns';
+import { writeRows, type RowWrite, type Written } from './paste';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import { MacroRecorder } from '../macros/recorder';
 import { PlanRuntime } from './macros';
@@ -26,6 +28,14 @@ const MAX_UNDO = 100;
 
 export const fmtDate = (d: Day): string => formatDate(d);
 
+/** What copying puts on the clipboard: text for any program and, for whole tasks, the tasks themselves. */
+export interface Copied {
+  text: string;
+  payload: string | null;
+}
+
+const sameText = (a: string, b: string) => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+
 export type DisplayRow =
   | { key: string; kind: 'task'; index: number }
   | { key: string; kind: 'group'; depth: number; label: string; node: GroupNode; collapsed: boolean };
@@ -34,6 +44,17 @@ export class PlanCtl {
   project: Project = newProject('Proyecto nuevo');
   /** Rows (indexes into project.tasks) that are selected; the last one is the active row. */
   selected: number[] = [];
+  /** Column of the cell with the keyboard, and the other end of a range of columns (null = only that one). */
+  cursorCol: Column = 'name';
+  anchorCol: Column | null = null;
+  /** The row a range of rows starts from. */
+  private anchorRow = -1;
+  /** Whole tasks are selected (by their number), not some of their cells. */
+  wholeRows = false;
+  /** The cursor is on the blank row after the last task, where writing starts a new one. */
+  onEntry = false;
+  /** What was copied last in this window. */
+  clip: Copied | null = null;
   collapsed = new Set<string>();
   collapsedGroups = new Set<string>();
   view: PlanView = 'gantt';
@@ -214,6 +235,10 @@ export class PlanCtl {
     this.future = [];
     this.preview = null;
     this.selected = [];
+    this.cursorCol = 'name';
+    this.anchorCol = null;
+    this.wholeRows = false;
+    this.onEntry = false;
     this.collapsed = new Set();
     this.collapsedGroups = new Set();
     this.baselineShown = 0;
@@ -294,25 +319,108 @@ export class PlanCtl {
   }
   select(i: number, mode: 'one' | 'toggle' | 'range' = 'one'): void {
     if (i < 0 || i >= this.project.tasks.length) return;
-    if (mode === 'one') this.selected = [i];
-    else if (mode === 'toggle') this.selected = this.selected.includes(i) ? this.selected.filter((x) => x !== i) : [...this.selected, i];
-    else {
-      const a = this.active < 0 ? i : this.active;
+    if (mode !== 'range') {
+      this.selected = mode === 'one' ? [i] : this.selected.includes(i) ? this.selected.filter((x) => x !== i) : [...this.selected, i];
+      this.anchorRow = i;
+    } else {
+      // from where the selection started to here; the keyboard goes along
+      const from = this.selected.includes(this.anchorRow) ? this.anchorRow : this.active < 0 ? i : this.active;
+      this.anchorRow = from;
       const rows = this.visibleRows();
-      const pa = rows.indexOf(a);
+      const pa = rows.indexOf(from);
       const pi = rows.indexOf(i);
       const [lo, hi] = pa < pi ? [pa, pi] : [pi, pa];
       const range = lo < 0 ? [i] : rows.slice(lo, hi + 1);
-      this.selected = [...range.filter((r) => r !== a), a];
+      this.selected = [from, ...range.filter((r) => r !== from && r !== i), ...(i === from ? [] : [i])];
     }
+    this.onEntry = false;
+    this.wholeRows = false;
+    if (mode === 'one') this.anchorCol = null;
+    this.touch();
+  }
+  /** The column with the keyboard (the first one when it is not on show any more). */
+  get cursor(): Column {
+    return this.columns.includes(this.cursorCol) ? this.cursorCol : this.columns[0]!;
+  }
+  /** The row with the keyboard; the number of tasks stands for the blank row. */
+  get cursorRow(): number {
+    return this.onEntry || !this.project.tasks.length ? this.project.tasks.length : this.active;
+  }
+  get selectedColumns(): Column[] {
+    if (this.wholeRows) return this.columns;
+    const a = this.columns.indexOf(this.cursor);
+    const b = this.anchorCol === null ? a : this.columns.indexOf(this.anchorCol);
+    return b < 0 ? [this.cursor] : this.columns.slice(Math.min(a, b), Math.max(a, b) + 1);
+  }
+  /** The selected rows, as they are seen. */
+  selectedInOrder(): number[] {
+    const sel = new Set(this.selected);
+    return this.visibleRows().filter((i) => sel.has(i));
+  }
+  setCursor(col: Column, extend = false): void {
+    this.anchorCol = extend ? (this.anchorCol ?? this.cursor) : null;
+    this.cursorCol = col;
+    this.wholeRows = false;
+    this.touch();
+  }
+  selectCell(row: number, col: Column, mode: 'one' | 'toggle' | 'range' = 'one'): void {
+    if (row >= this.project.tasks.length) return this.goEntry(col);
+    const anchor = mode === 'range' ? (this.anchorCol ?? this.cursor) : null;
+    this.select(row, mode);
+    this.cursorCol = col;
+    this.anchorCol = anchor;
+    this.touch();
+  }
+  selectRow(i: number, mode: 'one' | 'toggle' | 'range' = 'one'): void {
+    this.select(i, mode);
+    this.wholeRows = true;
+    this.touch();
+  }
+  selectAll(): void {
+    this.selected = this.visibleRows().reverse();
+    this.anchorRow = this.active;
+    this.onEntry = false;
+    this.wholeRows = true;
+    this.touch();
+  }
+  goEntry(col?: Column): void {
+    if (this.grouped) return;
+    if (col) this.cursorCol = col;
+    this.onEntry = true;
+    this.selected = [];
+    this.wholeRows = false;
+    this.anchorCol = null;
     this.touch();
   }
   moveSelection(delta: number, extend = false): void {
     const rows = this.visibleRows();
-    if (!rows.length) return;
-    const cur = rows.indexOf(this.active);
-    const next = rows[Math.max(0, Math.min(rows.length - 1, (cur < 0 ? (delta > 0 ? -1 : rows.length) : cur) + delta))]!;
+    const stops = extend || this.grouped ? rows : [...rows, this.project.tasks.length];
+    if (!stops.length) return;
+    const cur = stops.indexOf(this.cursorRow);
+    const next = stops[Math.max(0, Math.min(stops.length - 1, (cur < 0 ? (delta > 0 ? -1 : stops.length) : cur) + delta))]!;
+    const whole = this.wholeRows;
+    const anchor = this.anchorCol;
+    if (next === this.project.tasks.length) return this.goEntry();
     this.select(next, extend ? 'range' : 'one');
+    if (extend) {
+      this.wholeRows = whole;
+      this.anchorCol = anchor;
+      this.touch();
+    }
+  }
+  /** To the next or previous cell, going on to the next row; false at the first and last cells of the table. */
+  moveCell(delta: 1 | -1): boolean {
+    const i = this.columns.indexOf(this.cursor) + delta;
+    if (i >= 0 && i < this.columns.length) {
+      this.setCursor(this.columns[i]!);
+      return true;
+    }
+    const rows = this.visibleRows();
+    const stops = this.grouped ? rows : [...rows, this.project.tasks.length];
+    const row = stops[stops.indexOf(this.cursorRow) + delta];
+    if (row === undefined) return false;
+    this.selectCell(row, this.columns[delta > 0 ? 0 : this.columns.length - 1]!);
+    return true;
   }
 
   /** The rows of the table in order: tasks (not hidden by a filter or a collapsed summary) and group headings. */
@@ -390,6 +498,27 @@ export class PlanCtl {
     const r = addTask(this.project, this.active >= 0 ? this.active : null, init);
     this.commit(r.project);
     this.selected = [r.index];
+    this.onEntry = false;
+    this.wholeRows = false;
+    this.anchorCol = null;
+    this.touch();
+  }
+  /** The Insert key: an empty task above each selected row (at the end from the blank row). */
+  insert(): void {
+    if (this.grouped) {
+      this.say('Quita la agrupación para añadir tareas.');
+      return;
+    }
+    const at = this.selected.length ? Math.min(...this.selected) : this.project.tasks.length;
+    let p = this.project;
+    const count = Math.max(1, this.selected.length);
+    for (let k = 0; k < count; k++) p = insertTask(p, at + k).project;
+    this.commit(p);
+    this.selected = Array.from({ length: count }, (_, k) => at + count - 1 - k);
+    this.onEntry = false;
+    this.wholeRows = false;
+    this.anchorCol = null;
+    this.cursorCol = this.columns.includes('name') ? 'name' : this.columns[0]!;
     this.touch();
   }
   addMilestone(): void {
@@ -401,6 +530,7 @@ export class PlanCtl {
     const first = Math.min(...this.selected);
     this.commit(deleteTasks(this.project, ids));
     this.selected = this.project.tasks.length ? [Math.min(first, this.project.tasks.length - 1)] : [];
+    if (!this.selected.length) this.wholeRows = false;
     this.touch();
   }
   canShift(delta: 1 | -1): boolean {
@@ -485,20 +615,153 @@ export class PlanCtl {
   // ---------- cell editing ----------
 
   cellEditable(i: number, col: Column): boolean {
-    const ctx = this.ctx;
-    return !!ctx && isEditable(ctx, i, col);
+    if (i === this.project.tasks.length) return !this.grouped && canStartWith(this.project, col);
+    return isEditable({ p: this.project }, i, col);
   }
   /** Returns an error message, or null when the text was accepted. */
   commitCell(i: number, col: Column, text: string): string | null {
-    const ctx = this.ctx;
-    if (!ctx || !isEditable(ctx, i, col)) return null;
-    const r = applyCell(ctx, i, col, text);
+    if (!this.cellEditable(i, col)) return null;
+    const p = this.project;
+    const n = p.tasks.length;
+    let r: ReturnType<typeof applyCell>;
+    if (i === n) {
+      // writing on the blank row starts a task there
+      if (!text.trim()) return null;
+      const task = freshTask(p, '', p.tasks[n - 1]?.outline ?? 1);
+      r = applyCell({ p: { ...p, tasks: [...p.tasks, task] } }, n, col, text);
+    } else r = applyCell({ p, s: this.sched ?? undefined }, i, col, text);
     if ('error' in r) {
       this.refused++;
       return r.error;
     }
     this.commit(r.project);
+    // the keyboard goes with the new task unless it has already been taken somewhere else
+    if (i === n && (this.onEntry || n === 0)) {
+      this.selected = [n];
+      this.onEntry = false;
+      this.wholeRows = false;
+      this.touch();
+    }
     return null;
+  }
+
+  // ---------- several cells and the clipboard ----------
+
+  /** The Delete key: whole tasks are removed; cells are emptied. */
+  clearSelection(): void {
+    if (this.wholeRows) return this.deleteSelected();
+    let p = this.project;
+    for (const i of this.selectedInOrder()) for (const col of this.selectedColumns) p = clearCell({ p }, i, col) ?? p;
+    this.commit(p);
+  }
+
+  private written(w: Written): void {
+    const first = w.errors[0];
+    this.commit(w.project);
+    if (!first) return this.say('');
+    this.refused++;
+    const column = t(columnDef(w.project, first.column)?.label ?? first.column);
+    const vars = { n: w.errors.length, row: first.index + 1, column, error: t(first.error) };
+    this.say(w.errors.length === 1 ? t('Fila {row}, {column}: {error}', vars) : t('No se aceptaron {n} celdas. La primera, en la fila {row} ({column}): {error}', vars));
+  }
+
+  /** The row whose cells "fill down" copies, and the rows that receive them. */
+  private fillRows(): { source: number; targets: number[] } | null {
+    if (this.onEntry) return null;
+    const rows = this.selectedInOrder();
+    if (rows.length > 1) return { source: rows[0]!, targets: rows.slice(1) };
+    const all = this.visibleRows();
+    const above = all[all.indexOf(rows[0] ?? -1) - 1];
+    return above === undefined ? null : { source: above, targets: rows };
+  }
+  get canFillDown(): boolean {
+    return this.view === 'gantt' && !!this.fillRows();
+  }
+  /** Repeat the cells of the first selected row (or of the one above) in the rows below. */
+  fillDown(): void {
+    const f = this.fillRows();
+    const ctx = this.ctx;
+    if (!f || !ctx) return;
+    const cols = (this.wholeRows ? [this.cursor] : this.selectedColumns).filter((c) => canStartWith(this.project, c));
+    const values = cols.map((c): [string, string] => [c, cellText(ctx, f.source, c)]);
+    if (!values.length) return this.say('Esa celda no se puede rellenar hacia abajo.');
+    this.written(writeRows(this.project, f.targets.map((index) => ({ index, values }))));
+  }
+
+  /** What copying the selection takes; null when there is nothing selected. `cut` marks tasks that are going to be moved. */
+  copy(cut = false): Copied | null {
+    const ctx = this.ctx;
+    if (!ctx || this.onEntry || !this.selected.length) return null;
+    let rows = this.selectedInOrder();
+    let payload: string | null = null;
+    if (this.wholeRows) {
+      const ids = rows.map((i) => this.project.tasks[i]!.id);
+      const inside = new Set(branchIds(this.project, ids));
+      rows = this.project.tasks.flatMap((x, i) => (inside.has(x.id) ? [i] : []));
+      payload = writeTaskClip(copyTasks(this.project, ids, cut));
+    }
+    const text = formatTable(rows.map((i) => this.selectedColumns.map((c) => cellText(ctx, i, c))));
+    this.clip = { text, payload };
+    return this.clip;
+  }
+  cut(): Copied | null {
+    const data = this.copy(true);
+    if (data) this.clearSelection();
+    return data;
+  }
+
+  /** Paste what comes from the clipboard (or what was copied here). False when there was nothing to paste. */
+  paste(incoming?: Copied): boolean {
+    let data = incoming ?? this.clip;
+    // the buttons only get the text back: when it is the one this window copied, the tasks come with it
+    if (data && !data.payload && this.clip?.payload && sameText(data.text, this.clip.text)) data = this.clip;
+    if (!data) return false;
+    const n = this.project.tasks.length;
+    const tasks = data.payload ? readTaskClip(data.payload) : null;
+    if (tasks) {
+      if (this.grouped) {
+        this.say('Quita la agrupación para añadir tareas.');
+        return true;
+      }
+      const r = pasteTasks(this.project, this.selected.length ? Math.min(...this.selected) : n, tasks);
+      this.commit(r.project);
+      this.selected = Array.from({ length: r.count }, (_, k) => r.index + r.count - 1 - k);
+      this.onEntry = false;
+      this.wholeRows = true;
+      this.say('');
+      return true;
+    }
+    const grid = parseTable(data.text);
+    if (!grid.length) return false;
+    const order = this.visibleRows();
+    const columns = this.columns;
+    const chosen = this.selectedInOrder();
+    // one value over several cells goes into all of them
+    if (grid.length === 1 && grid[0]!.length === 1 && (chosen.length > 1 || this.selectedColumns.length > 1) && !this.onEntry) {
+      const cols = this.wholeRows ? [this.cursor] : this.selectedColumns;
+      this.written(writeRows(this.project, chosen.map((index) => ({ index, values: cols.map((c): [string, string] => [c, grid[0]![0]!]) }))));
+      return true;
+    }
+    const left = this.wholeRows ? 0 : columns.indexOf(this.selectedColumns[0]!);
+    const top = chosen.length && !this.onEntry ? order.indexOf(chosen[0]!) : order.length;
+    const rows: RowWrite[] = [];
+    grid.forEach((cells, r) => {
+      const at = top + r;
+      const index = at < order.length ? order[at]! : n + (at - order.length);
+      if (index >= n && this.grouped) return;
+      rows.push({ index, values: cells.flatMap((v, k): [string, string][] => (columns[left + k] ? [[columns[left + k]!, v]] : [])) });
+    });
+    if (!rows.length) return false;
+    this.written(writeRows(this.project, rows));
+    // what was pasted stays selected, with the keyboard on its first cell
+    const width = Math.max(...grid.map((c) => c.length));
+    this.selected = rows.map((r) => r.index).filter((i) => i < this.project.tasks.length).reverse();
+    this.onEntry = false;
+    this.wholeRows = false;
+    this.cursorCol = columns[left]!;
+    this.anchorCol = width > 1 ? columns[Math.min(columns.length - 1, left + width - 1)]! : null;
+    this.touch();
+    return true;
   }
 
   // ---------- bar gestures ----------
@@ -514,7 +777,9 @@ export class PlanCtl {
   previewDuration(index: number, minutes: number): void {
     const t = this.project.tasks[index];
     if (!t) return;
-    this.preview = updateTask(this.project, t.id, { duration: Math.max(this.scale === 'hour' ? 30 : 60, minutes) });
+    const duration = Math.max(this.scale === 'hour' ? 30 : 60, minutes);
+    // dragged to another length, it is not a guess any more
+    this.preview = updateTask(this.project, t.id, duration === t.duration ? { duration } : { duration, estimated: undefined });
     this.touch();
   }
   previewPercent(index: number, percent: number): void {

@@ -252,4 +252,5 @@ Comparación y plan de 8 fases en `docs/diseno-diagram-visio.md`, **aprobado** (
 ## Nova Plan frente a Microsoft Project, segunda ronda (2026-11-29)
 Comparación, fallos encontrados y plan de 8 fases en `docs/diseno-plan-project.md`, **aprobado** (2026-11-29), sin lectura de `.mpp`. El Project instalado responde a la automatización (2026-11-29).
 
-- [x] Fase 1: fallos y cimientos (2026-11-29). Vínculos en español e inglés, retraso en porcentaje, impresión del Gantt por hojas, teclado y guardado al escribir; `e2e-plan-fixes.mjs`. Detalle en la bitácora del diseño. Siguiente: fase 2, escribir datos como en Project.
+- [x] Fase 1: fallos y cimientos (2026-11-29). Vínculos en español e inglés, retraso en porcentaje, impresión del Gantt por hojas, teclado y guardado al escribir; `e2e-plan-fixes.mjs`. Detalle en la bitácora del diseño. Subida en `44dc290`. Siguiente: fase 2, escribir datos como en Project.
+- [x] Fase 2: escribir datos como en Project (2026-11-29). Fila en blanco, Insert, Supr, Tab e Intro, selección de celdas, copiar y pegar (también con hojas de cálculo), rellenar, menú contextual, recursos al vuelo, duraciones estimadas y más formas de fecha; arreglo del XML hacia Project; `e2e-plan-entry.mjs`. Detalle en la bitácora del diseño. Siguiente: fase 3, tabla.

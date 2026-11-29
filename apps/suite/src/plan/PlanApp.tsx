@@ -21,6 +21,8 @@ import './icons';
 import './messages';
 import { ganttPrintHtml, type PrintChart, type PrintRow } from './print';
 import { hasTypedChange } from './typing';
+import { ContextMenu, type MenuAt } from '../mail/ContextMenu';
+import { taskMenu } from './menu';
 import { planTabs } from './ribbonDef';
 import './plan.css';
 import { VERSION } from '../version';
@@ -29,6 +31,8 @@ const PLAN_FILTERS = [{ name: 'Proyecto de Nova Plan', extensions: ['novaplan'] 
 // .mpp is listed so that choosing one explains why it cannot be read instead of hiding the file
 const OPEN_FILTERS = [{ name: 'Proyectos', extensions: ['novaplan', 'xml', 'mpp'] }];
 const AUTOSAVE_MS = 1500;
+/** Copied tasks travel whole between windows of Nova Plan in a type of their own; other programs get the text. */
+const CLIP_TYPE = 'application/x-nova-plan';
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Proyecto';
 
 const SHORTCUTS: [string, string][] = [
@@ -36,8 +40,14 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+Z / Y', 'Deshacer / Rehacer'],
   ['Ctrl+Alt+N', 'Tarea nueva'],
   ['Flechas / Mayús+flechas', 'Moverse por la tabla / seleccionar varias filas'],
-  ['Enter o F2', 'Editar la celda activa (Esc cancela)'],
-  ['Tab / Mayús+Tab', 'Al editar: terminar la celda y pasar a la siguiente o a la anterior'],
+  ['F2 o escribir', 'Editar la celda activa (Esc cancela)'],
+  ['Enter / Mayús+Enter', 'Terminar la celda y bajar o subir'],
+  ['Tab / Mayús+Tab', 'Pasar a la celda siguiente o a la anterior'],
+  ['Insert / Supr', 'Insertar una tarea / borrar las celdas (o las tareas enteras seleccionadas)'],
+  ['Ctrl+C / X / V', 'Copiar, cortar y pegar tareas o celdas'],
+  ['Ctrl+D', 'Rellenar hacia abajo'],
+  ['Mayús+Espacio / Ctrl+A', 'Seleccionar la tarea entera / todas'],
+  ['Mayús+F10', 'Menú de la tarea'],
   ['Mayús+F2', 'Información de la tarea'],
   ['Ctrl+F2 / Ctrl+Mayús+F2', 'Vincular / desvincular tareas seleccionadas'],
   ['Alt+Mayús+flechas', 'Sangrar, anular sangría y mover la tarea'],
@@ -86,6 +96,9 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   const [dialog, setDialog] = useState<PlanDialog | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const gantt = useRef<GanttHandle>(null);
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  /** Set while a button asks the system to copy: then the selection goes, whatever has the focus. */
+  const asked = useRef(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   useLocale();
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
@@ -274,6 +287,22 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       },
       scrollToToday: () => gantt.current?.scrollToDay(dayOfTime(nowIn(ctl.project.timeZone))),
       scrollToSelection: () => gantt.current?.scrollToSelection(),
+      clipboard: (kind) => {
+        if (kind !== 'paste') {
+          asked.current = true;
+          const answered = document.execCommand(kind);
+          asked.current = false;
+          if (!answered) void (kind === 'copy' ? ctl.copy() : ctl.cut());
+          return;
+        }
+        // a button has no paste event: the clipboard is read, if the system allows it
+        const own = () => {
+          ctl.paste();
+          ctl.say(t('No se pudo leer el portapapeles del sistema: se pegó lo copiado en esta ventana. Usa Ctrl+V para lo copiado en otros programas.'));
+        };
+        if (!navigator.clipboard?.readText) return own();
+        navigator.clipboard.readText().then((text) => void ctl.paste({ text, payload: null }), own);
+      },
       // the close guard asks about unsaved changes, here and from the title bar
       close: () => void closeThisWindow(),
     }),
@@ -294,6 +323,42 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     };
   }, [registry, ui, ctl]);
   useEffect(() => registry.invalidate(), [registry, zoom]);
+
+  // copy, cut and paste of tasks and cells: the keys and the buttons both end here
+  useEffect(() => {
+    // text in a box, in a dialog or chosen on screen keeps the clipboard of the system
+    const elsewhere = (e: ClipboardEvent) => {
+      if (ctl.view !== 'gantt') return true;
+      if (asked.current) return false;
+      const el = e.target instanceof Element ? e.target : null;
+      return !!el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]') || !!window.getSelection()?.toString();
+    };
+    const copy = (e: ClipboardEvent) => {
+      if (elsewhere(e) || !e.clipboardData) return;
+      const data = ctl.copy(e.type === 'cut');
+      if (!data) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', data.text);
+      if (data.payload) e.clipboardData.setData(CLIP_TYPE, data.payload);
+      if (e.type === 'cut') ctl.clearSelection();
+    };
+    const paste = (e: ClipboardEvent) => {
+      if (elsewhere(e) || !e.clipboardData) return;
+      const text = e.clipboardData.getData('text/plain');
+      const payload = e.clipboardData.getData(CLIP_TYPE) || null;
+      if (!text && !payload) return;
+      e.preventDefault();
+      ctl.paste({ text, payload });
+    };
+    document.addEventListener('copy', copy);
+    document.addEventListener('cut', copy);
+    document.addEventListener('paste', paste);
+    return () => {
+      document.removeEventListener('copy', copy);
+      document.removeEventListener('cut', copy);
+      document.removeEventListener('paste', paste);
+    };
+  }, [ctl]);
 
   useEffect(() => {
     const again = () => {
@@ -385,21 +450,14 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
             </button>
           </div>
         )}
-        {nTasks === 0 && ctl.view === 'gantt' && (
-          <div className="pl-hint">
-            <p>{t('El proyecto está vacío.')}</p>
-            <Button appearance="primary" onClick={() => ctl.add()}>
-              {t('Añadir la primera tarea')}
-            </Button>
-          </div>
-        )}
-        {ctl.view === 'gantt' && nTasks > 0 && <Gantt ref={gantt} ctl={ctl} zoom={zoom} />}
+        {ctl.view === 'gantt' && <Gantt ref={gantt} ctl={ctl} zoom={zoom} onMenu={(x, y) => setMenu({ x, y, label: t('Tarea'), items: taskMenu(registry) })} />}
         {ctl.view === 'network' && <NetworkView ctl={ctl} />}
         {ctl.view === 'taskUsage' && <UsageView ctl={ctl} mode="task" />}
         {ctl.view === 'resourceUsage' && <UsageView ctl={ctl} mode="resource" />}
         {ctl.view === 'resourceSheet' && <ResourceSheet ctl={ctl} />}
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
         {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
+        {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {dialog === 'macros' && <MacroListDialog ctl={ctl} onClose={closeDialog} onEdit={() => setDialog('macroEditor')} />}
         {dialog === 'recordMacro' && <RecordMacroDialog taken={ctl.macroRt.procedures().map((p) => p.name)} onStart={(n, d) => ctl.startRecording(n, d)} onClose={closeDialog} />}
         {dialog === 'macroEditor' && <MacroEditorDialog ctl={ctl} onClose={closeDialog} />}

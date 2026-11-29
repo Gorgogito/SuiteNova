@@ -87,8 +87,9 @@ await page.screenshot(); // first capture after load can be blank
 
 await check('ribbon tabs and the empty project', async () => {
   for (const t of ['Tarea', 'Recurso', 'Proyecto', 'Vista', 'Ayuda']) assert.ok(await page.getByRole('tab', { name: t, exact: true }).count(), t);
-  assert.ok(await page.getByText('El proyecto está vacío.').count());
-  await page.getByRole('button', { name: 'Añadir la primera tarea' }).click();
+  assert.ok(await page.getByText('Escribe aquí la primera tarea').count());
+  assert.equal(await page.locator('.pl-tr').count(), 0);
+  await press('Tarea nueva');
   assert.equal((await names()).length, 1);
   assert.equal(await page.locator('.pl-tr').count(), 1);
 });
@@ -172,7 +173,7 @@ await check('keyboard: arrows move, F2 edits, typing starts editing, Esc cancels
   assert.deepEqual(await ev(() => window.__novaPlan.ctl.selected.slice().sort()), [2, 3]);
   await cell(0, 'name').click();
   await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('F2');
   const input = page.getByRole('textbox', { name: 'Duración, fila 1', exact: true });
   await input.fill('7');
   await input.press('Escape');
@@ -409,8 +410,12 @@ await check('resource sheet: create resources, calendars per resource, validatio
 
 await check('assign by text, costs, over-allocation shown in the usage view and the graph', async () => {
   await tab('Tarea');
+  await editCell(2, 'resources', '[50%]');
+  assert.match(await status(), /No se entiende/);
   await editCell(2, 'resources', 'Pepe');
-  assert.match(await status(), /No existe el recurso/);
+  assert.deepEqual(await ev(() => window.__novaPlan.ctl.project.resources.map((r) => r.name)), ['Ana', 'Cemento', 'Pepe'], 'a new name becomes a resource');
+  await page.keyboard.press('Control+z');
+  await settle();
   await editCell(2, 'resources', 'Ana; Cemento[4]');
   assert.equal(await text(2, 'resources'), 'Ana;Cemento[4]');
   await editCell(0, 'resources', 'Ana');
@@ -520,6 +525,7 @@ await check('manual scheduling: dashed bar, links do not move it, automatic brin
   assert.equal(await text(1, 'start'), '24/03/2025 08:00');
   assert.equal(await text(1, 'predecessors'), '1');
   await shot('manual');
+  await cell(1, 'name').click(); // Intro leaves the cursor on the row below
   await press('Programar automáticamente');
   assert.equal(await ev(() => window.__novaPlan.ctl.project.tasks[1].manual), false);
   assert.equal(await text(1, 'start'), '05/03/2025 08:00');
@@ -761,8 +767,11 @@ await check('a Project XML written by another tool: 6-hour days, SS link with la
   const file = path.join(tmp, 'externo.xml');
   fs.writeFileSync(file, xml);
   await ev(() => window.__novaPlan.ctl.reset());
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+O')]);
-  await chooser.setFiles(file);
+  // the browser starts watching for file dialogs a moment after being asked to: a key pressed at once can get ahead
+  const asked = page.waitForEvent('filechooser');
+  await settle();
+  await page.keyboard.press('Control+O');
+  await (await asked).setFiles(file);
   await page.waitForFunction(() => window.__novaPlan.ctl.project.name === 'Externo');
   assert.deepEqual(await names(), ['Fase', 'Uno', 'Dos', 'Hito']);
   assert.equal(await ev(() => window.__novaPlan.ctl.project.minutesPerDay), 360);

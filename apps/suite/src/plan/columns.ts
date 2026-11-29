@@ -1,6 +1,7 @@
 import {
-  TASK_TYPE_LABEL, assignResource, dayBasis, fieldsOf, formatDuration, formatTime, formatValue, newAssignment, parseDateTime, parseDuration, setAssignments, setDuration, setPredecessors, setTaskType, setWork, taskValue, updateTask,
-  type FieldContext, type FieldDef, type Project, type TaskType,
+  TASK_TYPE_LABEL, assignResource, dayBasis, dayOfTime, fieldsOf, formatDuration, formatTime, formatValue, isEstimated, isSummary, newAssignment, newResource, nowIn, parseDateTime, parseDuration, schedule, setAssignments, setDuration, setPredecessors, setTaskType, setWork, taskValue,
+  updateTask,
+  type FieldContext, type FieldDef, type Project, type Schedule, type TaskType,
 } from '@suitenova/plan-core';
 
 export interface ColumnDef {
@@ -28,7 +29,7 @@ export function cellText(ctx: FieldContext, i: number, id: string): string {
   const t = ctx.p.tasks[i];
   const s = ctx.s.tasks[i];
   if (!t || !s) return '';
-  if (id === 'duration') return formatDuration(s.duration, t.elapsed && !s.summary, dayBasis(ctx.p, s.summary ? null : t));
+  if (id === 'duration') return formatDuration(s.duration, t.elapsed && !s.summary, dayBasis(ctx.p, s.summary ? null : t), isEstimated(ctx.p, i));
   if (id === 'name') return t.name;
   const v = taskValue(ctx, i, id);
   const f = fieldsOf(ctx.p, 'task').find((x) => x.id === id);
@@ -47,14 +48,22 @@ const CUSTOM_EDITABLE = (p: Project, id: string): FieldDef | null => {
 
 const EDITABLE = new Set(['name', 'duration', 'start', 'finish', 'percent', 'predecessors', 'resources', 'work', 'actualWork', 'fixedCost', 'deadline', 'notes', 'type', 'manual', 'effortDriven', 'elapsed', 'priority']);
 
-export function isEditable(ctx: FieldContext, i: number, id: string): boolean {
-  const s = ctx.s.tasks[i];
-  if (!s) return false;
-  if (s.summary && !['name', 'notes'].includes(id) && !id.startsWith('custom:')) return false;
-  if (id.startsWith('custom:')) return !!CUSTOM_EDITABLE(ctx.p, id) && !s.summary;
-  if (!EDITABLE.has(id)) return false;
-  return true;
+/** What editing a cell needs: the project and, when it is already worked out, its schedule. */
+export interface CellContext {
+  p: Project;
+  s?: Schedule;
 }
+
+export function isEditable(ctx: CellContext, i: number, id: string): boolean {
+  if (!ctx.p.tasks[i]) return false;
+  const summary = isSummary(ctx.p.tasks, i);
+  if (summary && !['name', 'notes'].includes(id) && !id.startsWith('custom:')) return false;
+  if (id.startsWith('custom:')) return !!CUSTOM_EDITABLE(ctx.p, id) && !summary;
+  return EDITABLE.has(id);
+}
+
+/** The columns that can be written in a task that is just starting (the blank row at the end). */
+export const canStartWith = (p: Project, id: string): boolean => (id.startsWith('custom:') ? !!CUSTOM_EDITABLE(p, id) : EDITABLE.has(id));
 
 const parseNumber = (v: string): number | null => {
   const n = Number(v.replace(',', '.').replace(/[^\d.\-]/g, ''));
@@ -67,8 +76,9 @@ const NO = /^(n|no|false|0|falso)$/i;
 const TYPE_BY_TEXT: Record<string, TaskType> = { unidades: 'units', 'unidades fijas': 'units', units: 'units', duración: 'duration', 'duración fija': 'duration', duracion: 'duration', 'duracion fija': 'duration', duration: 'duration', trabajo: 'work', 'trabajo fijo': 'work', work: 'work' };
 
 /** Apply the text typed in a cell. Returns the new project, or an error message. */
-export function applyCell(ctx: FieldContext, i: number, id: string, text: string): { project: Project } | { error: string } {
+export function applyCell(ctx: CellContext, i: number, id: string, text: string): { project: Project } | { error: string } {
   const p = ctx.p;
+  const today = () => dayOfTime(nowIn(p.timeZone));
   const t = p.tasks[i];
   if (!t) return { project: p };
   const v = text.trim();
@@ -80,19 +90,19 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
       const d = parseDuration(v, dayBasis(p, t));
       if (!d) return { error: 'Escribe una duración como 5, 3d, 2sem, 12h, 90min o 2ed (días transcurridos).' };
       if (d.minutes > 5000 * p.minutesPerDay) return { error: 'La duración es demasiado grande.' };
-      return ok(setDuration(p, t.id, d.minutes, d.elapsed));
+      return ok(setDuration(p, t.id, d.minutes, d.elapsed, d.estimated));
     }
     case 'start':
     case 'finish': {
       if (!v) return ok(p);
-      const time = parseDateTime(v, id === 'start' ? 480 : 1020);
-      if (time === null) return { error: 'Escribe una fecha como 14/03/2025 o 14/03/2025 10:30.' };
+      const time = parseDateTime(v, id === 'start' ? 480 : 1020, today());
+      if (time === null) return { error: 'Escribe una fecha como 14/03/2025, 14/3 10:30, 14 mar o lun.' };
       if (t.manual) return ok(updateTask(p, t.id, id === 'start' ? { manualStart: time } : { manualFinish: time }));
       return ok(updateTask(p, t.id, { constraint: { type: id === 'start' ? 'snet' : 'fnet', date: time } }));
     }
     case 'deadline': {
       if (!v) return ok(updateTask(p, t.id, { deadline: null }));
-      const time = parseDateTime(v, 1020);
+      const time = parseDateTime(v, 1020, today());
       return time === null ? { error: 'Escribe una fecha como 14/03/2025 o 14/03/2025 17:00.' } : ok(updateTask(p, t.id, { deadline: time }));
     }
     case 'priority': {
@@ -125,7 +135,11 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
     case 'elapsed': {
       const on = YES.test(v) ? true : NO.test(v) ? false : null;
       if (on === null) return { error: 'Escribe Sí o No.' };
-      if (id === 'manual') return ok(updateTask(p, t.id, on ? { manual: true, manualStart: ctx.s.tasks[i]!.start, manualFinish: ctx.s.tasks[i]!.finish } : { manual: false, manualStart: null, manualFinish: null }));
+      if (id === 'manual') {
+        if (!on) return ok(updateTask(p, t.id, { manual: false, manualStart: null, manualFinish: null }));
+        const st = (ctx.s ?? schedule(p)).tasks[i]!;
+        return ok(updateTask(p, t.id, { manual: true, manualStart: st.start, manualFinish: st.finish }));
+      }
       if (id === 'elapsed') return ok(updateTask(p, t.id, { elapsed: on }));
       return ok(updateTask(p, t.id, { effortDriven: on }));
     }
@@ -134,18 +148,22 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
       return r.error ? { error: r.error } : ok(r.project);
     }
     case 'resources': {
-      const out = [];
+      const out: ReturnType<typeof newAssignment>[] = [];
+      const resources = [...p.resources];
       for (const raw of v.split(/[;,]/)) {
         const part = raw.trim();
         if (!part) continue;
         const m = /^(.*?)\s*(?:\[\s*(\d+(?:[.,]\d+)?)\s*(%)?\s*\])?$/.exec(part)!;
-        const r = p.resources.find((x) => x.name.toLowerCase() === m[1]!.trim().toLowerCase());
-        if (!r) return { error: `No existe el recurso "${m[1]}". Créalo antes en la hoja de recursos.` };
+        const name = m[1]!.trim();
+        if (!name || /[[\]]/.test(name)) return { error: `No se entiende "${part}". Escribe el nombre del recurso y, si quieres, sus unidades: Ana[50%].` };
+        let r = resources.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+        // a name that is not in the resource sheet becomes a new work resource, as in Project
+        if (!r) resources.push((r = newResource(name)));
         let units = m[2] ? Number(m[2].replace(',', '.')) : 1;
         if (m[3] || (r.type === 'work' && m[2] && units > 10)) units /= 100;
-        out.push(newAssignment(r.id, units));
+        if (!out.some((a) => a.resource === r!.id)) out.push(newAssignment(r.id, units));
       }
-      return ok(setAssignments(p, t.id, out));
+      return ok(setAssignments(resources.length === p.resources.length ? p : { ...p, resources }, t.id, out));
     }
     default: {
       const def = CUSTOM_EDITABLE(p, id);
@@ -158,7 +176,7 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
         if (n === null) return { error: 'Escribe un número.' };
         val = n;
       } else if (def.type === 'date') {
-        const time = parseDateTime(v, 480);
+        const time = parseDateTime(v, 480, today());
         if (time === null) return { error: 'Escribe una fecha como 14/03/2025.' };
         val = time;
       } else if (def.type === 'duration') {
@@ -173,6 +191,46 @@ export function applyCell(ctx: FieldContext, i: number, id: string, text: string
       const cf = p.customFields.find((c) => c.id === key);
       if (cf?.type === 'list' && val !== null && cf.list && !cf.list.some((x) => x.toLowerCase() === String(val).toLowerCase())) return { error: `Elige uno de: ${cf.list.join(', ')}.` };
       return ok(updateTask(p, t.id, { custom: { ...t.custom, [key]: val } }));
+    }
+  }
+}
+
+/** Empty a cell (the Delete key). Returns null when there is nothing in it to take out. */
+export function clearCell(ctx: CellContext, i: number, id: string): Project | null {
+  const p = ctx.p;
+  const t = p.tasks[i];
+  if (!t || !isEditable(ctx, i, id)) return null;
+  switch (id) {
+    case 'name':
+      return t.name ? updateTask(p, t.id, { name: '' }) : null;
+    case 'notes':
+      return t.notes ? updateTask(p, t.id, { notes: '' }) : null;
+    case 'duration':
+      return setDuration(p, t.id, p.minutesPerDay, false, true);
+    case 'start':
+    case 'finish': {
+      // the date written by hand left a constraint: taking it out frees the task
+      const mine = id === 'start' ? ['snet', 'snlt', 'mso'] : ['fnet', 'fnlt', 'mfo'];
+      return !t.manual && mine.includes(t.constraint.type) ? updateTask(p, t.id, { constraint: { type: 'asap', date: null } }) : null;
+    }
+    case 'percent':
+      return t.percent ? updateTask(p, t.id, { percent: 0 }) : null;
+    case 'predecessors':
+      return t.links.length ? updateTask(p, t.id, { links: [] }) : null;
+    case 'resources':
+      return t.assignments.length ? setAssignments(p, t.id, []) : null;
+    case 'actualWork':
+      return t.actualWork !== null ? updateTask(p, t.id, { actualWork: null }) : null;
+    case 'fixedCost':
+      return t.fixedCost ? updateTask(p, t.id, { fixedCost: 0 }) : null;
+    case 'deadline':
+      return t.deadline !== null ? updateTask(p, t.id, { deadline: null }) : null;
+    case 'priority':
+      return t.priority !== undefined ? updateTask(p, t.id, { priority: undefined }) : null;
+    default: {
+      if (!id.startsWith('custom:')) return null;
+      const key = id.slice(7);
+      return t.custom[key] != null ? updateTask(p, t.id, { custom: { ...t.custom, [key]: null } }) : null;
     }
   }
 }

@@ -4,6 +4,7 @@ import {
   BASELINES, STANDARD_CALENDAR_ID, dayOfTime, isoOfTime, newAssignment, newId, newProject, newResource, newTask, standardCalendar, timeOf, timeOfIso,
   type Accrual, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomFieldType, type LinkType, type Project, type TaskType, type WorkPeriod,
 } from './model';
+import { isEstimated } from './ops';
 import { schedule } from './schedule';
 
 const NS = 'http://schemas.microsoft.com/project';
@@ -151,9 +152,10 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
         Start: isoOfTime(st.start),
         Finish: isoOfTime(st.finish),
         Duration: isoDuration(st.duration),
-        DurationFormat: t.elapsed ? 8 : 7,
+        DurationFormat: (t.elapsed ? 8 : 7) + (isEstimated(p, i) ? 32 : 0),
         Work: isoDuration(st.work),
         EffortDriven: t.effortDriven ? 1 : 0,
+        Estimated: isEstimated(p, i) ? 1 : 0,
         Milestone: st.milestone ? 1 : 0,
         Summary: st.summary ? 1 : 0,
         Critical: st.critical ? 1 : 0,
@@ -183,7 +185,7 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
           ? {
               PredecessorLink: t.links
                 .filter((l) => uid(l.task) > 0)
-                .map((l) => ({ PredecessorUID: uid(l.task), Type: LINK_OUT[l.type], CrossProject: 0, LinkLag: Math.round(l.lag * 10), LagFormat: l.percent ? (l.elapsed ? 20 : 19) : l.elapsed ? 8 : 7 })),
+                .map((l) => ({ PredecessorUID: uid(l.task), Type: LINK_OUT[l.type], CrossProject: 0, LinkLag: Math.round(l.percent ? l.lag : l.lag * 10), LagFormat: l.percent ? (l.elapsed ? 20 : 19) : l.elapsed ? 8 : 7 })),
             }
           : {}),
         ...(baselines.length ? { Baseline: baselines } : {}),
@@ -251,6 +253,8 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
       DefaultStartTime: '08:00:00',
       DefaultFinishTime: '17:00:00',
       CurrencySymbol: p.currency,
+      // without this, Project takes the file as edited by someone else and recalculates it, leaving tasks with no length
+      ProjectExternallyEdited: 0,
       ...(ext.length ? { ExtendedAttributes: { ExtendedAttribute: ext.map((e) => ({ FieldID: e.fieldId, FieldName: e.name, Alias: e.alias })) } } : {}),
       Calendars: { Calendar: calendars },
       Tasks: { Task: tasks },
@@ -350,6 +354,7 @@ export function importMspdi(xml: string): MspdiResult {
     t.elapsed = isElapsedFormat(fmt);
     t.duration = String(r.Summary) === '1' ? 0 : r.Duration ? parseIsoDuration(String(r.Duration)) : 0;
     if (String(r.Milestone) === '1') t.duration = 0;
+    if (String(r.Estimated) === '1' && String(r.Summary) !== '1') t.estimated = true;
     t.type = TYPE_IN[Number(r.Type)] ?? 'units';
     t.effortDriven = String(r.EffortDriven) === '1';
     if (r.Work && String(r.Summary) !== '1' && (t.type === 'work' || t.effortDriven)) t.work = parseIsoDuration(String(r.Work));
@@ -417,10 +422,11 @@ export function importMspdi(xml: string): MspdiResult {
       if (!from) continue;
       const type = LINK_IN[Number(l.Type)] ?? 'FS';
       const fmt = Number(l.LagFormat);
-      // LinkLag is in tenths of a minute; the format only says how Project shows it
-      let lag = Math.round(Number(l.LinkLag || 0) / 10);
-      const pct = fmt === 19 || fmt === 20;
-      tasks[i]!.links.push({ task: from, type, lag, ...(pct ? { percent: true } : {}), ...(isElapsedFormat(fmt) ? { elapsed: true } : {}) });
+      // LinkLag is in tenths of a minute, except for a percentage, which is written as it is (formats 19 and 20, and
+      // their estimated variants); otherwise the format only says how Project shows it
+      const inPercent = [19, 20, 51, 52].includes(fmt);
+      let lag = Math.round(Number(l.LinkLag || 0) / (inPercent ? 1 : 10));
+      tasks[i]!.links.push({ task: from, type, lag, ...(inPercent ? { percent: true } : {}), ...(isElapsedFormat(fmt) ? { elapsed: true } : {}) });
     }
   });
   p.tasks = tasks;

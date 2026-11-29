@@ -22,11 +22,24 @@ export function planTabs(): RibbonTab[] {
         ],
       },
       {
+        id: 'clipboard',
+        label: 'Portapapeles',
+        icon: 'paste',
+        items: [
+          { kind: 'button', command: 'plan.paste', size: 'large', keytip: 'PG' },
+          { kind: 'button', command: 'plan.cut', size: 'small', iconOnly: true, keytip: 'CO' },
+          { kind: 'button', command: 'plan.copy', size: 'small', iconOnly: true, keytip: 'CP' },
+          { kind: 'button', command: 'plan.fillDown', size: 'small', iconOnly: true, keytip: 'RA' },
+          { kind: 'button', command: 'plan.clear', size: 'small', iconOnly: true, keytip: 'BC' },
+        ],
+      },
+      {
         id: 'insert',
         label: 'Insertar',
         icon: 'plus',
         items: [
           { kind: 'button', command: 'plan.task.add', size: 'large', keytip: 'TN' },
+          { kind: 'button', command: 'plan.task.insert', size: 'large', keytip: 'IT' },
           { kind: 'button', command: 'plan.task.milestone', size: 'large', keytip: 'HI' },
           { kind: 'button', command: 'plan.task.delete', size: 'large', keytip: 'EL' },
         ],

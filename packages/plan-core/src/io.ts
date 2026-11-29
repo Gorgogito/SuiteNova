@@ -87,6 +87,7 @@ function sanitizeTask(r: any, ids: Set<string>): Task {
   };
   if (typeof r?.priority === 'number' && r.priority !== 500) t.priority = Math.min(1000, Math.max(0, Math.round(r.priority)));
   if (typeof r?.levelDelay === 'number' && r.levelDelay > 0) t.levelDelay = Math.round(r.levelDelay);
+  if (r?.estimated === true) t.estimated = true;
   if (r?.subproject && typeof r.subproject === 'object') t.subproject = { name: str(r.subproject.name), path: typeof r.subproject.path === 'string' ? r.subproject.path : null, ...(r.subproject.live === true ? { live: true } : {}), ...(typeof r.subproject.stamp === 'string' ? { stamp: r.subproject.stamp } : {}) };
   if (typeof r?.origin === 'string') t.origin = r.origin;
   return t;

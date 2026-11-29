@@ -1,4 +1,4 @@
-import { formatPredecessors, type Project, type Resource, type Task } from '@suitenova/plan-core';
+import { formatPredecessors, newTask, type Project, type Resource, type Task } from '@suitenova/plan-core';
 import { vbString, type MacroRecorder } from '../macros/recorder';
 
 const num = (n: number) => String(Math.round(n * 1e6) / 1e6);
@@ -14,6 +14,8 @@ const TASK_FIELDS: [(t: Task, p: Project) => unknown, (t: Task, p: Project) => s
   [(t) => t.name, (t) => `Name = ${vbString(t.name)}`],
   [(t) => t.notes, (t) => `Notes = ${vbString(t.notes)}`],
   [(t) => [t.duration, t.elapsed], (t) => `Duration = ${num(t.duration)}`],
+  // writing a duration says it is certain: a guess is said again after it
+  [(t) => [!!t.estimated, t.estimated ? t.duration : 0], (t) => `Estimated = ${t.estimated ? 'True' : 'False'}`],
   [(t) => t.percent, (t) => `PercentComplete = ${num(t.percent)}`],
   [(t) => t.outline, (t) => `OutlineLevel = ${t.outline}`],
   [(t) => t.fixedCost, (t) => `FixedCost = ${num(t.fixedCost)}`],
@@ -22,7 +24,7 @@ const TASK_FIELDS: [(t: Task, p: Project) => unknown, (t: Task, p: Project) => s
   [(t, p) => formatPredecessors(p, t), (t, p) => `Predecessors = ${vbString(formatPredecessors(p, t))}`],
   [(t, p) => namesOf(t, p), (t, p) => `ResourceNames = ${vbString(namesOf(t, p))}`],
 ];
-const HANDLED = new Set(['name', 'notes', 'duration', 'elapsed', 'percent', 'outline', 'fixedCost', 'priority', 'manual', 'links', 'assignments']);
+const HANDLED = new Set(['id', 'name', 'notes', 'duration', 'estimated', 'elapsed', 'percent', 'outline', 'fixedCost', 'priority', 'manual', 'links', 'assignments']);
 
 const RESOURCE_FIELDS: [keyof Resource, (r: Resource) => string][] = [
   ['name', (r) => `Name = ${vbString(r.name)}`],
@@ -78,34 +80,15 @@ export function describeChange(prev: Project, next: Project): { lines: string[];
   if (prev.name !== next.name) lines.push(`ActiveProject.Name = ${vbString(next.name)}`);
   for (const k of otherChanges(prev, next, new Set(['tasks', 'resources', 'name', 'macros']))) un.add(`cambios del proyecto (${k})`);
 
-  // tasks
-  const nextIds = new Set(next.tasks.map((t) => t.id));
-  const prevIds = new Set(prev.tasks.map((t) => t.id));
-  const gone = prev.tasks.map((t, i) => [t, i] as const).filter(([t]) => !nextIds.has(t.id));
-  for (const [, i] of [...gone].reverse()) lines.push(`ActiveProject.Tasks(${i + 1}).Delete`);
-  const survivors = prev.tasks.filter((t) => nextIds.has(t.id));
-  const nextSurvivors = next.tasks.filter((t) => prevIds.has(t.id));
-  if (!same(survivors.map((t) => t.id), nextSurvivors.map((t) => t.id))) un.add('mover tareas');
-  else {
-    survivors.forEach((before, i) => {
-      const after = nextSurvivors[i]!;
-      if (before === after) return;
-      const at = `ActiveProject.Tasks(${i + 1})`;
-      for (const [get, line] of TASK_FIELDS) if (!same(get(before, prev), get(after, next))) lines.push(`${at}.${line(after, next)}`);
-      for (const k of otherChanges(before, after, HANDLED)) un.add(label(k));
-    });
-  }
-  const added = next.tasks.map((t, i) => [t, i] as const).filter(([t]) => !prevIds.has(t.id));
-  const tailStart = next.tasks.length - added.length;
-  for (const [t, i] of added) {
-    // the tasks added at the very end are appended; the others go before the task that follows them
-    const appended = i >= tailStart && added.every(([, j]) => j >= tailStart);
-    lines.push(`ActiveProject.Tasks.Add Name:=${vbString(t.name)}${appended ? '' : `, Before:=${i + 1}`}`);
-    if (t.outline !== 1) lines.push(`ActiveProject.Tasks(${i + 1}).OutlineLevel = ${t.outline}`);
-    if (!t.elapsed && t.duration !== 480) lines.push(`ActiveProject.Tasks(${i + 1}).Duration = ${num(t.duration)}`);
-  }
+  const added = next.tasks.map((t, i) => [t, i] as const).filter(([t]) => !prev.tasks.some((x) => x.id === t.id));
+  /** Changes of tasks that were there, written after the new ones exist. */
+  const later: [Task, Task, string][] = [];
+  const set = (before: Task, after: Task, at: string) => {
+    for (const [get, line] of TASK_FIELDS) if (!same(get(before, prev), get(after, next))) lines.push(`${at}.${line(after, next)}`);
+    for (const k of otherChanges(before, after, HANDLED)) un.add(label(k));
+  };
 
-  // resources
+  // resources (first, so that a task can be given one that has just been created)
   const rPrev = new Set(prev.resources.map((r) => r.id));
   const rNext = new Set(next.resources.map((r) => r.id));
   const rGone = prev.resources.map((r, i) => [r, i] as const).filter(([r]) => !rNext.has(r.id));
@@ -122,6 +105,36 @@ export function describeChange(prev: Project, next: Project): { lines: string[];
     });
   }
   for (const r of next.resources) if (!rPrev.has(r.id)) lines.push(`ActiveProject.Resources.Add ${vbString(r.name)}`);
+
+  // tasks
+  const nextIds = new Set(next.tasks.map((t) => t.id));
+  const prevIds = new Set(prev.tasks.map((t) => t.id));
+  const gone = prev.tasks.map((t, i) => [t, i] as const).filter(([t]) => !nextIds.has(t.id));
+  for (const [, i] of [...gone].reverse()) lines.push(`ActiveProject.Tasks(${i + 1}).Delete`);
+  const survivors = prev.tasks.filter((t) => nextIds.has(t.id));
+  const nextSurvivors = next.tasks.filter((t) => prevIds.has(t.id));
+  if (!same(survivors.map((t) => t.id), nextSurvivors.map((t) => t.id))) un.add('mover tareas');
+  else {
+    survivors.forEach((before, i) => {
+      const after = nextSurvivors[i]!;
+      if (before === after) return;
+      const at = `ActiveProject.Tasks(${next.tasks.indexOf(after) + 1})`;
+      if (added.length) later.push([before, after, at]);
+      else set(before, after, at);
+    });
+  }
+  // the new tasks are all added before any field is written: a link may point at one further down
+  const tailStart = next.tasks.length - added.length;
+  const appended = added.every(([, j]) => j >= tailStart);
+  for (const [t, i] of added) {
+    // the tasks added at the very end are appended; the others go before the task that follows them
+    lines.push(`ActiveProject.Tasks.Add Name:=${vbString(t.name)}${appended ? '' : `, Before:=${i + 1}`}`);
+    if (t.outline !== 1) lines.push(`ActiveProject.Tasks(${i + 1}).OutlineLevel = ${t.outline}`);
+  }
+  // what a macro finds in a task it has just added
+  for (const [t, i] of added) set({ ...newTask(t.name, t.outline), id: t.id, duration: next.minutesPerDay, estimated: true }, t, `ActiveProject.Tasks(${i + 1})`);
+  for (const [before, after, at] of later) set(before, after, at);
+
   return { lines, unsupported: [...un] };
 }
 

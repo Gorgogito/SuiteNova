@@ -106,3 +106,29 @@ Pruebas: 4 nuevas en `plan-core`, 1 en `core-ui`, 7 en la aplicación y `scripts
 capturas de las hojas revisadas. No probado en la aplicación de escritorio.
 
 **Project en este equipo** (16.0.17528, con licencia): responde a la automatización con VBScript.
+
+### Fase 2 (hecha, 2026-11-29): escribir datos como en Project
+Antes se miró en Project (por automatización) cómo nacen las tareas, qué duraciones y fechas acepta y qué hace con un
+recurso desconocido.
+
+- **Tabla:** fila en blanco al final, selección de celdas (ratón y teclado) y de tareas enteras, Insert, Supr, F2,
+  Intro y Tab, menú contextual (tabla y barras, también Mayús+F10).
+- **Portapapeles** (`plan-core/transfer.ts`, `plan/paste.ts`): celdas como texto con tabuladores y tareas enteras con
+  sus recursos y calendarios; cortar y pegar mueve conservando vínculos y líneas base. Rellenar hacia abajo.
+- **Datos:** recursos creados al escribirlos, duraciones estimadas (`?`), abreviaturas de Project en español y fechas
+  como `9/3`, `lun 9/3`, `9 mar`, `hoy` (`plan-core/dates.ts`).
+- **Cambios de comportamiento:** Intro termina la celda y baja (antes, sin editar, abría la celda: ahora F2); un nombre
+  de recurso desconocido ya no se rechaza; las tareas nuevas son «1d?»; el aviso de proyecto vacío se sustituye por la
+  fila en blanco.
+
+Fallos anteriores encontrados y corregidos al probar:
+
+- **Alt+Mayús+flechas** (sangrar y mover) nunca funcionó, tampoco en Forms (mover pregunta) ni en Notes (mover
+  párrafo): `core-ui` no reconocía `Up`, `Down`, `Left` y `Right`.
+- La grabadora de macros no escribía los campos de las tareas añadidas de golpe, y ponía los recursos nuevos después
+  de las tareas que los usaban.
+- **XML hacia Project:** sin `ProjectExternallyEdited`, Project dejaba en 0 la duración de las tareas sin sucesora; el
+  retraso en porcentaje iba multiplicado por 10 (y se leía dividido por 10). Comprobado en los dos sentidos.
+
+Pruebas: 17 nuevas en `plan-core`, 1 en `core-ui`, 18 en la aplicación y `scripts/e2e-plan-entry.mjs` (15), con las
+capturas revisadas. No probado en la aplicación de escritorio.
