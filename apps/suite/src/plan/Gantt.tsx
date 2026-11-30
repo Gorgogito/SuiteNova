@@ -320,7 +320,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     return ((clientX - svg.getBoundingClientRect().left) / ppd + lo) * 1440;
   };
   const stepMin = ctl.scale === 'hour' ? 30 : 1440;
-  const calOf = (s: ScheduledTask) => (project.tasks[s.index]!.elapsed && !s.summary ? sched!.calendars.elapsed : sched!.calendars.get(s.calendar));
+  // (the working time the scheduler used for the task, shared with its people when the project asks for it)
+  const calOf = (s: ScheduledTask) => (s.summary ? sched!.calendars.get(s.calendar) : sched!.taskCalendars[s.index]!);
 
   const onBarDown = (e: React.PointerEvent, b: Geom, kind: BarGrip) => {
     if (e.button !== 0) return;

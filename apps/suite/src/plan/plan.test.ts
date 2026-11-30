@@ -16,6 +16,7 @@ function setup() {
     openFind: () => undefined,
     fitColumn: () => undefined,
     zoomChart: () => undefined,
+    timelineImage: () => undefined,
     newWindow: () => undefined,
     open: async () => undefined,
     save: async () => undefined,

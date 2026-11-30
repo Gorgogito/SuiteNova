@@ -9,6 +9,8 @@ export interface PlanUI {
   ctl: PlanCtl;
   openDialog(kind: PlanDialog): void;
   openFind(replace: boolean): void;
+  /** Take the picture of the timeline to the clipboard or to a file. */
+  timelineImage(kind: 'copy' | 'save'): void;
   /** Zoom the chart in or out, or to what is given. */
   zoomChart(what: 'in' | 'out' | 'project' | 'selection'): void;
   /** Give a column the width of what is in it. */
@@ -41,6 +43,9 @@ export const SCALES: [Scale, string][] = [
 ];
 export const VIEWS: [PlanView, string, string][] = [
   ['gantt', 'Diagrama de Gantt', 'chart'],
+  ['calendar', 'Calendario', 'calendar'],
+  ['timeline', 'Línea de tiempo', 'chart'],
+  ['teamPlanner', 'Organizador de equipo', 'table'],
   ['network', 'Diagrama de red (PERT)', 'link'],
   ['taskUsage', 'Uso de tareas', 'table'],
   ['resourceSheet', 'Hoja de recursos', 'table'],
@@ -115,8 +120,18 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   for (const [id, label] of [['none', 'Sin línea de progreso'], ['status', 'Línea de progreso a la fecha de estado'], ['today', 'Línea de progreso a hoy']] as const) {
     add({ id: `plan.gantt.progress.${id}`, label, icon: 'link', enabled: gantt, checked: () => (c.gantt.progressLine ?? 'none') === id, run: () => c.setGantt({ progressLine: id }) });
   }
-  add({ id: 'plan.zoom.in', label: 'Acercar el diagrama', icon: 'zoomIn', description: 'También con Ctrl y la rueda del ratón sobre el diagrama.', enabled: gantt, run: () => ui.zoomChart('in') });
-  add({ id: 'plan.zoom.out', label: 'Alejar el diagrama', icon: 'zoomOut', enabled: gantt, run: () => ui.zoomChart('out') });
+  const zoomable = () => gantt() || c.view === 'teamPlanner';
+  add({ id: 'plan.zoom.in', label: 'Acercar el diagrama', icon: 'zoomIn', description: 'También con Ctrl y la rueda del ratón sobre el diagrama.', enabled: zoomable, run: () => ui.zoomChart('in') });
+  add({ id: 'plan.zoom.out', label: 'Alejar el diagrama', icon: 'zoomOut', enabled: zoomable, run: () => ui.zoomChart('out') });
+
+  // ---- the window and the timeline
+  add({ id: 'plan.details', label: 'Vista dividida', icon: 'splitH', description: 'Muestra bajo la vista un formulario de la tarea seleccionada, con sus recursos y predecesoras.', checked: () => c.details, run: () => c.toggleDetails() });
+  add({ id: 'plan.inspector', label: 'Inspector de tarea', icon: 'info', description: 'Explica por qué la tarea empieza cuando empieza y qué problemas tiene.', checked: () => c.inspector, run: () => c.toggleInspector() });
+  add({ id: 'plan.timeline.add', label: 'Agregar a la línea de tiempo', icon: 'plus', description: 'Muestra las tareas seleccionadas como barras de la línea de tiempo.', enabled: sel, run: () => c.setTimeline('bar') });
+  add({ id: 'plan.timeline.callout', label: 'Mostrar como llamada', icon: 'link', description: 'Muestra las tareas seleccionadas en un cuadro sobre la línea de tiempo.', enabled: sel, run: () => c.setTimeline('callout') });
+  add({ id: 'plan.timeline.remove', label: 'Quitar de la línea de tiempo', icon: 'minus', enabled: () => c.selected.some((i) => !!c.project.tasks[i]?.timeline), run: () => c.setTimeline(undefined) });
+  add({ id: 'plan.timeline.copy', label: 'Copiar la línea de tiempo como imagen', icon: 'copy', enabled: () => c.view === 'timeline', run: () => ui.timelineImage('copy') });
+  add({ id: 'plan.timeline.save', label: 'Guardar la línea de tiempo como imagen…', icon: 'exportFile', enabled: () => c.view === 'timeline', run: () => ui.timelineImage('save') });
   add({ id: 'plan.zoom.project', label: 'Ver el proyecto entero', icon: 'fitWidth', enabled: () => gantt() && c.project.tasks.length > 0, run: () => ui.zoomChart('project') });
   add({ id: 'plan.zoom.selection', label: 'Ver las tareas seleccionadas', icon: 'search', enabled: () => gantt() && sel(), run: () => ui.zoomChart('selection') });
 

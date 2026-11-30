@@ -160,3 +160,23 @@ no se ha comparado en Project.
 
 Pruebas: 6 nuevas en `plan-core`, 16 en la aplicación y `scripts/e2e-plan-chart.mjs` (13), con las capturas
 revisadas. El aspecto **no se ha comparado con Project**. No probado en la aplicación de escritorio.
+
+### Fase 5 (hecha, 2026-11-29): vistas nuevas
+- **Calendario** (`CalendarView.tsx`): mes con las tareas como barras; arrastrar o flechas las mueven por días.
+- **Línea de tiempo** (`Timeline.tsx`): barras, llamadas e hitos elegidos tarea a tarea (`Task.timeline`); copiar y
+  guardar como PNG.
+- **Organizador de equipo** (`TeamPlanner.tsx`): una fila por persona y las sin asignar; arrastrar reasigna o mueve.
+- **Vista dividida** (`TaskDetails.tsx`): formulario de la tarea activa bajo cualquier vista salvo Informes.
+- **Inspector de tarea** (`Inspector.tsx`, `plan-core/inspect.ts`): qué decide el comienzo, problemas y acciones que
+  los resuelven. `Schedule.taskCalendars` da el calendario con el que se ha programado cada tarea.
+- `plan/layout.ts`: carriles, semanas del mes y barras por semana, sin interfaz.
+
+Corregido al probar: los grupos nuevos, puestos delante, plegaban «Escala de tiempo», «Datos» y «Mostrar» de la pestaña
+Vista; ahora van detrás de los de siempre.
+
+Pruebas: 9 nuevas en `plan-core`, 10 en la aplicación y `scripts/e2e-plan-views.mjs` (14), con las capturas revisadas.
+Las vistas **no se han comparado con Project**. No probado en la aplicación de escritorio.
+
+**Sin explicar:** con aquella primera cinta, `e2e-plan.mjs` cerró tres veces la página de Edge sin ventana («Page
+crashed»), en puntos distintos. No se encontró la causa (memoria normal, sin errores en el registro del navegador y no
+se repitió en las pasadas instrumentadas). Con la cinta definitiva pasó entero las cinco veces seguidas que se ejecutó.

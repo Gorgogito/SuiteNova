@@ -123,6 +123,8 @@ export interface Task {
   levelDelay?: number;
   notes: string;
   custom: Record<string, CustomValue>;
+  /** Shown on the timeline view: as a bar on the line, or as a callout above it. */
+  timeline?: 'bar' | 'callout';
   /** Colour of its bar and style of its text, when they are not the usual ones. */
   format?: TaskFormat;
   /** This summary task stands for another project that was inserted here. */

@@ -73,6 +73,8 @@ export interface Schedule {
   overallocations: Overallocation[];
   warnings: string[];
   calendars: CalendarSet;
+  /** The working time of each task (its own calendar, shared with its resources when the project asks for it). */
+  taskCalendars: Cal[];
 }
 
 export type { Overallocation };
@@ -469,6 +471,7 @@ export function schedule(p: Project): Schedule {
     overallocations: [],
     warnings,
     calendars,
+    taskCalendars: cal,
   };
   result.overallocations = overallocationsOf(p, result);
   return result;

@@ -19,7 +19,7 @@ function literals(file: string): string[] {
 describe('Nova Plan English texts', () => {
   it('translates every literal passed to t()', () => {
     const dir = __dirname;
-    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp|dlg-gantt|bars)\.tsx$|^(menu|find-host|spelling|ctl)\.ts$/.test(f));
+    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp|dlg-gantt|bars|CalendarView|TeamPlanner|Timeline|TaskDetails|Inspector)\.tsx$|^(menu|find-host|spelling|ctl)\.ts$/.test(f));
     const seen = new Set<string>(['Material', 'Total']); // the same word in both languages
     const prev = getLocale();
     setLocale('en');

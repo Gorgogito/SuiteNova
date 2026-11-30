@@ -1,7 +1,7 @@
 import {
   addTask, assignResource, deleteTasks, fieldContext, filteredRows, formatDate, groupTasks, insertProject, linkTasks, moveBranch, newProject, nowIn, schedule, setBaseline, shiftOutline, splitTask, subtreeEnd, unlinkTasks, updateTask, wouldCycle,
   branchIds, copyTasks, formatTable, freshTask, insertTask, moveTasks, parentsOf, parseTable, pasteTasks, readTaskClip, writeTaskClip, type TableLayout,
-  sanitizeFormat, sanitizeGantt, textStyleOf, type GanttSettings, type TaskFormat, type TextStyle, type TimeTier,
+  newAssignment, setAssignments, sanitizeFormat, sanitizeGantt, textStyleOf, type GanttSettings, type TaskFormat, type TextStyle, type TimeTier,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
@@ -16,7 +16,7 @@ import { PlanRuntime } from './macros';
 import { recordChange } from './recorder';
 
 export type Scale = 'hour' | 'day' | 'week' | 'month';
-export type PlanView = 'gantt' | 'network' | 'taskUsage' | 'resourceSheet' | 'resourceUsage' | 'resourceGraph' | 'reports';
+export type PlanView = 'gantt' | 'calendar' | 'timeline' | 'teamPlanner' | 'network' | 'taskUsage' | 'resourceSheet' | 'resourceUsage' | 'resourceGraph' | 'reports';
 export type Column = string;
 
 /** Pixels per calendar day for each timeline scale. */
@@ -38,6 +38,12 @@ export interface Copied {
 
 export const MIN_COLUMN = 24;
 export const MAX_COLUMN = 1200;
+
+/** The project with a task made to start at `start`: its dates when it is manual, "not before" otherwise. */
+function startingAt(p: Project, i: number, start: Time, length: number): Project {
+  const task = p.tasks[i]!;
+  return task.manual ? updateTask(p, task.id, { manualStart: start, manualFinish: start + length }) : updateTask(p, task.id, { constraint: { type: 'snet', date: start } });
+}
 
 const sameText = (a: string, b: string) => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
 
@@ -71,6 +77,12 @@ export class PlanCtl {
   /** Widths of the columns that were resized, and the width of the table beside the chart (null = all of it). */
   widths: Record<string, number> = {};
   split: number | null = null;
+  /** The month of the calendar view (its first day); null = the one the project starts in. */
+  calendarMonth: Day | null = null;
+  calendarSummaries = false;
+  /** The form of the selected task under the view, and the inspector beside it. */
+  details = false;
+  inspector = false;
   /** How the Gantt chart looks. */
   gantt: GanttSettings = {};
   /** Pixels per day chosen by zooming; null = the width of the scale. */
@@ -258,6 +270,7 @@ export class PlanCtl {
     this.split = layout?.split ?? null;
     this.gantt = layout?.gantt ?? {};
     this.dayWidth = null;
+    this.calendarMonth = null;
     this.foundResource = null;
     applyOpenPolicy(this, this.macros, path);
     this.project = p;
@@ -943,11 +956,78 @@ export class PlanCtl {
 
   /** Drag the bar to start at `time`: a "start no earlier than" constraint (the dates themselves for a manual task). */
   previewMove(index: number, time: Time): void {
-    const t = this.project.tasks[index];
-    const st = this.sched?.tasks[index];
-    if (!t || !st) return;
-    this.preview = t.manual ? updateTask(this.project, t.id, { manualStart: time, manualFinish: time + (st.finish - st.start) }) : updateTask(this.project, t.id, { constraint: { type: 'snet', date: time } });
+    // measured against the project as it is, not against an earlier step of the same drag
+    const st = this.preview ? schedule(this.project).tasks[index] : this.sched?.tasks[index];
+    if (!this.project.tasks[index] || !st) return;
+    this.preview = startingAt(this.project, index, time, st.finish - st.start);
     this.touch();
+  }
+
+  // ---------- the other views ----------
+
+  setCalendarMonth(month: Day | null): void {
+    this.calendarMonth = month;
+    this.touch();
+  }
+  setCalendarSummaries(on: boolean): void {
+    this.calendarSummaries = on;
+    this.touch();
+  }
+  toggleDetails(): void {
+    this.details = !this.details;
+    this.touch();
+  }
+  toggleInspector(): void {
+    this.inspector = !this.inspector;
+    this.touch();
+  }
+  /** Move a task a number of days (the calendar view). */
+  moveTask(i: number, days: number): void {
+    const st = this.sched?.tasks[i];
+    if (!st || st.summary || !days) return;
+    this.commit(startingAt(this.project, i, st.start + days * 1440, st.finish - st.start));
+  }
+  /**
+   * The team planner: take a task from one person (null = nobody) and give it to another, and move it a number of days,
+   * as one step.
+   */
+  plannerMove(i: number, from: string | null, to: string | null, days: number): void {
+    const task = this.project.tasks[i];
+    const st = this.sched?.tasks[i];
+    if (!task || !st || st.summary) return;
+    let next = this.project;
+    if (from !== to) {
+      const left = task.assignments.find((a) => a.resource === from);
+      const list = task.assignments.filter((a) => a.resource !== from);
+      // dropped on someone who already works on it, it only leaves the other
+      if (to && !list.some((a) => a.resource === to)) list.push(newAssignment(to, left?.units ?? 1));
+      next = setAssignments(next, task.id, list);
+    }
+    if (days) next = startingAt(next, i, st.start + days * 1440, st.finish - st.start);
+    this.commit(next);
+    this.select(i);
+  }
+  /** Show the selected tasks on the timeline (as bars or callouts), or take them off (undefined). */
+  setTimeline(mode: 'bar' | 'callout' | undefined): void {
+    const rows = new Set(this.selected);
+    let changed = false;
+    const tasks = this.project.tasks.map((task, i) => {
+      if (!rows.has(i) || task.timeline === mode) return task;
+      changed = true;
+      const next = { ...task, timeline: mode };
+      if (!mode) delete next.timeline;
+      return next;
+    });
+    if (changed) this.commit({ ...this.project, tasks });
+  }
+  /** Put the top summaries and the milestones on the timeline (every task of a short project that has neither). */
+  addOverviewToTimeline(): void {
+    const s = this.sched;
+    if (!s) return;
+    let wanted = s.tasks.flatMap((x, i) => ((x.summary && x.outline === 1) || x.milestone ? [i] : []));
+    if (!wanted.length) wanted = s.tasks.slice(0, 12).map((_, i) => i);
+    const rows = new Set(wanted);
+    this.commit({ ...this.project, tasks: this.project.tasks.map((task, i) => (rows.has(i) ? { ...task, timeline: task.timeline ?? 'bar' } : task)) });
   }
   previewDuration(index: number, minutes: number): void {
     const t = this.project.tasks[index];

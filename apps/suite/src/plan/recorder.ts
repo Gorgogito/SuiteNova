@@ -64,6 +64,7 @@ const LABELS: Record<string, string> = {
   subproject: 'subproyectos',
   fixedCostAccrual: 'acumulación del costo fijo',
   format: 'formato de las tareas',
+  timeline: 'línea de tiempo',
 };
 const label = (k: string) => LABELS[k] ?? k;
 

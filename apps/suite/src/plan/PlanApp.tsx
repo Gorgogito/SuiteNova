@@ -28,6 +28,11 @@ import { planFindHost } from './find-host';
 import { fittedWidth, screenMeasure } from './fit';
 import { headerMenu, taskMenu } from './menu';
 import { GanttDialog } from './dlg-gantt';
+import { CalendarView } from './CalendarView';
+import { Inspector } from './Inspector';
+import { TaskDetails } from './TaskDetails';
+import { TeamPlanner } from './TeamPlanner';
+import { TimelineView, timelinePng } from './Timeline';
 import { correct, misspelled } from './spelling';
 import { planTabs } from './ribbonDef';
 import './plan.css';
@@ -235,8 +240,22 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       openDialog: (k) => setDialog(k),
       openFind: (replace) => setFinding(replace ? 'replace' : 'find'),
       fitColumn: (id) => ctl.setWidth(id, fittedWidth(ctl, id, screenMeasure(), t)),
+      timelineImage: (kind) => {
+        const failed = (e: unknown) => window.alert(t('No se pudo crear la imagen: {error}', { error: (e as Error).message }));
+        if (kind === 'copy') {
+          if (!navigator.clipboard?.write) return failed(new Error(t('El sistema no permite copiar imágenes desde aquí: guárdala como imagen.')));
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': timelinePng() })]).then(() => ctl.say('La imagen se copió al portapapeles.'), failed);
+          return;
+        }
+        timelinePng()
+          .then(async (png) => saveBytes(`${safeName(ctl.project.name)} - ${t('Línea de tiempo')}.png`, new Uint8Array(await png.arrayBuffer()), [{ name: 'PNG', extensions: ['png'] }]))
+          .catch(failed);
+      },
       zoomChart: (what) => {
-        if (what === 'in' || what === 'out') return gantt.current?.zoomBy(what === 'in' ? 1.35 : 1 / 1.35);
+        if (what === 'in' || what === 'out') {
+          const factor = what === 'in' ? 1.35 : 1 / 1.35;
+          return ctl.view === 'gantt' ? gantt.current?.zoomBy(factor) : ctl.zoomChart(factor);
+        }
         const s = ctl.sched;
         if (!s) return;
         const picked = what === 'selection' ? ctl.selected.flatMap((i) => s.tasks[i] ?? []) : s.tasks;
@@ -481,6 +500,11 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
           </div>
         )}
         {finding && (ctl.view === 'gantt' || ctl.view === 'resourceSheet') && <FindPanel key={`${finding}-${ctl.view}`} className="pl-findbar" host={findHost} replace={finding === 'replace'} onClose={closeFind} />}
+        <div className="pl-main">
+        <div className="pl-col">
+        {ctl.view === 'calendar' && <CalendarView ctl={ctl} onOpen={() => setDialog('task')} />}
+        {ctl.view === 'timeline' && <TimelineView ctl={ctl} onOpen={() => setDialog('task')} />}
+        {ctl.view === 'teamPlanner' && <TeamPlanner ctl={ctl} zoom={zoom} onOpen={() => setDialog('task')} />}
         {ctl.view === 'gantt' && (
           <Gantt
             ref={gantt}
@@ -496,6 +520,10 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.view === 'resourceSheet' && <ResourceSheet ctl={ctl} />}
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
         {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
+        {ctl.details && ctl.view !== 'reports' && <TaskDetails ctl={ctl} />}
+        </div>
+        {ctl.inspector && <Inspector ctl={ctl} onLevel={() => setDialog('level')} onClose={() => ctl.toggleInspector()} />}
+        </div>
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {(dialog === 'barStyles' || dialog === 'textStyles' || dialog === 'grid' || dialog === 'timescale' || dialog === 'taskFormat') && <GanttDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {dialog === 'spelling' && (

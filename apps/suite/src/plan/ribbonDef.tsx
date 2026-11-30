@@ -213,7 +213,7 @@ export function planTabs(): RibbonTab[] {
 
   // the shared view tab, with the planner's own options in front
   const view = viewTab();
-  const views: RibbonItem[] = VIEWS.map(([v], i) => ({ kind: 'button' as const, command: `plan.view.${v}`, size: 'small' as const, keytip: ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7'][i]! }));
+  const views: RibbonItem[] = VIEWS.map(([v], i) => ({ kind: 'button' as const, command: `plan.view.${v}`, size: 'small' as const, keytip: ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'VX'][i]! }));
   view.groups.unshift(
     { id: 'planviews', label: 'Vistas', icon: 'chart', items: views },
     {
@@ -258,6 +258,27 @@ export function planTabs(): RibbonTab[] {
       items: [
         { kind: 'button', command: 'plan.expandAll', size: 'small', keytip: 'XA' },
         { kind: 'button', command: 'plan.collapseAll', size: 'small', keytip: 'XC' },
+      ],
+    },
+    {
+      id: 'window',
+      label: 'Ventana',
+      icon: 'splitH',
+      items: [
+        { kind: 'button', command: 'plan.details', size: 'small', keytip: 'VD' },
+        { kind: 'button', command: 'plan.inspector', size: 'small', keytip: 'VI' },
+      ],
+    },
+    {
+      id: 'timelinegroup',
+      label: 'Línea de tiempo',
+      icon: 'chart',
+      items: [
+        { kind: 'button', command: 'plan.timeline.add', size: 'small', keytip: 'NA' },
+        { kind: 'button', command: 'plan.timeline.callout', size: 'small', keytip: 'NL' },
+        { kind: 'button', command: 'plan.timeline.remove', size: 'small', keytip: 'NQ' },
+        { kind: 'button', command: 'plan.timeline.copy', size: 'small', keytip: 'NC' },
+        { kind: 'button', command: 'plan.timeline.save', size: 'small', keytip: 'NG' },
       ],
     },
   );
