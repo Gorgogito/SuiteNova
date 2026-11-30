@@ -260,3 +260,20 @@ impresora.
 Pruebas: 743 en la aplicación y 180 en `plan-core`; los nueve guiones de Plan en Edge (148 comprobaciones), los
 generales de la aplicación y los de la aplicación compilada (Plan 7, ventana 18, Diagram 6, Forms 10), con capturas
 revisadas. **Sin comprobar con Project** (su automatización sigue sin arrancar) ni con una impresora.
+
+### Comprobación con Project tras el cierre (2026-11-30)
+
+Con Project abierto una vez a mano, su automatización volvió a responder (16.0.20726).
+
+- **Fallo encontrado y corregido:** el XML marcaba como proyecto insertado cualquier subproyecto; al abrirlo, Project
+  pedía el archivo `.novaplan` y se quedaba esperando. Ahora solo se marca un `.mpp`.
+- **Fase 7:** de los archivos escritos antes y después de sus cambios, Project lee lo mismo.
+- **Plantillas:** las seis dan en Project las mismas fechas, duraciones, trabajo, costos y asignaciones.
+- **Corregido después:** una tarea con calendario propio podía empezar más tarde en Project, que le exigía además los
+  calendarios de sus recursos. Ahora lleva `IgnoreResourceCalendar` (salvo con la opción de esperar a los recursos);
+  comprobado en Project y contra el esquema. Los instaladores 0.0.18 se regeneraron.
+- **Diferencias que quedan** (anteriores a la fase 7), aisladas quitando una característica cada vez: importe de recurso
+  de costo (ya conocido), calendarios de recursos (también con la opción, en una tarea), contorno sobre calendario
+  propio, y avance en un proyecto programado desde el fin.
+
+No comprobado: campos personalizados extendidos, informes ni cuadros de Project.

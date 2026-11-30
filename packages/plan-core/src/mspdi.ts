@@ -2,7 +2,7 @@ import { XMLBuilder, XMLParser } from 'fast-xml-parser';
 import { CalendarSet, normalizePeriods } from './calendar';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOfTime, isoOfTime, newAssignment, newId, newProject, newResource, newTask, standardCalendar, timeOf, timeOfIso,
-  type Accrual, type CalendarDef, type ConstraintType, type Contour, type CustomFieldDef, type CustomFieldType, type LinkType, type Project, type Resource, type TaskType, type Time, type WorkPeriod,
+  type Accrual, type CalendarDef, type ConstraintType, type Contour, type CustomFieldDef, type CustomFieldType, type LinkType, type Project, type Resource, type Task, type TaskType, type Time, type WorkPeriod,
 } from './model';
 import { contourAverage, derive } from './taskcalc';
 import { isEstimated } from './ops';
@@ -115,6 +115,15 @@ const EXT_KINDS: Record<string, { name: string; max: number; base: number }> = {
   duration: { name: 'Duration', max: 10, base: 188743776 },
 };
 const SPLITS_ALIAS = 'NovaPlan:divisiones';
+
+/**
+ * Project follows an inserted project by opening its file, and asks for it when it cannot: only a Project file is marked
+ * as one. Any other subproject (a .novaplan, an XML) travels as an ordinary summary task with its sub-tasks.
+ */
+function insertedProject(t: Task): { IsSubproject?: 1; SubprojectName?: string } {
+  const file = t.subproject?.path ?? t.subproject?.name;
+  return file && /\.mpp$/i.test(file) ? { IsSubproject: 1, SubprojectName: file } : {};
+}
 
 export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
   const s = schedule(p);
@@ -235,7 +244,7 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
         Milestone: st.milestone ? 1 : 0,
         Summary: st.summary ? 1 : 0,
         Critical: st.critical ? 1 : 0,
-        ...(t.subproject ? { IsSubproject: 1, SubprojectName: t.subproject.path ?? t.subproject.name } : {}),
+        ...insertedProject(t),
         FixedCost: money(t.fixedCost),
         FixedCostAccrual: ACCRUAL_OUT[t.fixedCostAccrual],
         PercentComplete: Math.round(st.percent),
@@ -254,6 +263,9 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
         ...(t.constraint.date !== null && t.constraint.type !== 'asap' && t.constraint.type !== 'alap' ? { ConstraintDate: isoOfTime(t.constraint.date) } : {}),
         ...(t.deadline !== null ? { Deadline: isoOfTime(t.deadline) } : {}),
         ...(t.levelDelay ? { LevelingDelay: t.levelDelay * 10, LevelingDelayFormat: 3 } : {}),
+        // a task with its own calendar follows it alone, unless the project waits for the calendars of the resources:
+        // Project would otherwise ask for both to be working
+        ...(t.calendar && !st.summary && !p.resourceCalendars ? { IgnoreResourceCalendar: 1 } : {}),
         ...(t.notes ? { Notes: t.notes } : {}),
         ...(t.links.length
           ? {

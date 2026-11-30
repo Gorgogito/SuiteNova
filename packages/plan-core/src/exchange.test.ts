@@ -143,6 +143,35 @@ describe('the XML for Project and the schema of Microsoft', () => {
     expect([back.type, back.rate, back.rates?.[0]?.rate]).toEqual(['material', 8, 9]);
   });
 
+  it('marks as inserted only a project that Project can open', () => {
+    const p = sample();
+    const withFile = (path: string | null, name = 'Otro') => exportMspdi(updateTask(p, p.tasks[0]!.id, { subproject: { name, path } }));
+    for (const xml of [withFile('C:\\x\\otro.novaplan'), withFile('C:\\x\\otro.xml'), withFile(null)]) {
+      expect(xml).not.toContain('IsSubproject');
+      expect(xml).not.toContain('SubprojectName');
+      expect(importMspdi(xml).project.tasks.map((x) => x.name)).toEqual(p.tasks.map((x) => x.name));
+    }
+    // one that came from Project keeps its mark both ways
+    expect(withFile('C:\\obra\\Cimientos.MPP')).toContain('<SubprojectName>C:\\obra\\Cimientos.MPP</SubprojectName>');
+    const back = importMspdi(withFile(null, 'D:\\obra\\a.mpp')).project;
+    expect(back.tasks[0]!.subproject?.name).toBe('D:\\obra\\a.mpp');
+    expect(exportMspdi(back)).toContain('<IsSubproject>1</IsSubproject>');
+  });
+
+  it('tells Project that a task with its own calendar leaves those of its resources aside', () => {
+    const p = sample();
+    const night = { ...p.calendars[0]!, id: 'night', name: 'Noche' };
+    const own = updateTask({ ...p, calendars: [...p.calendars, night] }, p.tasks[2]!.id, { calendar: 'night', notes: 'n' });
+    const taskOf = (xml: string, name: string) => xml.slice(xml.indexOf(`<Name>${name}</Name>`, xml.indexOf('<Tasks>')), xml.indexOf('</Task>', xml.indexOf(`<Name>${name}</Name>`, xml.indexOf('<Tasks>'))));
+    const xml = exportMspdi(own);
+    expect(taskOf(xml, 'Larga')).toContain('<IgnoreResourceCalendar>1</IgnoreResourceCalendar>');
+    inOrder(xml, '<Name>Larga</Name>', ['CalendarUID', 'IgnoreResourceCalendar', 'Notes']);
+    // only that task: one without a calendar of its own follows its resources in Project
+    expect(xml.split('<IgnoreResourceCalendar>')).toHaveLength(2);
+    // a project that waits for its resources says nothing
+    expect(exportMspdi({ ...own, resourceCalendars: true })).not.toContain('IgnoreResourceCalendar');
+  });
+
   it('gives a currency code for the usual symbols and none in particular for the others', () => {
     expect(['€', '$', 'S/', '£', 'MXN', 'pesos'].map(currencyCode)).toEqual(['EUR', 'USD', 'PEN', 'GBP', 'MXN', 'XXX']);
   });
