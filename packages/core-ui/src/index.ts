@@ -4,7 +4,7 @@ export { CommandRegistry, formatShortcut, isTypingTarget, matchesShortcut, norma
 export { useCommandState, useCore } from './context';
 export { coreCommands, SETTING_LOCALE, SETTING_RIBBON_COLLAPSED, SETTING_THEME } from './core-commands';
 export { Icon, registerIcon, type IconComponent } from './icons';
-export { getLocale, registerMessages, setLocale, t, useLocale, type Locale } from './i18n';
+export { getLocale, registerMessages, setLocale, setMessageScope, t, useLocale, type Locale } from './i18n';
 export { assignKeytips, typeKeytip, type KeytipState } from './keytips';
 export {
   layoutGroup,

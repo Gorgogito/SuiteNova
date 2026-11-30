@@ -10,6 +10,8 @@ if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--disable-gpu'] });
 const ctx = await browser.newContext({ viewport: { width: 1900, height: 900 } });
+// the templates a new window of Plan offers would cover the table
+await ctx.addInitScript(() => localStorage.setItem('nova.plan.welcome', 'off'));
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new globalThis.URL(URL).origin });
 const errors = [];
 const watch = (p) => {

@@ -17,6 +17,7 @@ function setup() {
     fitColumn: () => undefined,
     zoomChart: () => undefined,
     timelineImage: () => undefined,
+    fromProject: () => undefined,
     newWindow: () => undefined,
     open: async () => undefined,
     save: async () => undefined,

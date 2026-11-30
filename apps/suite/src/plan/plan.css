@@ -51,7 +51,10 @@
 .pl-split:hover,
 .pl-split:focus-visible {
   border-right-color: var(--colorBrandStroke1);
-  outline: none;
+}
+.pl-split:focus-visible {
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: -2px;
 }
 .pl-hscroll {
   position: sticky;
@@ -94,7 +97,17 @@
   height: 2px;
 }
 .pl-table:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--colorBrandStroke1);
+  outline: none;
+}
+/* over the rows and the header, which would hide a ring drawn on the table itself */
+.pl-table:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: -2px;
+  pointer-events: none;
 }
 .pl-thead {
   position: sticky;
@@ -810,7 +823,7 @@ td.is-over {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
-.pl-calbar {
+.pl-dlgbar {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -1355,7 +1368,7 @@ tr.is-found td {
   gap: 2px;
 }
 .pl-pageopts .pl-tab {
-  padding: 3px 7px;
+  padding: 3px 5px;
   font-size: 12px;
 }
 .pl-mapping {
@@ -1427,4 +1440,113 @@ tr.is-found td {
 .pl-hint {
   color: var(--colorNeutralForeground3);
   margin: 4px 0;
+}
+
+/* templates: the cards, the name and date, and the panel of a new window */
+.pl-templates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+.pl-templates button {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  padding: 8px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 6px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  cursor: pointer;
+}
+.pl-templates button:hover,
+.pl-templates button:focus-visible {
+  border-color: var(--colorBrandStroke1);
+}
+.pl-templates button[aria-pressed='true'] {
+  border-color: var(--colorBrandStroke1);
+  box-shadow: 0 0 0 1px var(--colorBrandStroke1);
+  background: var(--colorNeutralBackground1Selected);
+}
+.pl-templates svg {
+  width: 100%;
+  height: 84px;
+  background: #fff;
+  border: 1px solid var(--colorNeutralStroke3);
+}
+.pl-tpl-bar {
+  fill: #4472c4;
+}
+.pl-tpl-summary {
+  fill: #333;
+}
+.pl-tpl-line {
+  stroke: #e1e1e1;
+}
+.pl-templates span {
+  font-size: 12px;
+  color: var(--colorNeutralForeground3);
+}
+.pl-tpl-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+.pl-tpl-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1;
+}
+.pl-tpl-fields label {
+  display: grid;
+  gap: 4px;
+}
+.pl-tpl-fields label:first-child {
+  flex: 1;
+  min-width: 220px;
+}
+.pl-welcome {
+  position: absolute;
+  z-index: 20;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(820px, calc(100% - 32px));
+  max-height: calc(100% - 40px);
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+}
+.pl-welcome header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+}
+.pl-welcome > label {
+  font-size: 12px;
+}
+.pl-x {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
 }

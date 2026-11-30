@@ -1,4 +1,4 @@
-import { getLocale, setLocale, t } from '@suitenova/core-ui';
+import { getLocale, setLocale, setMessageScope, t } from '@suitenova/core-ui';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -19,10 +19,11 @@ function literals(file: string): string[] {
 describe('Nova Plan English texts', () => {
   it('translates every literal passed to t()', () => {
     const dir = __dirname;
-    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp|dlg-gantt|bars|CalendarView|TeamPlanner|Timeline|TaskDetails|Inspector|dlg-print|dlg-excel|dlg-report|dlg-program)\.tsx$|^(menu|find-host|spelling|ctl|legend|picture)\.ts$/.test(f));
+    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp|dlg-gantt|bars|CalendarView|TeamPlanner|Timeline|TaskDetails|Inspector|dlg-print|dlg-excel|dlg-report|dlg-program|dlg-templates)\.tsx$|^(menu|find-host|spelling|ctl|legend|picture)\.ts$/.test(f));
     const seen = new Set<string>(['Material', 'Total']); // the same word in both languages
     const prev = getLocale();
     setLocale('en');
+    setMessageScope('plan');
     try {
       const missing: string[] = [];
       for (const f of files)
@@ -34,6 +35,7 @@ describe('Nova Plan English texts', () => {
       expect(missing.sort()).toEqual([]);
     } finally {
       setLocale(prev);
+      setMessageScope(null);
     }
   });
 });

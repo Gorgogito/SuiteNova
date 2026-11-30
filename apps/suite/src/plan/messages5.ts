@@ -46,6 +46,7 @@ registerMessages('en', {
   '(todo el proyecto)': '(the whole project)',
   'Escribe las fechas como 14/03/2025.': 'Write the dates like 14/03/2025.',
   'La fecha final debe ser posterior a la inicial.': 'The end date must be after the start date.',
+  'Una hoja, al {percent} %.': 'One sheet, at {percent} %.',
   '{n} hojas ({across} de ancho × {down} de alto), al {percent} %.': '{n} sheets ({across} wide × {down} tall), at {percent} %.',
   'Vista previa': 'Preview',
   Restablecer: 'Reset',
@@ -144,4 +145,4 @@ registerMessages('en', {
   'Escribe el nombre del informe.': 'Write the name of the report.',
   'Añade al menos un elemento.': 'Add at least one element.',
   'Cada elemento necesita al menos un campo.': 'Each element needs at least one field.',
-});
+}, 'plan');

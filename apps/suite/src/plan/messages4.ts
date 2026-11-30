@@ -140,4 +140,4 @@ registerMessages('en', {
   'tablas de costos': 'cost rate tables',
   'disponibilidad de los recursos': 'resource availability',
   'horas extra, contornos y tablas de costos de las asignaciones': 'overtime, contours and cost rate tables of assignments',
-});
+}, 'plan');

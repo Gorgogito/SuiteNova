@@ -1,6 +1,6 @@
 # Nova Plan frente a Microsoft Project, segunda ronda
 
-**Estado: aprobado** (2026-11-29): las 8 fases en este orden, sin lectura de `.mpp`. Aún no se ha cambiado código.
+**Estado: aprobado** (2026-11-29): las 8 fases en este orden, sin lectura de `.mpp`. **Las 8 fases están hechas** (2026-11-30, versión 0.0.18); la bitácora está en la sección 6.
 
 ## 1. Cómo se comparó
 
@@ -240,3 +240,23 @@ actualizó y su automatización dejó de arrancar, así que los XML con estos ca
 Pruebas: 11 nuevas en `plan-core`, las de `excel.test.ts` y `print.test.ts` en la aplicación y
 `scripts/e2e-plan-exchange.mjs` (16), con las capturas revisadas. No probado en la aplicación de escritorio ni con una
 impresora.
+
+### Fase 8 (hecha, 2026-11-30): plantillas y cierre
+
+- **Proyectos de partida** (`templates.ts`): en blanco, plan sencillo, vivienda, software (con reunión semanal), evento
+  (programado desde su fecha), campaña y traslado. Se eligen en el ofrecimiento de una ventana nueva o en Archivo, con
+  nombre y fecha; si la ventana ya tiene algo, se abren en otra.
+- **Usar un proyecto como partida:** el plan de un archivo, llevado a otra fecha y sin lo que le pasó.
+- **Revisión final**, fallos corregidos:
+  - En inglés, «Duración» y «Fin» salían como «Time» y «End» (anterior a la ronda). Ahora cada programa puede tener sus
+    palabras (`setMessageScope` en `core-ui`); fuera de Plan no cambia nada.
+  - Los cuadros de calendarios, campos personalizados, filtros y agrupaciones se dibujaban con el estilo de las barras
+    del calendario (nombre de clase repetido desde la fase 5).
+  - La tabla y su divisor no mostraban bien el foco del teclado.
+  - «1 hojas» y una pestaña que saltaba de línea en Configurar página (visto en la aplicación compilada).
+  - `e2e-thesaurus.mjs` y `e2e-app-close.mjs` buscaban un botón quitado en la fase 2.
+- **Versión 0.0.18** e instaladores en `instaladores/` (no ejecutados).
+
+Pruebas: 743 en la aplicación y 180 en `plan-core`; los nueve guiones de Plan en Edge (148 comprobaciones), los
+generales de la aplicación y los de la aplicación compilada (Plan 7, ventana 18, Diagram 6, Forms 10), con capturas
+revisadas. **Sin comprobar con Project** (su automatización sigue sin arrancar) ni con una impresora.

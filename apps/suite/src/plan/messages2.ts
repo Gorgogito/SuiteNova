@@ -431,4 +431,4 @@ registerMessages('en', {
   '1 tarea': '1 task',
   '{n} tareas': '{n} tasks',
   'Recursos sobreasignados': 'Over-allocated resources',
-});
+}, 'plan');

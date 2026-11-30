@@ -291,4 +291,4 @@ registerMessages('en', {
   'Vínculo vivo': 'Live link',
   'El subproyecto se vuelve a leer cuando el archivo cambia (al abrir el proyecto y al volver a esta ventana).': 'The subproject is read again when the file changes (when the project opens and when you come back to this window).',
   'Subproyecto actualizado desde su archivo: {name}': 'Subproject updated from its file: {name}',
-});
+}, 'plan');

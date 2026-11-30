@@ -4,6 +4,7 @@ import './messages2';
 import './messages3';
 import './messages4';
 import './messages5';
+import './messages6';
 
 // Spanish literals are the source text; English is provided here. Missing entries fall back to Spanish.
 registerMessages('en', {
@@ -171,4 +172,4 @@ registerMessages('en', {
   'Editar la celda activa (Esc cancela)': 'Edit the active cell (Esc cancels)',
   'Vincular / desvincular tareas seleccionadas': 'Link / unlink selected tasks',
   'Sangrar, anular sangría y mover la tarea': 'Indent, outdent and move the task',
-});
+}, 'plan');

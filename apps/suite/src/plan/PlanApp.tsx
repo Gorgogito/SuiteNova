@@ -1,7 +1,7 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
-import { AppFrame, CommandRegistry, clampZoom, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
-import { reportById, exportCsv, exportMspdi, fingerprint, formatDate, formatDuration, importMspdi, liveSubprojects, parseProject, refreshSubproject, reportToCsv, reportToHtml, serializeProject, dayOfTime, nowIn, type PageSetup, type Project } from '@suitenova/plan-core';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppFrame, CommandRegistry, clampZoom, coreCommands, setMessageScope, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
+import { reportById, exportCsv, exportMspdi, fingerprint, formatDate, formatDuration, importMspdi, liveSubprojects, parseProject, refreshSubproject, reportToCsv, reportToHtml, serializeProject, dayOfTime, dayOfIso, isoOf, nowIn, projectTemplate, type Day, type PageSetup, type Project } from '@suitenova/plan-core';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { zoomCommands } from '../common';
 import { pickAndRead, readPath, saveBytes } from '../fileio';
 import type { ModuleInfo } from '../modules';
@@ -23,6 +23,7 @@ import { ganttPrintHtml, type PrintChart, type PrintInput, type PrintRow } from 
 import { ImportDialog, type ImportRequest } from './dlg-excel';
 import { PageSetupDialog, PictureDialog, type Capture, type PictureRequest, type Range } from './dlg-print';
 import { ReportDialog } from './dlg-report';
+import { StartingDialog, TemplatesDialog, Welcome, defaultDate, welcomeWanted, type StartingRequest } from './dlg-templates';
 import { exportProjectXlsx, readSource, reportWorkbook, type ImportMode, type ImportResult } from './excel';
 import { ganttLegend, lineInView } from './legend';
 import { svgToPng } from './picture';
@@ -137,6 +138,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   zoomRef.current = zoom;
   const [dialog, setDialog] = useState<PlanDialog | null>(null);
   const [importing, setImporting] = useState<ImportRequest | null>(null);
+  const [starting, setStarting] = useState<StartingRequest | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const gantt = useRef<GanttHandle>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -151,6 +153,11 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   /** Set while a button asks the system to copy: then the selection goes, whatever has the focus. */
   const asked = useRef(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  // in this window the words of a plan come first
+  useLayoutEffect(() => {
+    setMessageScope('plan');
+    return () => setMessageScope(null);
+  }, []);
   useLocale();
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
 
@@ -300,6 +307,21 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     () => ({
       ctl,
       openDialog: (k) => setDialog(k),
+      fromProject: async () => {
+        const f = await pickAndRead(OPEN_FILTERS).catch((e) => {
+          window.alert(String(e));
+          return null;
+        });
+        if (!f) return;
+        try {
+          const read = parseAny(f);
+          // what an XML of Project could not bring is said here too
+          if (read.xml && read.warnings.length) window.alert(t('El proyecto se importó, pero:') + '\n\n' + [...new Set(read.warnings)].slice(0, 12).join('\n'));
+          setStarting({ project: read.project, fileName: f.name });
+        } catch (e) {
+          window.alert(t('No se pudo abrir "{name}": {error}', { name: f.name, error: (e as Error).message }));
+        }
+      },
       openFind: (replace) => setFinding(replace ? 'replace' : 'find'),
       fitColumn: (id) => ctl.setWidth(id, fittedWidth(ctl, id, screenMeasure(), t)),
       timelineImage: (kind) => {
@@ -486,6 +508,34 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     };
   }, []);
 
+  /** A template takes this window while nothing is in it; otherwise it opens another. */
+  const createFrom = useCallback(
+    (id: string, date: Day, name: string) => {
+      const tpl = projectTemplate(id);
+      if (!tpl) return;
+      if (ctl.welcome || ctl.pristine) ctl.load(tpl.build({ date, name, say: t }), null, null);
+      else void openModuleWindow('plan', module.name, undefined, { template: id, date: isoOf(date), name });
+    },
+    [ctl, module.name],
+  );
+  /** A project made from another one replaces what is here. */
+  const startWith = (project: Project) => {
+    if (ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
+    setStarting(null);
+    ctl.load(project, null, null);
+  };
+
+  // a new window offers the templates, unless it was asked to open something
+  useEffect(() => {
+    const asked = new URLSearchParams(location.search);
+    const tpl = projectTemplate(asked.get('template') ?? '');
+    if (tpl) ctl.load(tpl.build({ date: dayOfIso(asked.get('date') ?? '') ?? defaultDate(tpl), name: asked.get('name') ?? '', say: t }), null, null);
+    else if (!asked.get('open') && welcomeWanted() && ctl.pristine) {
+      ctl.welcome = true;
+      ctl.touch();
+    }
+  }, [ctl]);
+
   useEffect(() => {
     const path = new URLSearchParams(location.search).get('open');
     if (!path || !isTauri()) return;
@@ -508,6 +558,8 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     const pages = backstageEntries(module.name).filter((e) => e.kind === 'page');
     return [
       { kind: 'command', command: 'plan.new' },
+      { kind: 'command', command: 'plan.template' },
+      { kind: 'command', command: 'plan.fromProject' },
       { kind: 'command', command: 'plan.open' },
       { kind: 'separator' },
       { kind: 'command', command: 'plan.save' },
@@ -595,6 +647,9 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.inspector && <Inspector ctl={ctl} onLevel={() => setDialog('level')} onClose={() => ctl.toggleInspector()} />}
         </div>
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+        {ctl.welcome && <Welcome onCreate={createFrom} onFromProject={() => void ui.fromProject()} onClose={() => ctl.closeWelcome()} />}
+        <TemplatesDialog open={dialog === 'templates'} onCreate={createFrom} onFromProject={() => void ui.fromProject()} onClose={closeDialog} />
+        <StartingDialog request={starting} onCreate={startWith} onClose={() => setStarting(null)} />
         {(dialog === 'barStyles' || dialog === 'textStyles' || dialog === 'grid' || dialog === 'timescale' || dialog === 'taskFormat') && <GanttDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {(dialog === 'recurring' || dialog === 'update' || dialog === 'resource') && <ProgramDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {dialog === 'pageSetup' && (

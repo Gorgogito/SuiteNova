@@ -3,11 +3,13 @@ import { BUILTIN_FILTERS, REPORTS, newResource } from '@suitenova/plan-core';
 import type { PlanCtl, PlanView, Scale } from './ctl';
 import { commitTyping } from './typing';
 
-export type PlanDialog = 'pageSetup' | 'picture' | 'reportNew' | 'reportEdit' | 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'recurring' | 'update' | 'resource';
+export type PlanDialog = 'templates' | 'pageSetup' | 'picture' | 'reportNew' | 'reportEdit' | 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'recurring' | 'update' | 'resource';
 
 export interface PlanUI {
   ctl: PlanCtl;
   openDialog(kind: PlanDialog): void;
+  /** Choose a project to start another one from. */
+  fromProject(): void;
   openFind(replace: boolean): void;
   /** Take the picture of the timeline to the clipboard or to a file. */
   timelineImage(kind: 'copy' | 'save'): void;
@@ -72,6 +74,8 @@ export function planCommands(ui: PlanUI): CommandDef[] {
 
   // ---- file
   add({ id: 'plan.new', label: 'Proyecto nuevo', icon: 'new', shortcut: 'Ctrl+N', run: () => ui.newWindow() });
+  add({ id: 'plan.template', label: 'Nuevo desde plantilla…', icon: 'new', description: 'Empieza con un proyecto de partida: obra, software, evento, campaña y más.', run: () => ui.openDialog('templates') });
+  add({ id: 'plan.fromProject', label: 'Usar un proyecto como partida…', icon: 'open', description: 'Toma el plan de otro proyecto y lo lleva a otra fecha, sin su avance ni sus líneas base.', run: () => ui.fromProject() });
   add({ id: 'plan.open', label: 'Abrir…', icon: 'open', shortcut: 'Ctrl+O', run: () => void ui.open() });
   add({ id: 'plan.save', label: 'Guardar', icon: 'save', shortcut: 'Ctrl+S', description: 'Guarda el proyecto como archivo de Nova Plan (.novaplan).', run: () => void ui.save(false) });
   add({ id: 'plan.saveAs', label: 'Guardar como…', icon: 'save', shortcut: 'Ctrl+Shift+S', run: () => void ui.save(true) });

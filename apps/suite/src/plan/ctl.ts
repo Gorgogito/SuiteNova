@@ -104,6 +104,17 @@ export class PlanCtl {
   /** Shown while a bar is being dragged; the real project changes once on release. */
   preview: Project | null = null;
   message = '';
+  /** The templates are offered over a new, empty window. */
+  welcome = false;
+  closeWelcome(): void {
+    if (!this.welcome) return;
+    this.welcome = false;
+    this.touch();
+  }
+  /** Nothing has been written, opened or saved here yet: a template can take this window. */
+  get pristine(): boolean {
+    return !this.dirty && !this.filePath && !this.fileName && !this.project.tasks.length && !this.project.resources.length && !this.macros.length;
+  }
   /** Draw every row and day (used to print); normally only the visible part is drawn. */
   fullRender = false;
   /** The macro modules of the project (Nova Basic with the objects of a project manager). */
@@ -209,6 +220,7 @@ export class PlanCtl {
   /** Replace the project, remembering the old one for undo. */
   commit(next: Project): void {
     if (next === this.project) return;
+    this.welcome = false;
     if (this.recording && !this.macroRt.running) recordChange(this.recording, this.project, next);
     this.past.push(this.project);
     if (this.past.length > MAX_UNDO) this.past.shift();
@@ -268,6 +280,7 @@ export class PlanCtl {
 
   load(loaded: Project, name: string | null, path: string | null): void {
     const { macros, layout, ...p } = loaded;
+    this.welcome = false;
     this.macros = macros ?? [];
     const columns = layout?.columns?.filter((id) => columnDef(p, id)) ?? [];
     this.columns = columns.length ? columns : [...DEFAULT_COLUMNS];

@@ -230,7 +230,7 @@ function PageSetupForm({ ctl, capture, report, onPrint, onClose }: { ctl: PlanCt
               </p>
             )}
             <p role="status" className="pl-hint">
-              {sheets ? t('{n} hojas ({across} de ancho × {down} de alto), al {percent} %.', { n: sheets.total, across: sheets.across, down: sheets.down, percent: sheets.percent }) : ''}
+              {!sheets ? '' : sheets.total === 1 ? t('Una hoja, al {percent} %.', { percent: sheets.percent }) : t('{n} hojas ({across} de ancho × {down} de alto), al {percent} %.', { n: sheets.total, across: sheets.across, down: sheets.down, percent: sheets.percent })}
             </p>
           </div>
           <iframe className="pl-preview" title={t('Vista previa')} sandbox="allow-same-origin" srcDoc={preview ?? ''} />

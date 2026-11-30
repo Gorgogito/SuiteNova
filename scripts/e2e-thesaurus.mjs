@@ -9,6 +9,8 @@ const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.in
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--disable-gpu'] });
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+// the templates a new window of Plan offers would cover the table
+await ctx.addInitScript(() => localStorage.setItem('nova.plan.welcome', 'off'));
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
@@ -327,7 +329,7 @@ await check('Forms: the long answer of the preview opens the thesaurus with Shif
 await check('Plan: the notes of a task (inside a dialog) open the thesaurus on top and insert into the field', async () => {
   await page.goto('http://localhost:1420/?app=plan', { waitUntil: 'networkidle' });
   await page.waitForSelector('.pl-app');
-  await page.getByRole('button', { name: 'Añadir la primera tarea' }).click();
+  await page.evaluate(() => window.__novaPlan.ctl.add({ name: 'Tarea', duration: 480 }));
   await page.getByRole('gridcell', { name: 'Nombre de la tarea, fila 1', exact: true }).click();
   await page.keyboard.press('Shift+F2');
   const main = page.getByRole('dialog').first();

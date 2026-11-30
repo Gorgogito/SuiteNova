@@ -135,7 +135,7 @@ for (const [scheme, canvas, ink] of [['dark', BLACK, WHITE], ['light', WHITE, BL
     assert.equal(await pixel(290, 3), canvas, 'encabezado');
     await shot(`hc-${kind}-calc`);
     await open('plan');
-    await page.getByRole('button', { name: 'Añadir la primera tarea', exact: true }).click();
+    await page.evaluate(() => window.__novaPlan.ctl.add({ name: 'Tarea', duration: 480 }));
     await settle(500);
     const head = await page.evaluate(() => {
       const rect = document.querySelector('.pl-app svg rect[class]');

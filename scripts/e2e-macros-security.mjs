@@ -9,6 +9,8 @@ const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.in
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--disable-gpu'] });
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 950 } });
+// the templates a new window of Plan offers would cover the table
+await ctx.addInitScript(() => localStorage.setItem('nova.plan.welcome', 'off'));
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));

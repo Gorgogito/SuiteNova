@@ -23,3 +23,4 @@ export * from './zone';
 export * from './reportExport';
 export * from './page';
 export * from './customReports';
+export * from './templates';

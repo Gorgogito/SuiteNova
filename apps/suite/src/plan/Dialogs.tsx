@@ -706,7 +706,7 @@ function CalendarsForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) 
   };
   return (
     <Shell title={t('Calendarios laborales')} onClose={onClose} actions={<OkCancel onClose={onClose} onOk={ok} />}>
-      <div className="pl-calbar">
+      <div className="pl-dlgbar">
         <label htmlFor="pl-cal-sel">{t('Calendario')}</label>
         <select id="pl-cal-sel" className="nv-select" value={cal.id} onChange={(e) => setSel(e.target.value)}>
           {cals.map((c) => (
@@ -1019,7 +1019,7 @@ function CustomFieldsForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void 
   const check = d?.formula ? checkFormula({ ...ctl.project, customFields: defs }, d.formula) : null;
   return (
     <Shell title={t('Campos personalizados')} onClose={onClose} actions={<OkCancel onClose={onClose} onOk={ok} />}>
-      <div className="pl-calbar">
+      <div className="pl-dlgbar">
         <label htmlFor="pl-cf-sel">{t('Campo')}</label>
         <select id="pl-cf-sel" className="nv-select" value={sel} onChange={(e) => setSel(e.target.value)}>
           {defs.length === 0 && <option value="">{t('(ninguno)')}</option>}
@@ -1150,7 +1150,7 @@ function FiltersForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
   };
   return (
     <Shell title={t('Filtros')} onClose={onClose} actions={<OkCancel onClose={onClose} onOk={ok} />}>
-      <div className="pl-calbar">
+      <div className="pl-dlgbar">
         <label htmlFor="pl-fl-sel">{t('Mostrar solo')}</label>
         <select id="pl-fl-sel" className="nv-select" value={sel} onChange={(e) => setSel(e.target.value)}>
           <optgroup label={t('Filtros predefinidos')}>
@@ -1268,7 +1268,7 @@ function GroupsForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
   };
   return (
     <Shell title={t('Agrupaciones')} onClose={onClose} actions={<OkCancel onClose={onClose} onOk={ok} />}>
-      <div className="pl-calbar">
+      <div className="pl-dlgbar">
         <label htmlFor="pl-gr-sel">{t('Agrupar por')}</label>
         <select id="pl-gr-sel" className="nv-select" value={sel} onChange={(e) => setSel(e.target.value)}>
           <option value="">{t('Sin agrupar')}</option>
