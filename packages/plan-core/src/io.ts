@@ -2,8 +2,7 @@ import { dayBasis } from './ops';
 import { validZone } from './zone';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOf, isoOfTime, newId, newProject, standardCalendar, timeOf,
-  type Accrual, type Assignment, type Baseline, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomValue, type FilterDef, type GroupDef, type Link, type LinkType, type Project, type Resource, type Task, type TaskType, type Time, type WorkPeriod,
-} from './model';
+  type Accrual, type Assignment, type Baseline, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomValue, type FilterDef, type GroupDef, type Link, type LinkType, type Project, type Resource, type Task, type TaskType, type Time, type WorkPeriod, type TableLayout } from './model';
 import { normalizePeriods } from './calendar';
 import { formatDuration, formatPredecessors } from './ops';
 import { durationLabel, schedule } from './schedule';
@@ -161,6 +160,17 @@ function migrateV1(raw: any): Project {
   return p;
 }
 
+function sanitizeLayout(raw: any): TableLayout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const out: TableLayout = {};
+  const columns = Array.isArray(raw.columns) ? [...new Set<string>(raw.columns.filter((c: unknown): c is string => typeof c === 'string' && !!c))] : [];
+  if (columns.length) out.columns = columns;
+  const widths = raw.widths && typeof raw.widths === 'object' ? Object.entries(raw.widths as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])) : [];
+  if (widths.length) out.widths = Object.fromEntries(widths.map(([k, v]) => [k, Math.max(24, Math.min(1200, Math.round(v)))]));
+  if (typeof raw.split === 'number' && Number.isFinite(raw.split) && raw.split > 0) out.split = Math.round(raw.split);
+  return Object.keys(out).length ? out : null;
+}
+
 export function parseProject(text: string): Project {
   let raw: any;
   try {
@@ -202,6 +212,7 @@ export function parseProject(text: string): Project {
     groups,
     view: { filter: typeof raw.view?.filter === 'string' ? raw.view.filter : null, group: typeof raw.view?.group === 'string' ? raw.view.group : null },
     currency: str(raw.currency, '€') || '€',
+    ...(sanitizeLayout(raw.layout) ? { layout: sanitizeLayout(raw.layout)! } : {}),
     ...(raw.resourceCalendars === true ? { resourceCalendars: true } : {}),
     ...(raw.taskCalendarDays === true ? { taskCalendarDays: true } : {}),
     ...(typeof raw.timeZone === 'string' && validZone(raw.timeZone) ? { timeZone: raw.timeZone } : {}),

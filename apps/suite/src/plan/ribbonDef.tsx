@@ -85,6 +85,15 @@ export function planTabs(): RibbonTab[] {
         ],
       },
       {
+        id: 'editing',
+        label: 'Edición',
+        icon: 'search',
+        items: [
+          { kind: 'button', command: 'plan.find', size: 'small', keytip: 'BU' },
+          { kind: 'button', command: 'plan.replace', size: 'small', keytip: 'RE' },
+        ],
+      },
+      {
         id: 'props',
         label: 'Propiedades',
         icon: 'info',
@@ -155,6 +164,7 @@ export function planTabs(): RibbonTab[] {
           { kind: 'button', command: 'plan.status', size: 'large', keytip: 'FE' },
         ],
       },
+      { id: 'review', label: 'Revisión', icon: 'checkSquare', items: [{ kind: 'button', command: 'plan.spelling', size: 'large', keytip: 'OR' }] },
       {
         id: 'sub',
         label: 'Subproyectos',
@@ -228,6 +238,8 @@ export function planTabs(): RibbonTab[] {
         },
         { kind: 'dropdown', id: 'groupMenu', label: 'Agrupar', icon: 'list', size: 'large', keytip: 'AG', entries: [cmd('plan.group.none'), cmd('plan.groups')] },
         { kind: 'button', command: 'plan.columns', size: 'large', keytip: 'KO' },
+        { kind: 'button', command: 'plan.column.fit', size: 'small', keytip: 'AJ' },
+        { kind: 'button', command: 'plan.column.hide', size: 'small', keytip: 'QC' },
       ],
     },
     {

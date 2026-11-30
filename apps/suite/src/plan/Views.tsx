@@ -4,7 +4,7 @@ import {
   bucketsOf, buildReport, dayBasis, dayOfTime, formatDuration, formatTime, formatValue, networkLayout, nowIn, resourceUsage, taskUsage, REPORTS, deleteResource,
   type ChartSpec, type Project, type Resource, type UsageSeries,
 } from '@suitenova/plan-core';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Chart } from './Chart';
 import type { PlanCtl } from './ctl';
 
@@ -222,6 +222,11 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
     update(id, { [key]: n / scale });
   };
   const custom = p.customFields.filter((c) => c.target === 'resource' && !c.formula);
+  // the resource a search stopped on is brought into view
+  const found = ctl.foundResource;
+  useEffect(() => {
+    if (found) document.querySelector(`tr[data-resource="${CSS.escape(found)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [found]);
   if (!p.resources.length)
     return (
       <div className="pl-view">
@@ -265,7 +270,7 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
             {p.resources.map((r) => {
               const mine = s?.assignments.filter((a) => a.resource === r.id) ?? [];
               return (
-                <tr key={r.id} className={over.has(r.id) ? 'is-over' : ''} data-resource={r.id}>
+                <tr key={r.id} className={`${over.has(r.id) ? 'is-over' : ''}${found === r.id ? ' is-found' : ''}`} data-resource={r.id}>
                   <td>{text(r, 'name', 'Nombre del recurso')}</td>
                   <td>
                     <select className="nv-select" aria-label={`${t('Tipo')}, ${r.name}`} value={r.type} onChange={(e) => update(r.id, { type: e.target.value as Resource['type'] })}>

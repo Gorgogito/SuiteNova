@@ -78,6 +78,38 @@ export function moveBranch(p: Project, i: number, dir: -1 | 1): { project: Proje
   return { project: withTasks(p, rest), index: at };
 }
 
+/**
+ * Move tasks (each with its branch) so that they come right before the task now at `before` (after the last one when it is
+ * past the end). They take the level of the place, keeping their depth among them. Moving them onto themselves does nothing.
+ */
+export function moveTasks(p: Project, ids: string[], before: number): { project: Project; index: number; count: number } {
+  const t = p.tasks;
+  const moving = new Set<number>();
+  t.forEach((x, i) => {
+    if (ids.includes(x.id)) for (let k = i; k < subtreeEnd(t, i); k++) moving.add(k);
+  });
+  const nothing = { project: p, index: Math.min(...moving, t.length), count: 0 };
+  // inside what is being moved there is no place to go (right before the first of them is where they already are)
+  if (!moving.size || moving.has(before)) return nothing;
+  const rest = t.filter((_, i) => !moving.has(i));
+  const at = t.slice(0, before).filter((_, i) => !moving.has(i)).length;
+  const next = rest[at];
+  let previous = at > 0 ? rest[at - 1]!.outline : 0;
+  // at the end there is no task to take the level from: the moved ones keep their own as far as they can
+  let shift = 0;
+  const block = [...moving]
+    .sort((a, b) => a - b)
+    .map((i) => {
+      const root = ![...Array(i).keys()].some((k) => moving.has(k) && subtreeEnd(t, k) > i);
+      if (root) shift = (next ? next.outline : Math.min(t[i]!.outline, previous + 1)) - t[i]!.outline;
+      previous = Math.max(1, Math.min(previous + 1, 9, t[i]!.outline + shift));
+      return previous === t[i]!.outline ? t[i]! : { ...t[i]!, outline: previous };
+    });
+  const tasks = [...rest.slice(0, at), ...block, ...rest.slice(at)];
+  if (tasks.every((x, i) => x === t[i])) return { project: p, index: at, count: block.length };
+  return { project: withTasks(p, tasks), index: at, count: block.length };
+}
+
 /** Delete tasks and their branches; links that pointed at them disappear. */
 export function deleteTasks(p: Project, ids: string[]): Project {
   const drop = new Set<string>();

@@ -11,7 +11,7 @@ import { closeThisWindow, isTauri, openModuleWindow } from '../platform';
 import { addRecent } from '../recents';
 import { planCommands, type PlanDialog, type PlanUI } from './commands';
 import { PlanCtl, fmtDate } from './ctl';
-import { cellText, columnDef } from './columns';
+import { cellText } from './columns';
 import { RecordMacroDialog, RecordingStatus } from '../macros/RecordDialogs';
 import { MacroEditorDialog, MacroListDialog, MacroSecurity } from './dlg-macros';
 import { BaselinesDialog, CalendarDialog, ColumnsDialog, CustomFieldsDialog, FiltersDialog, GroupsDialog, LevelDialog, ProjectDialog, SplitDialog, TaskDialog } from './Dialogs';
@@ -22,7 +22,12 @@ import './messages';
 import { ganttPrintHtml, type PrintChart, type PrintRow } from './print';
 import { hasTypedChange } from './typing';
 import { ContextMenu, type MenuAt } from '../mail/ContextMenu';
-import { taskMenu } from './menu';
+import { FindPanel } from '../find';
+import { PlacesSpellDialog } from '../spell/PlacesSpellDialog';
+import { planFindHost } from './find-host';
+import { fittedWidth, screenMeasure } from './fit';
+import { headerMenu, taskMenu } from './menu';
+import { correct, misspelled } from './spelling';
 import { planTabs } from './ribbonDef';
 import './plan.css';
 import { VERSION } from '../version';
@@ -48,6 +53,9 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+D', 'Rellenar hacia abajo'],
   ['Mayús+Espacio / Ctrl+A', 'Seleccionar la tarea entera / todas'],
   ['Mayús+F10', 'Menú de la tarea'],
+  ['Ctrl+F / Ctrl+H', 'Buscar / reemplazar'],
+  ['F7', 'Ortografía'],
+  ['Flechas en el divisor', 'Cambiar el ancho de la tabla'],
   ['Mayús+F2', 'Información de la tarea'],
   ['Ctrl+F2 / Ctrl+Mayús+F2', 'Vincular / desvincular tareas seleccionadas'],
   ['Alt+Mayús+flechas', 'Sangrar, anular sangría y mover la tarea'],
@@ -58,7 +66,7 @@ const SHORTCUTS: [string, string][] = [
 /** The sheets of the Gantt chart and its table, as they are on screen (columns, filter, groups and collapsed rows). */
 function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
   const ctx = ctl.ctx;
-  const columns = ctl.columns.map((id) => columnDef(ctl.project, id)).filter((c): c is NonNullable<typeof c> => !!c);
+  const columns = ctl.columnDefs();
   const rows: PrintRow[] = ctx
     ? ctl.display().map((row) => {
         if (row.kind === 'group') {
@@ -97,6 +105,14 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   const [saveFailed, setSaveFailed] = useState(false);
   const gantt = useRef<GanttHandle>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  /** The search bar: closed, or open to find or to replace. */
+  const [finding, setFinding] = useState<'find' | 'replace' | null>(null);
+  const findHost = useMemo(() => planFindHost(ctl), [ctl]);
+  const closeFind = () => {
+    findHost.clear();
+    setFinding(null);
+    document.querySelector<HTMLElement>('.pl-table')?.focus();
+  };
   /** Set while a button asks the system to copy: then the selection goes, whatever has the focus. */
   const asked = useRef(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -212,6 +228,8 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
     () => ({
       ctl,
       openDialog: (k) => setDialog(k),
+      openFind: (replace) => setFinding(replace ? 'replace' : 'find'),
+      fitColumn: (id) => ctl.setWidth(id, fittedWidth(ctl, id, screenMeasure(), t)),
       newWindow: () => void openModuleWindow('plan', module.name),
       open: async () => {
         if (ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
@@ -450,7 +468,16 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
             </button>
           </div>
         )}
-        {ctl.view === 'gantt' && <Gantt ref={gantt} ctl={ctl} zoom={zoom} onMenu={(x, y) => setMenu({ x, y, label: t('Tarea'), items: taskMenu(registry) })} />}
+        {finding && (ctl.view === 'gantt' || ctl.view === 'resourceSheet') && <FindPanel key={`${finding}-${ctl.view}`} className="pl-findbar" host={findHost} replace={finding === 'replace'} onClose={closeFind} />}
+        {ctl.view === 'gantt' && (
+          <Gantt
+            ref={gantt}
+            ctl={ctl}
+            zoom={zoom}
+            onMenu={(x, y) => setMenu({ x, y, label: t('Tarea'), items: taskMenu(registry) })}
+            onHeaderMenu={(column, x, y) => setMenu({ x, y, label: t('Columna'), items: headerMenu(ctl, column, ui, () => setDialog('columns')) })}
+          />
+        )}
         {ctl.view === 'network' && <NetworkView ctl={ctl} />}
         {ctl.view === 'taskUsage' && <UsageView ctl={ctl} mode="task" />}
         {ctl.view === 'resourceUsage' && <UsageView ctl={ctl} mode="resource" />}
@@ -458,6 +485,16 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
         {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+        {dialog === 'spelling' && (
+          <PlacesSpellDialog
+            id="pl-sp"
+            version={ctl.project}
+            find={(ctx) => misspelled(ctl.project, ctx)}
+            show={(m) => ctl.reveal(m.row, m.field)}
+            change={(places, text) => ctl.commit(correct(ctl.project, places, text))}
+            onClose={closeDialog}
+          />
+        )}
         {dialog === 'macros' && <MacroListDialog ctl={ctl} onClose={closeDialog} onEdit={() => setDialog('macroEditor')} />}
         {dialog === 'recordMacro' && <RecordMacroDialog taken={ctl.macroRt.procedures().map((p) => p.name)} onStart={(n, d) => ctl.startRecording(n, d)} onClose={closeDialog} />}
         {dialog === 'macroEditor' && <MacroEditorDialog ctl={ctl} onClose={closeDialog} />}

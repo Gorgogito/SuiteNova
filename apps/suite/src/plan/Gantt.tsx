@@ -2,8 +2,9 @@ import { t } from '@suitenova/core-ui';
 import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, isEstimated, nowIn, type Day, type Time } from '@suitenova/plan-core';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { cellText, columnDef, type ColumnDef } from './columns';
+import { cellText, type ColumnDef } from './columns';
 import { PX_PER_DAY, ROW_H, type Column, type PlanCtl } from './ctl';
+import { fittedWidth, screenMeasure } from './fit';
 import type { PrintChart } from './print';
 import { HEAD_H, timescale } from './timescale';
 
@@ -16,6 +17,8 @@ export interface GanttHandle {
 
 const OVERSCAN = 8;
 const ID_W = 36;
+/** The narrowest the table can be made beside the chart (besides the numbers). */
+const MIN_PANE = 90;
 
 type Gesture =
   | { kind: 'move'; index: number; x0: number; start: Time; moved: boolean }
@@ -33,7 +36,7 @@ interface Geom {
   x2: number;
 }
 
-export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMenu: (x: number, y: number) => void }>(function Gantt({ ctl, zoom, onMenu }, ref) {
+export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMenu: (x: number, y: number) => void; onHeaderMenu: (column: Column | null, x: number, y: number) => void }>(function Gantt({ ctl, zoom, onMenu, onHeaderMenu }, ref) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const scroller = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -66,8 +69,20 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   const ctx = ctl.ctx;
   const project = ctl.preview ?? ctl.project;
   const display = ctl.display();
-  const COLS = ctl.columns.map((id) => columnDef(project, id)).filter((c): c is ColumnDef => !!c);
+  const COLS = ctl.columnDefs();
   const TABLE_W = ID_W + COLS.reduce((a, c) => a + c.width, 0);
+  // the part of the table that shows beside the chart, and how far it is scrolled sideways
+  const minPane = Math.min(ID_W + MIN_PANE, TABLE_W);
+  const paneW = ctl.split === null ? TABLE_W : Math.max(minPane, Math.min(ctl.split, TABLE_W));
+  const [scrolled, setScrolled] = useState(0);
+  const tx = Math.max(0, Math.min(scrolled, TABLE_W - paneW));
+  const hbar = useRef<HTMLDivElement>(null);
+  /** Where a dragged column or dragged rows would land. */
+  const [columnDrop, setColumnDrop] = useState<number | null>(null);
+  const [rowDrop, setRowDrop] = useState<number | null>(null);
+  const columnDrag = useRef<{ id: Column; x0: number; to: number | null } | null>(null);
+  const sizing = useRef<{ x0: number; width: number } | null>(null);
+  const leftOf = (i: number) => ID_W + COLS.slice(0, i).reduce((a, c) => a + c.width, 0);
   const pos = new Map<number, number>();
   display.forEach((r, i) => {
     if (r.kind === 'task') pos.set(r.index, i);
@@ -104,7 +119,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   const winDisplay = display.slice(firstPos, lastPos);
   const winTasks = winDisplay.flatMap((r) => (r.kind === 'task' ? [r.index] : []));
   const winSet = new Set(winTasks);
-  const xFrom = full ? 0 : Math.max(0, view.left - TABLE_W - 200);
+  const xFrom = full ? 0 : Math.max(0, view.left - paneW - 200);
   const xTo = full ? width : view.left + view.w + 200;
   const dFrom = Math.max(lo, lo + Math.floor(xFrom / ppd) - 1);
   const dTo = Math.min(hi, lo + Math.ceil(xTo / ppd) + 1);
@@ -128,7 +143,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     },
     scrollToDay(day) {
       const el = scroller.current;
-      if (el) el.scrollLeft = Math.max(0, xd(day) - (el.clientWidth - TABLE_W) / 2);
+      if (el) el.scrollLeft = Math.max(0, xd(day) - (el.clientWidth - paneW) / 2);
     },
     scrollToSelection() {
       const el = scroller.current;
@@ -333,7 +348,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   const onGridKey = (ev: React.KeyboardEvent) => {
     const from = ev.target as HTMLElement;
     // a button of the table (to fold a summary) keeps Enter and the space bar; the rest still moves the cursor
-    if (edit || from.tagName === 'INPUT' || (from.tagName === 'BUTTON' && (ev.key === 'Enter' || ev.key === ' '))) return;
+    if (edit || from.tagName === 'INPUT' || from.getAttribute('role') === 'separator' || (from.tagName === 'BUTTON' && (ev.key === 'Enter' || ev.key === ' '))) return;
     const row = ctl.cursorRow;
     const col = ctl.cursor;
     const colIdx = COLS.findIndex((c) => c.id === col);
@@ -394,8 +409,44 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     ctl.selectCell(r, c, e.button === 0 ? modeOf(e) : 'one');
     if (e.button === 0) picking.current = 'cells';
   };
+  const dragRows = (r: number, y0: number) => {
+    const ids = ctl.selected.map((i) => ctl.project.tasks[i]!.id);
+    let at: number | null = null;
+    const move = (ev: MouseEvent) => {
+      const el = scroller.current;
+      const body = el?.querySelector('.pl-tbody')?.getBoundingClientRect();
+      if (!el || !body || (at === null && Math.abs(ev.clientY - y0) < 5)) return;
+      const box = el.getBoundingClientRect();
+      if (ev.clientY > box.bottom - ROW_H) el.scrollTop += ROW_H;
+      else if (ev.clientY < box.top + HEAD_H + ROW_H / 2) el.scrollTop -= ROW_H;
+      at = Math.max(0, Math.min(display.length, Math.round((ev.clientY - body.top) / ROW_H)));
+      setRowDrop(at);
+    };
+    const end = (apply: boolean) => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('keydown', key, true);
+      setRowDrop(null);
+      if (!apply) return;
+      // a click without a drag chooses just that task
+      if (at === null) return ctl.selectRow(r);
+      const row = display[at];
+      ctl.moveRows(ids, row && row.kind === 'task' ? row.index : ctl.project.tasks.length);
+    };
+    const up = () => end(true);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end(false);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('keydown', key, true);
+  };
   const pressRow = (e: React.MouseEvent, r: number) => {
     if (e.button === 2 && ctl.selected.includes(r) && ctl.wholeRows) return;
+    if (e.button === 0 && modeOf(e) === 'one' && ctl.selected.includes(r) && ctl.wholeRows && !ctl.grouped) return dragRows(r, e.clientY);
     ctl.selectRow(r, e.button === 0 ? modeOf(e) : 'one');
     if (e.button === 0) picking.current = 'rows';
   };
@@ -409,6 +460,113 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     e.preventDefault();
     onMenu(e.clientX, e.clientY);
   };
+
+  // the cell with the keyboard stays in the part of the table that shows
+  useEffect(() => {
+    const i = COLS.findIndex((c) => c.id === ctl.cursor);
+    if (i < 0 || paneW >= TABLE_W) return;
+    const left = leftOf(i);
+    const right = left + COLS[i]!.width;
+    if (left - tx < ID_W) setScrolled(left - ID_W);
+    else if (right - tx > paneW) setScrolled(Math.min(left - ID_W, right - paneW));
+  }, [ctl.cursorCol, ctl.cursorRow, paneW, edit?.col]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (hbar.current && Math.abs(hbar.current.scrollLeft - tx) >= 1) hbar.current.scrollLeft = tx;
+  });
+  useEffect(() => {
+    const el = scroller.current?.querySelector<HTMLElement>('.pl-table');
+    if (!el || paneW >= TABLE_W) return;
+    const wheel = (e: WheelEvent) => {
+      const dx = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+      if (!dx) return;
+      e.preventDefault();
+      setScrolled((v) => Math.max(0, Math.min(TABLE_W - paneW, v + dx)));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  });
+
+  const setPane = (w: number) => ctl.setSplit(w >= TABLE_W ? null : Math.max(minPane, w));
+  const fit = (id: Column) => ctl.setWidth(id, fittedWidth(ctl, id, screenMeasure(), t));
+  /** A handle that is dragged sideways: `apply` receives the width it asks for. */
+  const handle = (width: number, apply: (w: number) => void) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      sizing.current = { x0: e.clientX, width };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = sizing.current;
+      if (s) apply(s.width + e.clientX - s.x0);
+    },
+    onPointerUp: () => (sizing.current = null),
+    onPointerCancel: () => (sizing.current = null),
+  });
+  const columnAt = (clientX: number): number => {
+    const row = scroller.current!.querySelector('.pl-thead')!.getBoundingClientRect();
+    const x = clientX - row.left;
+    let i = 0;
+    while (i < COLS.length && x > leftOf(i) + COLS[i]!.width / 2) i++;
+    return i;
+  };
+  const header = (c: ColumnDef) => (
+    <div
+      key={c.id}
+      className="pl-th"
+      role="columnheader"
+      data-column={c.id}
+      style={{ width: c.width }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onHeaderMenu(c.id, e.clientX, e.clientY);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        columnDrag.current = { id: c.id, x0: e.clientX, to: null };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = columnDrag.current;
+        if (!d || (d.to === null && Math.abs(e.clientX - d.x0) < 6)) return;
+        d.to = columnAt(e.clientX);
+        setColumnDrop(d.to);
+      }}
+      onPointerUp={() => {
+        const d = columnDrag.current;
+        columnDrag.current = null;
+        setColumnDrop(null);
+        if (d && d.to !== null) ctl.moveColumn(d.id, d.to);
+      }}
+      onPointerCancel={() => {
+        columnDrag.current = null;
+        setColumnDrop(null);
+      }}
+    >
+      <span className="pl-th-text">{t(c.label)}</span>
+      <span
+        className="pl-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('Ancho de la columna {column}', { column: t(c.label) })}
+        aria-valuenow={c.width}
+        tabIndex={-1}
+        {...handle(c.width, (w) => ctl.setWidth(c.id, w))}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          fit(c.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') ctl.setWidth(c.id, c.width - 10);
+          else if (e.key === 'ArrowRight') ctl.setWidth(c.id, c.width + 10);
+          else if (e.key === 'Enter') fit(c.id);
+          else return;
+          e.preventDefault();
+        }}
+      />
+    </div>
+  );
 
   if (!sched || !ctx) {
     return (
@@ -470,26 +628,32 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
         raf.current = requestAnimationFrame(measure);
       }}
     >
-      <div className="pl-inner" style={{ width: TABLE_W + width, height: HEAD_H + height }}>
+      <div className="pl-inner" style={{ width: paneW + width, height: HEAD_H + height }}>
         {/* ---------- task table ---------- */}
-        <div className="pl-table" style={{ width: TABLE_W }} role="grid" aria-label={t('Tareas')} aria-rowcount={display.length + 1} tabIndex={0} aria-multiselectable="true" aria-activedescendant={entry && cursorRow === n ? `pl-row-${n}` : ctl.active >= 0 && winSet.has(ctl.active) ? `pl-row-${ctl.active}` : undefined}>
-          <div className="pl-thead" role="row" style={{ height: HEAD_H }}>
-            <div className="pl-th" role="columnheader" style={{ width: ID_W }}>
+        <div className="pl-table" style={{ width: paneW }} role="grid" aria-label={t('Tareas')} aria-rowcount={display.length + 1} tabIndex={0} aria-multiselectable="true" aria-activedescendant={entry && cursorRow === n ? `pl-row-${n}` : ctl.active >= 0 && winSet.has(ctl.active) ? `pl-row-${ctl.active}` : undefined}>
+          <div className="pl-thead" role="row" style={{ height: HEAD_H, width: TABLE_W, transform: `translateX(${-tx}px)` }}>
+            <div
+              className="pl-th pl-th-id"
+              role="columnheader"
+              style={{ width: ID_W, transform: `translateX(${tx}px)` }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onHeaderMenu(null, e.clientX, e.clientY);
+              }}
+            >
               #
             </div>
-            {COLS.map((c) => (
-              <div key={c.id} className="pl-th" role="columnheader" style={{ width: c.width }}>
-                {t(c.label)}
-              </div>
-            ))}
+            {COLS.map(header)}
+            {columnDrop !== null && <div className="pl-coldrop" style={{ left: leftOf(columnDrop) - 1 }} />}
           </div>
-          <div className="pl-tbody" style={{ height }}>
+          <div className="pl-tbody" style={{ height, width: TABLE_W, transform: `translateX(${-tx}px)` }}>
+            {rowDrop !== null && <div className="pl-rowdrop" style={{ top: yOf(rowDrop) - 1 }} />}
             {winDisplay.map((row, wi) => {
               const dp = firstPos + wi;
               if (row.kind === 'group') {
                 return (
                   <div key={row.key} role="row" className="pl-tr pl-group" style={{ height: ROW_H, top: yOf(dp) }} data-group={row.label}>
-                    <div className="pl-td pl-id" style={{ width: ID_W }} />
+                    <div className="pl-td pl-id" style={{ width: ID_W, transform: `translateX(${tx}px)` }} />
                     <div className="pl-td" role="gridcell" style={{ width: TABLE_W - ID_W, paddingLeft: 4 + row.depth * 14 }}>
                       <button type="button" className="pl-fold" aria-label={row.collapsed ? t('Expandir') : t('Contraer')} aria-expanded={!row.collapsed} onClick={() => ctl.toggleGroup(row.key)}>
                         {row.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
@@ -517,7 +681,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                   style={{ height: ROW_H, top: yOf(dp) }}
                   onContextMenu={contextMenu}
                 >
-                  <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W }} title={t('Seleccionar la tarea entera')} onMouseDown={(e) => pressRow(e, r)} onMouseEnter={(e) => enterCell(e, r, null)}>
+                  <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W, transform: `translateX(${tx}px)` }} title={ctl.wholeRows && isSel ? t('Arrastra para mover la tarea') : t('Seleccionar la tarea entera')} onMouseDown={(e) => pressRow(e, r)} onMouseEnter={(e) => enterCell(e, r, null)}>
                     {r + 1}
                   </div>
                   {COLS.map((c) => {
@@ -559,7 +723,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
             })}
             {entry && sched && (
               <div id={`pl-row-${n}`} role="row" aria-rowindex={display.length + 2} aria-selected={cursorRow === n} className={`pl-entry${cursorRow === n ? ' is-active' : ''}`} style={{ height: ROW_H, top: yOf(display.length) }} onContextMenu={contextMenu}>
-                <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W }} />
+                <div className="pl-td pl-id" role="rowheader" style={{ width: ID_W, transform: `translateX(${tx}px)` }} />
                 {COLS.map((c) => {
                   const editing = edit?.row === n && edit.col === c.id;
                   return (
@@ -579,6 +743,27 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
               </div>
             )}
           </div>
+          <div
+            className="pl-split"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('Ancho de la tabla')}
+            aria-valuenow={Math.round(paneW)}
+            aria-valuemin={minPane}
+            aria-valuemax={TABLE_W}
+            tabIndex={0}
+            title={t('Arrastra para repartir el sitio entre la tabla y el diagrama; doble clic para ver la tabla entera.')}
+            {...handle(paneW, setPane)}
+            onDoubleClick={() => ctl.setSplit(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setPane(paneW - 40);
+              else if (e.key === 'ArrowRight') setPane(paneW + 40);
+              else if (e.key === 'Home') setPane(minPane);
+              else if (e.key === 'End' || e.key === 'Enter') ctl.setSplit(null);
+              else return;
+              e.preventDefault();
+            }}
+          />
         </div>
 
         {/* ---------- chart ---------- */}
@@ -698,6 +883,11 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
           </svg>
         </div>
       </div>
+      {paneW < TABLE_W && (
+        <div className="pl-hscroll" ref={hbar} style={{ width: paneW }} role="group" aria-label={t('Desplazar la tabla')} onScroll={(e) => setScrolled(e.currentTarget.scrollLeft)}>
+          <div style={{ width: TABLE_W, height: 1 }} />
+        </div>
+      )}
     </div>
   );
 });

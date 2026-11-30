@@ -132,3 +132,17 @@ Fallos anteriores encontrados y corregidos al probar:
 
 Pruebas: 17 nuevas en `plan-core`, 1 en `core-ui`, 18 en la aplicación y `scripts/e2e-plan-entry.mjs` (15), con las
 capturas revisadas. No probado en la aplicación de escritorio.
+
+### Fase 3 (hecha, 2026-11-29): la tabla
+- **Disposición** (`Project.layout`): columnas, anchos y divisor van en el archivo, fuera del historial de deshacer.
+- **Divisor** y desplazamiento a lo ancho de la tabla (recorte, no un segundo contenedor con barras, para que la
+  cabecera siga fija); los números no se mueven y la celda del teclado se mantiene a la vista.
+- **Columnas:** ancho por el borde y ajuste al contenido, menú de la cabecera (insertar, ocultar, mover, ancho) y
+  orden arrastrando.
+- **Arrastrar tareas** por su número (`moveTasks` en `plan-core`), con Esc para cancelar.
+- **Buscar y reemplazar** con el panel común (`plan/find-host.ts`) y **ortografía** (`plan/spelling.ts`). El cuadro de
+  ortografía de Diagram pasó a ser común (`spell/PlacesSpellDialog.tsx`) y lo usan los dos.
+
+Pruebas: 6 nuevas en `plan-core`, 12 en la aplicación y `scripts/e2e-plan-table.mjs` (12), con las capturas revisadas;
+`e2e-diagram-text.mjs` (11) sigue pasando. No probado en la aplicación de escritorio. La apariencia de la tabla
+no se ha comparado en Project.

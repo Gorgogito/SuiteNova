@@ -56,6 +56,7 @@ node scripts/e2e-mail.mjs --shots dir        # ídem para Nova Mail (18 comproba
 node scripts/e2e-plan.mjs --shots dir        # ídem para Nova Plan (42 comprobaciones)
 node scripts/e2e-plan-fixes.mjs --shots dir  # Plan: vínculos, teclado, guardado e impresión del Gantt (9)
 node scripts/e2e-plan-entry.mjs --shots dir  # Plan: fila en blanco, portapapeles, rellenar, menú y fechas (15)
+node scripts/e2e-plan-table.mjs --shots dir  # Plan: divisor, columnas, arrastrar tareas, buscar y ortografía (12)
 node scripts/e2e-diagram.mjs --shots dir     # ídem para Nova Diagram (27 comprobaciones)
 node scripts/e2e-diagram-fixes.mjs --shots dir # Diagram: impresión, guardar al escribir, conectores, zoom (9)
 node scripts/e2e-diagram-visio.mjs --shots dir # Diagram: abrir y guardar dibujos de Visio (6)

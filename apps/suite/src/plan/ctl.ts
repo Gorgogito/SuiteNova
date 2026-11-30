@@ -1,12 +1,12 @@
 import {
   addTask, assignResource, deleteTasks, fieldContext, filteredRows, formatDate, groupTasks, insertProject, linkTasks, moveBranch, newProject, nowIn, schedule, setBaseline, shiftOutline, splitTask, subtreeEnd, unlinkTasks, updateTask, wouldCycle,
-  branchIds, copyTasks, formatTable, freshTask, insertTask, parseTable, pasteTasks, readTaskClip, writeTaskClip,
+  branchIds, copyTasks, formatTable, freshTask, insertTask, moveTasks, parentsOf, parseTable, pasteTasks, readTaskClip, writeTaskClip, type TableLayout,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
 } from '@suitenova/plan-core';
 import { getLocale, t } from '@suitenova/core-ui';
-import { DEFAULT_COLUMNS, applyCell, canStartWith, cellText, clearCell, columnDef, isEditable } from './columns';
+import { DEFAULT_COLUMNS, applyCell, canStartWith, cellText, clearCell, columnDef, isEditable, type ColumnDef } from './columns';
 import { writeRows, type RowWrite, type Written } from './paste';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import { MacroRecorder } from '../macros/recorder';
@@ -33,6 +33,9 @@ export interface Copied {
   text: string;
   payload: string | null;
 }
+
+export const MIN_COLUMN = 24;
+export const MAX_COLUMN = 1200;
 
 const sameText = (a: string, b: string) => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
 
@@ -63,6 +66,11 @@ export class PlanCtl {
   /** Baseline drawn under the bars and used for variances and earned value (0 = "Baseline"). */
   baselineShown = 0;
   columns: string[] = [...DEFAULT_COLUMNS];
+  /** Widths of the columns that were resized, and the width of the table beside the chart (null = all of it). */
+  widths: Record<string, number> = {};
+  split: number | null = null;
+  /** The resource the last search stopped on. */
+  foundResource: string | null = null;
   reportId: ReportId = 'overview';
   /** Time unit of the usage tables and the resource graph. */
   usageStep: Step = 'week';
@@ -113,9 +121,17 @@ export class PlanCtl {
     this.contentEnabled = true;
     this.touch();
   }
-  /** The project to save: with its macros. */
+  /** The layout of the table, when it is not the one a project starts with. */
+  private get layout(): TableLayout | null {
+    const plain = this.columns.join() === DEFAULT_COLUMNS.join();
+    const widths = Object.keys(this.widths).length > 0;
+    if (plain && !widths && this.split === null) return null;
+    return { ...(plain ? {} : { columns: this.columns }), ...(widths ? { widths: this.widths } : {}), ...(this.split === null ? {} : { split: this.split }) };
+  }
+  /** The project to save: with its macros and the layout of the table. */
   get saved(): Project {
-    return this.macros.length ? { ...this.project, macros: this.macros } : this.project;
+    const layout = this.layout;
+    return this.macros.length || layout ? { ...this.project, ...(this.macros.length ? { macros: this.macros } : {}), ...(layout ? { layout } : {}) } : this.project;
   }
   private past: Project[] = [];
   private future: Project[] = [];
@@ -227,8 +243,13 @@ export class PlanCtl {
   }
 
   load(loaded: Project, name: string | null, path: string | null): void {
-    const { macros, ...p } = loaded;
+    const { macros, layout, ...p } = loaded;
     this.macros = macros ?? [];
+    const columns = layout?.columns?.filter((id) => columnDef(p, id)) ?? [];
+    this.columns = columns.length ? columns : [...DEFAULT_COLUMNS];
+    this.widths = { ...layout?.widths };
+    this.split = layout?.split ?? null;
+    this.foundResource = null;
     applyOpenPolicy(this, this.macros, path);
     this.project = p;
     this.past = [];
@@ -298,7 +319,91 @@ export class PlanCtl {
     this.touch();
   }
   setColumns(cols: string[]): void {
-    this.columns = cols.length ? cols : ['name'];
+    const next = cols.length ? cols : ['name'];
+    if (next.join() === this.columns.join()) return;
+    this.columns = next;
+    this.changedLayout();
+  }
+  /** The layout of the table goes into the file, but it is not an edit of the plan: undo leaves it alone. */
+  private changedLayout(): void {
+    this.dirty = true;
+    this.touch();
+  }
+  /** The columns on show, with the widths they have. */
+  columnDefs(): ColumnDef[] {
+    const p = this.preview ?? this.project;
+    return this.columns.flatMap((id) => {
+      const c = columnDef(p, id);
+      return c ? [{ ...c, width: this.widths[id] ?? c.width }] : [];
+    });
+  }
+  /** null goes back to the width the column starts with. */
+  setWidth(id: Column, width: number | null): void {
+    const next = width === null ? undefined : Math.max(MIN_COLUMN, Math.min(MAX_COLUMN, Math.round(width)));
+    if (this.widths[id] === next) return;
+    const widths = { ...this.widths };
+    if (next === undefined) delete widths[id];
+    else widths[id] = next;
+    this.widths = widths;
+    this.changedLayout();
+  }
+  setSplit(split: number | null): void {
+    const next = split === null ? null : Math.round(split);
+    if (next === this.split) return;
+    this.split = next;
+    this.changedLayout();
+  }
+  /** Put the column before the one now at position `to` (the number of columns = at the end). */
+  moveColumn(id: Column, to: number): void {
+    const from = this.columns.indexOf(id);
+    if (from < 0) return;
+    const next = this.columns.filter((c) => c !== id);
+    next.splice(Math.max(0, to > from ? to - 1 : to), 0, id);
+    this.setColumns(next);
+  }
+  insertColumn(id: Column, at: number): void {
+    if (this.columns.includes(id) || !columnDef(this.project, id)) return;
+    const next = [...this.columns];
+    next.splice(Math.max(0, Math.min(next.length, at)), 0, id);
+    this.cursorCol = id;
+    this.anchorCol = null;
+    this.setColumns(next);
+  }
+  hideColumn(id: Column): void {
+    const i = this.columns.indexOf(id);
+    if (i < 0 || this.columns.length < 2) return;
+    const next = this.columns.filter((c) => c !== id);
+    if (this.cursorCol === id) this.cursorCol = next[Math.min(i, next.length - 1)]!;
+    this.anchorCol = null;
+    this.setColumns(next);
+  }
+
+  /** Show a task that a search or the spelling stopped on: open what hides it and put the cursor on the cell. */
+  reveal(i: number, col: Column): void {
+    const t = this.project.tasks;
+    if (!t[i]) return;
+    const parents = parentsOf(t);
+    const open = new Set(this.collapsed);
+    for (let k = parents[i]!; k >= 0; k = parents[k]!) open.delete(t[k]!.id);
+    this.collapsed = open;
+    this.collapsedGroups = new Set();
+    this.view = 'gantt';
+    this.selectCell(i, this.columns.includes(col) ? col : this.columns.includes('name') ? 'name' : this.columns[0]!);
+  }
+
+  /** Drag whole tasks so that they come before the task now at `before`. */
+  moveRows(ids: string[], before: number): void {
+    if (this.grouped) {
+      this.say('Quita la agrupación para mover tareas.');
+      return;
+    }
+    const r = moveTasks(this.project, ids, before);
+    if (r.project === this.project) return;
+    this.commit(r.project);
+    this.selected = Array.from({ length: r.count }, (_, k) => r.index + r.count - 1 - k);
+    this.anchorRow = r.index;
+    this.onEntry = false;
+    this.wholeRows = true;
     this.touch();
   }
   setFilter(id: string | null): void {

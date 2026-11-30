@@ -11,7 +11,8 @@ type Box = HTMLInputElement | HTMLTextAreaElement;
 function activeBox(): Box | null {
   if (typeof document === 'undefined') return null;
   const el = document.activeElement;
-  return el && isTypingTarget(el) && (el as Element).closest('.pl-app') ? (el as Box) : null;
+  // the boxes of the search bar are not part of the project
+  return el && isTypingTarget(el) && (el as Element).closest('.pl-app') && !(el as Element).closest('.nv-find-bar') ? (el as Box) : null;
 }
 
 /** Is something written that differs from what was there? */

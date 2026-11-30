@@ -13,6 +13,8 @@ function setup() {
   const ui: PlanUI = {
     ctl,
     openDialog: () => undefined,
+    openFind: () => undefined,
+    fitColumn: () => undefined,
     newWindow: () => undefined,
     open: async () => undefined,
     save: async () => undefined,

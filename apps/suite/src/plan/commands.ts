@@ -3,11 +3,14 @@ import { BUILTIN_FILTERS, REPORTS, newResource, type ReportId } from '@suitenova
 import type { PlanCtl, PlanView, Scale } from './ctl';
 import { commitTyping } from './typing';
 
-export type PlanDialog = 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
+export type PlanDialog = 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
 
 export interface PlanUI {
   ctl: PlanCtl;
   openDialog(kind: PlanDialog): void;
+  openFind(replace: boolean): void;
+  /** Give a column the width of what is in it. */
+  fitColumn(column: string): void;
   newWindow(): void;
   open(): Promise<void>;
   save(saveAs: boolean): Promise<void>;
@@ -90,6 +93,14 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.paste', label: 'Pegar', icon: 'paste', hint: 'Ctrl+V', description: 'Pega tareas copiadas o celdas, por ejemplo de una hoja de cálculo.', enabled: gantt, run: () => ui.clipboard('paste') });
   add({ id: 'plan.clear', label: 'Borrar contenido', icon: 'eraser', hint: 'Delete', description: 'Vacía las celdas seleccionadas (con tareas enteras seleccionadas, las elimina).', enabled: picked, run: () => c.clearSelection() });
   add({ id: 'plan.fillDown', label: 'Rellenar hacia abajo', icon: 'fillDown', hint: 'Ctrl+D', description: 'Repite las celdas de la primera fila seleccionada (o de la de arriba) en las de debajo.', enabled: () => c.canFillDown, run: () => c.fillDown() });
+
+  // ---- search, spelling and columns
+  const searchable = () => gantt() || c.view === 'resourceSheet';
+  add({ id: 'plan.find', label: 'Buscar…', icon: 'search', shortcut: 'Ctrl+F', description: 'Busca en la tabla de tareas (también en las notas) o en la hoja de recursos.', enabled: searchable, run: () => ui.openFind(false) });
+  add({ id: 'plan.replace', label: 'Reemplazar…', icon: 'search', shortcut: 'Ctrl+H', description: 'Busca y cambia nombres, notas, recursos asignados y campos de texto.', enabled: searchable, run: () => ui.openFind(true) });
+  add({ id: 'plan.spelling', label: 'Ortografía', icon: 'checkSquare', shortcut: 'F7', description: 'Revisa los nombres, las notas y los campos de texto de las tareas.', enabled: () => c.project.tasks.length > 0, run: () => ui.openDialog('spelling') });
+  add({ id: 'plan.column.hide', label: 'Ocultar columna', icon: 'minus', description: 'Quita de la tabla la columna de la celda activa.', enabled: () => gantt() && c.columns.length > 1, run: () => c.hideColumn(c.cursor) });
+  add({ id: 'plan.column.fit', label: 'Ajustar el ancho', icon: 'fitWidth', description: 'Da a la columna de la celda activa el ancho de su contenido.', enabled: gantt, run: () => ui.fitColumn(c.cursor) });
 
   // ---- tasks
   add({ id: 'plan.task.insert', label: 'Insertar tarea', icon: 'insertRow', hint: 'Insert', description: 'Añade una tarea vacía encima de la seleccionada.', enabled: () => gantt() && !c.grouped, run: () => c.insert() });

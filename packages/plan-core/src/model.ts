@@ -237,6 +237,16 @@ export interface GroupDef {
 
 export const BASELINES = 11;
 
+/** How the task table is laid out; absent parts are the ones it starts with. */
+export interface TableLayout {
+  /** Ids of the columns, in order. */
+  columns?: string[];
+  /** Width in pixels of the columns that were resized. */
+  widths?: Record<string, number>;
+  /** Width of the table beside the chart; absent = all of the table. */
+  split?: number;
+}
+
 export interface Project {
   version: 2;
   name: string;
@@ -259,6 +269,8 @@ export interface Project {
   groups: GroupDef[];
   /** Current filter and group of the task table. */
   view: { filter: string | null; group: string | null };
+  /** Kept in the project file; the app holds it apart while it works, so changing it is not an undo step. */
+  layout?: TableLayout;
   /** Currency symbol shown with costs. */
   currency: string;
   /** A task advances only while the calendar of the task and the calendar of at least one of its work resources are both working. */
