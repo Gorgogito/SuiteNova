@@ -3,6 +3,7 @@ import '../notes/messages';
 import './messages2';
 import './messages3';
 import './messages4';
+import './messages5';
 
 // Spanish literals are the source text; English is provided here. Missing entries fall back to Spanish.
 registerMessages('en', {

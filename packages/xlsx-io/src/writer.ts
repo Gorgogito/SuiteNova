@@ -364,7 +364,9 @@ const METADATA_XML =
   '</metadata>';
 
 /** Serialise a workbook as .xlsx (Office Open XML, 1900 date system). */
-export async function writeXlsx(wb: Workbook, extras: { customJson?: string } = {}): Promise<Uint8Array> {
+/** `hidden` names the sheets that are written but not shown among the tabs. */
+export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hidden?: string[] } = {}): Promise<Uint8Array> {
+  const hidden = new Set(extras.hidden ?? []);
   extras = { customJson: extras.customJson ?? buildSuitePart(wb) };
   const st: WriteState = { wb, styles: new StyleBuilder(wb), strings: new StringTable(), usesDynamicArrays: false };
   const zip = new JSZip();
@@ -571,7 +573,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string } = 
     'xl/workbook.xml',
     XML_HEAD +
       `<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><workbookPr/>${workbookProtectionXml(wb.protection)}<bookViews><workbookView/></bookViews><sheets>` +
-      sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') +
+      sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${hidden.has(sheet.name) ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
       '<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>',

@@ -1,4 +1,5 @@
-import type { ChartSpec, Report, TableSpec } from './reports';
+import { paperSize, type PageSetup } from './page';
+import { reportLayout, type ChartSpec, type Report, type TableSpec } from './reports';
 
 /** Own export of a report: CSV for spreadsheets, and one HTML page (charts drawn as SVG) that prints well. */
 
@@ -21,12 +22,16 @@ function chartTable(c: ChartSpec, tr: Tr): TableSpec {
 /** Semicolon-separated, with a byte-order mark added by the caller if wanted; numbers keep a dot. */
 export function reportToCsv(r: Report, tr: Tr = id): string {
   const out: string[] = [csvRow([tr(r.title)]), ''];
-  if (r.kpis.length) {
-    for (const k of r.kpis) out.push(csvRow([tr(k.label), k.value]));
-    out.push('');
-  }
-  for (const t of [...r.tables, ...r.charts.map((c) => chartTable(c, tr))]) {
-    out.push(csvRow([t.title]), csvRow(t.columns.map((c) => tr(c))), ...t.rows.map((row) => csvRow(row)), '');
+  const table = (t: TableSpec) => out.push(csvRow([tr(t.title)]), csvRow(t.columns.map((c) => tr(c))), ...t.rows.map((row) => csvRow(row)), '');
+  // a built-in report gives its tables before the data of its charts; one made by the user keeps its order
+  const all = reportLayout(r);
+  const order = r.layout ?? [...all.filter((b) => b.kind !== 'chart'), ...all.filter((b) => b.kind === 'chart')];
+  for (const b of order) {
+    if (b.kind === 'text') out.push(csvRow([b.text]), '');
+    else if (b.kind === 'kpis') {
+      if (b.to > b.from) out.push(...r.kpis.slice(b.from, b.to).map((k) => csvRow([tr(k.label), k.value])), '');
+    } else if (b.kind === 'table') table(r.tables[b.index]!);
+    else table(chartTable(r.charts[b.index]!, tr));
   }
   return out.join('\r\n');
 }
@@ -128,18 +133,37 @@ export interface ReportHtmlOptions {
   date?: string;
   /** Calls `print()` when the page opens (used to print from the app). */
   autoPrint?: boolean;
+  /** Paper and margins of the page setup of the project. */
+  page?: PageSetup;
+  /** The width there is on screen, in pixels: the page is then shown as a sheet of that paper. */
+  preview?: number;
 }
 
 /** A standalone page with the KPIs, charts and tables of a report. */
 export function reportToHtml(r: Report, opts: ReportHtmlOptions, tr: Tr = id): string {
-  const kpis = r.kpis.length ? `<div class="kpis">${r.kpis.map((k) => `<div class="kpi ${k.tone ?? ''}"><span>${esc(tr(k.label))}</span><strong>${esc(k.value)}</strong></div>`).join('')}</div>` : '';
-  const charts = r.charts.map((c) => `<figure><figcaption>${esc(tr(c.title))}</figcaption>${chartSvg(c, tr)}</figure>`).join('');
-  const tables = r.tables.map((t) => tableHtml(t, tr)).join('');
+  const kpis = (list: Report['kpis']) => (list.length ? `<div class="kpis">${list.map((k) => `<div class="kpi ${k.tone ?? ''}"><span>${esc(tr(k.label))}</span><strong>${esc(k.value)}</strong></div>`).join('')}</div>` : '');
+  const body = reportLayout(r)
+    .map((b) => {
+      if (b.kind === 'kpis') return kpis(r.kpis.slice(b.from, b.to));
+      if (b.kind === 'text') return b.text.trim() ? `<p class="text">${esc(b.text)}</p>` : '';
+      if (b.kind === 'table') return tableHtml(r.tables[b.index]!, tr);
+      const c = r.charts[b.index]!;
+      return `<figure><figcaption>${esc(tr(c.title))}</figcaption>${chartSvg(c, tr)}</figure>`;
+    })
+    .join('');
+  const size = opts.page ? paperSize(opts.page) : null;
+  const m = opts.page?.margins;
+  const paper = size && m ? `@page{size:${size.width}mm ${size.height}mm;margin:${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm}` : '';
+  const sheet =
+    size && m && opts.preview
+      ? `@media screen{html{background:#8a8a8a}body{background:#fff;box-sizing:border-box;width:${size.width}mm;min-height:${size.height}mm;margin:12px auto;padding:${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;box-shadow:0 1px 6px #0006;zoom:${Math.min(1, (opts.preview - 36) / ((size.width * 96) / 25.4)).toFixed(4)}}figure svg{max-width:100%;height:auto}}`
+      : '';
   return `<!doctype html><html lang="${esc(opts.lang ?? 'es')}"><head><meta charset="utf-8"><title>${esc(opts.project)} — ${esc(tr(r.title))}</title><style>
 body{font:13px/1.4 "Segoe UI",Arial,sans-serif;margin:24px;color:#222}h1{font-size:20px;margin:0}p.sub{margin:2px 0 16px;color:#666}
 .kpis{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}.kpi{border:1px solid #ccc;border-radius:6px;padding:6px 12px;min-width:120px}.kpi span{display:block;font-size:11px;color:#555}.kpi strong{font-size:16px}
 .kpi.good strong{color:#2e7d32}.kpi.bad strong{color:#c0392b}.kpi.warn strong{color:#b27b00}
 figure{margin:0 0 18px;break-inside:avoid}figcaption{font-weight:600;margin-bottom:4px}
 table{border-collapse:collapse;margin-bottom:18px;width:100%;break-inside:auto}caption{text-align:left;font-weight:600;padding:4px 0}th,td{border:1px solid #ccc;padding:3px 8px;text-align:left}th{background:#f1f1f1}td.n{text-align:right}
-@media print{body{margin:12mm}tr{break-inside:avoid}}</style></head><body${opts.autoPrint ? ' onload="window.print()"' : ''}><h1>${esc(tr(r.title))}</h1><p class="sub">${esc(opts.project)}${opts.date ? ` · ${esc(opts.date)}` : ''}</p>${kpis}${charts}${tables}</body></html>`;
+p.text{white-space:pre-wrap;margin:0 0 18px}
+@media print{body{margin:${paper ? '0' : '12mm'}}tr{break-inside:avoid}}figure svg{max-width:100%;height:auto}${paper}${sheet}</style></head><body${opts.autoPrint ? ' onload="window.print()"' : ''}><h1>${esc(tr(r.title))}</h1><p class="sub">${esc(opts.project)}${opts.date ? ` · ${esc(opts.date)}` : ''}</p>${body}</body></html>`;
 }

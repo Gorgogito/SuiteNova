@@ -21,3 +21,5 @@ export * from './subproject';
 export * from './level';
 export * from './zone';
 export * from './reportExport';
+export * from './page';
+export * from './customReports';

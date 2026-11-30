@@ -45,6 +45,9 @@ const CONTOUR_IN: (Contour | undefined)[] = [undefined, 'back', 'front', 'double
 /** Project writes amounts of money in hundredths (rates per hour or unit are written as they are). */
 const money = (v: number): number => Math.round(v * 10000) / 100;
 /** Project's own "no limit" dates. */
+/** The ISO 4217 code the schema asks for beside the symbol; XXX ("no currency") for a symbol that does not say. */
+const CURRENCY_CODES: Record<string, string> = { '€': 'EUR', $: 'USD', US$: 'USD', 'S/': 'PEN', 'S/.': 'PEN', '£': 'GBP', '¥': 'JPY', R$: 'BRL', MX$: 'MXN', '₹': 'INR', '₩': 'KRW', Fr: 'CHF', Bs: 'BOB', Q: 'GTQ', '₡': 'CRC', '₲': 'PYG' };
+export const currencyCode = (symbol: string): string => CURRENCY_CODES[symbol.trim()] ?? (/^[A-Z]{3}$/.test(symbol.trim()) ? symbol.trim() : 'XXX');
 const FIRST = '1984-01-01T00:00:00';
 const LAST = '2049-12-31T23:59:00';
 const dayStart = (day: number): string => isoOfTime(timeOf(day, 0));
@@ -65,7 +68,8 @@ function ratesOut(r: Resource): object[] {
         RatesTo: next ? dayStart(next.from!) : LAST,
         RateTable: table,
         StandardRate: x.rate,
-        StandardRateFormat: r.type === 'work' ? 2 : 0,
+        // a material has no time unit, and the schema allows none to be written here
+        ...(r.type === 'material' ? {} : { StandardRateFormat: 2 }),
         OvertimeRate: x.overtimeRate,
         OvertimeRateFormat: 2,
         CostPerUse: money(x.costPerUse),
@@ -137,8 +141,8 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
             Exceptions: {
               Exception: exceptions.map((e, k) => ({
                 EnteredByOccurrences: 0,
-                Name: e.name ?? `Excepción ${k + 1}`,
                 TimePeriod: { FromDate: `${isoOfTime(timeOf(e.from, 0))}`, ToDate: `${isoOfTime(timeOf(e.to, 1439))}` },
+                Name: e.name ?? `Excepción ${k + 1}`,
                 DayWorking: e.periods.length ? 1 : 0,
                 ...(e.periods.length ? { WorkingTimes: times(normalizePeriods(e.periods)) } : {}),
               })),
@@ -197,7 +201,7 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
   };
 
   const tasks = [
-    { UID: 0, ID: 0, Name: p.name, Type: 1, IsNull: 0, OutlineNumber: '0', OutlineLevel: 0, Summary: 1, Start: isoOfTime(s.start), Finish: isoOfTime(s.finish) },
+    { UID: 0, ID: 0, Name: p.name, Type: 1, IsNull: 0, OutlineNumber: '0', OutlineLevel: 0, Start: isoOfTime(s.start), Finish: isoOfTime(s.finish), Summary: 1 },
     ...p.tasks.map((t, i) => {
       const st = s.tasks[i]!;
       const baselines = Array.from({ length: BASELINES }, (_, k) => bl(k, t.id)).filter((x): x is NonNullable<ReturnType<typeof bl>> => x !== null);
@@ -258,7 +262,6 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
                 .map((l) => ({ PredecessorUID: uid(l.task), Type: LINK_OUT[l.type], CrossProject: 0, LinkLag: Math.round(l.percent ? l.lag : l.lag * 10), LagFormat: l.percent ? (l.elapsed ? 20 : 19) : l.elapsed ? 8 : 7 })),
             }
           : {}),
-        ...(baselines.length ? { Baseline: baselines } : {}),
         ...(() => {
           const values = ext
             .map((e) => {
@@ -268,6 +271,7 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
             .filter((x): x is { FieldID: number; Value: string } => x !== null);
           return values.length ? { ExtendedAttribute: values } : {};
         })(),
+        ...(baselines.length ? { Baseline: baselines } : {}),
       };
     }),
   ];
@@ -284,7 +288,8 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
       ...(r.email ? { EmailAddress: r.email } : {}),
       MaxUnits: r.maxUnits,
       StandardRate: r.rate,
-      StandardRateFormat: r.type === 'work' ? 2 : 0,
+      // 2 = per hour, 8 = the rate of a material
+      StandardRateFormat: r.type === 'material' ? 8 : 2,
       OvertimeRate: r.overtimeRate ?? 0,
       OvertimeRateFormat: 2,
       CostPerUse: money(r.costPerUse),
@@ -403,14 +408,16 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
       ScheduleFromStart: p.fromFinish ? 0 : 1,
       StartDate: isoOfTime(p.fromFinish ? s.start : p.start),
       FinishDate: isoOfTime(p.fromFinish && p.finish !== undefined ? p.finish : s.finish),
-      ...(p.statusDate !== null ? { StatusDate: isoOfTime(p.statusDate) } : {}),
+      // in the order of the schema
+      CurrencySymbol: p.currency,
+      CurrencyCode: currencyCode(p.currency),
       CalendarUID: cuid(null),
+      DefaultStartTime: '08:00:00',
+      DefaultFinishTime: '17:00:00',
       MinutesPerDay: p.minutesPerDay,
       MinutesPerWeek: p.minutesPerWeek,
       DaysPerMonth: p.daysPerMonth,
-      DefaultStartTime: '08:00:00',
-      DefaultFinishTime: '17:00:00',
-      CurrencySymbol: p.currency,
+      ...(p.statusDate !== null ? { StatusDate: isoOfTime(p.statusDate) } : {}),
       // without this, Project takes the file as edited by someone else and recalculates it, leaving tasks with no length
       ProjectExternallyEdited: 0,
       ...(ext.length ? { ExtendedAttributes: { ExtendedAttribute: ext.map((e) => ({ FieldID: e.fieldId, FieldName: e.name, Alias: e.alias })) } } : {}),

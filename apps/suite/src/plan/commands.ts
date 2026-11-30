@@ -1,9 +1,9 @@
 import type { CommandDef } from '@suitenova/core-ui';
-import { BUILTIN_FILTERS, REPORTS, newResource, type ReportId } from '@suitenova/plan-core';
+import { BUILTIN_FILTERS, REPORTS, newResource } from '@suitenova/plan-core';
 import type { PlanCtl, PlanView, Scale } from './ctl';
 import { commitTyping } from './typing';
 
-export type PlanDialog = 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'recurring' | 'update' | 'resource';
+export type PlanDialog = 'pageSetup' | 'picture' | 'reportNew' | 'reportEdit' | 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'recurring' | 'update' | 'resource';
 
 export interface PlanUI {
   ctl: PlanCtl;
@@ -22,7 +22,10 @@ export interface PlanUI {
   exportMspdi(): Promise<void>;
   exportCsv(): Promise<void>;
   exportMspdiExtended(): Promise<void>;
-  exportReport(kind: 'csv' | 'html'): Promise<void>;
+  exportReport(kind: 'csv' | 'html' | 'xlsx'): Promise<void>;
+  /** The project to a spreadsheet, and a spreadsheet into the project. */
+  exportXlsx(): Promise<void>;
+  importSheet(): Promise<void>;
   printReport(): void;
   insertSubproject(): Promise<void>;
   refreshSubproject(): Promise<void>;
@@ -79,6 +82,13 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.export.report.html', label: 'Exportar el informe a HTML…', icon: 'exportFile', enabled: () => c.view === 'reports', run: () => void ui.exportReport('html') });
   add({ id: 'plan.print.report', label: 'Imprimir el informe / PDF', icon: 'print', enabled: () => c.view === 'reports', run: () => ui.printReport() });
   add({ id: 'plan.export.csv', label: 'Exportar a CSV…', icon: 'exportFile', run: () => void ui.exportCsv() });
+  add({ id: 'plan.export.xlsx', label: 'Exportar a Excel (.xlsx)…', icon: 'exportFile', description: 'Guarda las tareas, los recursos y las asignaciones en un libro de Excel que se puede volver a importar.', run: () => void ui.exportXlsx() });
+  add({ id: 'plan.import.sheet', label: 'Importar de Excel o CSV…', icon: 'open', description: 'Trae tareas y recursos de un libro de Excel (.xlsx) o de un archivo CSV, eligiendo qué es cada columna.', run: () => void ui.importSheet() });
+  add({ id: 'plan.export.report.xlsx', label: 'Exportar el informe a Excel…', icon: 'exportFile', enabled: () => c.view === 'reports', run: () => void ui.exportReport('xlsx') });
+  add({ id: 'plan.pageSetup', label: 'Configurar página…', icon: 'print', description: 'Papel, márgenes, escala, encabezado, pie y leyenda, con vista previa.', enabled: () => c.view === 'gantt' || c.view === 'reports', run: () => ui.openDialog('pageSetup') });
+  add({ id: 'plan.copyPicture', label: 'Copiar como imagen…', icon: 'copy', description: 'Copia la tabla y el diagrama de Gantt como imagen, o la guarda como PNG.', enabled: () => gantt() && c.project.tasks.length > 0, run: () => ui.openDialog('picture') });
+  add({ id: 'plan.report.new', label: 'Nuevo informe…', icon: 'plus', description: 'Crea un informe con las cifras, textos, tablas y gráficos que elijas.', run: () => ui.openDialog('reportNew') });
+  add({ id: 'plan.report.edit', label: 'Editar informe…', icon: 'list', description: 'Cambia o elimina el informe propio que se está viendo.', enabled: () => c.view === 'reports' && !!c.project.reports?.some((r) => r.id === c.reportId), run: () => ui.openDialog('reportEdit') });
   add({ id: 'plan.print', label: 'Imprimir / PDF', icon: 'print', shortcut: 'Ctrl+P', enabled: gantt, run: () => ui.print() });
   add({ id: 'plan.macros', label: 'Macros…', icon: 'run', shortcut: 'Alt+F8', description: 'Ejecuta una macro (un Sub de Nova Basic) del proyecto.', run: () => ui.openDialog('macros') });
   add({ id: 'plan.macroEditor', label: 'Editor de código…', icon: 'code', shortcut: 'Alt+F11', description: 'Escribe y prueba macros en Nova Basic con los objetos de Project (Project, Task, Resource…).', run: () => ui.openDialog('macroEditor') });
@@ -202,7 +212,7 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.group.none', label: 'Sin agrupar', icon: 'list', checked: () => !c.project.view.group, run: () => c.setGroup(null) });
 
   // ---- reports
-  for (const r of REPORTS) add({ id: `plan.report.${r.id}`, label: r.title, icon: 'list', checked: () => c.view === 'reports' && c.reportId === r.id, run: () => c.setReport(r.id as ReportId) });
+  for (const r of REPORTS) add({ id: `plan.report.${r.id}`, label: r.title, icon: 'list', checked: () => c.view === 'reports' && c.reportId === r.id, run: () => c.setReport(r.id) });
 
   // ---- view
   for (const [v, label, icon] of VIEWS) add({ id: `plan.view.${v}`, label, icon, checked: () => c.view === v, run: () => c.setView(v) });

@@ -807,7 +807,7 @@ await check('print builds a page with the table (chosen columns) and the chart',
   await page.getByRole('menuitem', { name: 'Imprimir / PDF Ctrl+P', exact: true }).click();
   await page.waitForSelector('iframe[srcdoc]', { state: 'attached' });
   const html = await page.locator('iframe[srcdoc]').getAttribute('srcdoc');
-  assert.match(html, /<h1>Externo<\/h1>/);
+  assert.match(html, /<header><span class="left">Externo<\/span>/);
   assert.match(html, /Uno/);
   assert.match(html, /<svg/);
   assert.match(html, />(Trabajo|Predecesoras)<\/div>/);

@@ -1,6 +1,6 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, clampZoom, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
-import { buildReport, exportCsv, exportMspdi, fingerprint, formatDuration, importMspdi, liveSubprojects, parseProject, refreshSubproject, reportToCsv, reportToHtml, serializeProject, dayOfTime, nowIn, type Project } from '@suitenova/plan-core';
+import { reportById, exportCsv, exportMspdi, fingerprint, formatDate, formatDuration, importMspdi, liveSubprojects, parseProject, refreshSubproject, reportToCsv, reportToHtml, serializeProject, dayOfTime, nowIn, type PageSetup, type Project } from '@suitenova/plan-core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { zoomCommands } from '../common';
 import { pickAndRead, readPath, saveBytes } from '../fileio';
@@ -19,7 +19,13 @@ import { NetworkView, ReportsView, ResourceGraph, ResourceSheet, UsageView } fro
 import { Gantt, type GanttHandle } from './Gantt';
 import './icons';
 import './messages';
-import { ganttPrintHtml, type PrintChart, type PrintRow } from './print';
+import { ganttPrintHtml, type PrintChart, type PrintInput, type PrintRow } from './print';
+import { ImportDialog, type ImportRequest } from './dlg-excel';
+import { PageSetupDialog, PictureDialog, type Capture, type PictureRequest, type Range } from './dlg-print';
+import { ReportDialog } from './dlg-report';
+import { exportProjectXlsx, readSource, reportWorkbook, type ImportMode, type ImportResult } from './excel';
+import { ganttLegend, lineInView } from './legend';
+import { svgToPng } from './picture';
 import { ProgramDialog } from './dlg-program';
 import { hasTypedChange } from './typing';
 import { ContextMenu, type MenuAt } from '../mail/ContextMenu';
@@ -72,8 +78,8 @@ const SHORTCUTS: [string, string][] = [
   ['Alt', 'Atajos de la cinta (KeyTips)'],
 ];
 
-/** The sheets of the Gantt chart and its table, as they are on screen (columns, filter, groups and collapsed rows). */
-function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
+/** The Gantt chart and its table to be printed, as they are on screen (columns, filter, groups and collapsed rows). */
+function buildPrintInput(ctl: PlanCtl, chart: PrintChart | null): PrintInput {
   const ctx = ctl.ctx;
   const columns = ctl.columnDefs();
   const rows: PrintRow[] = ctx
@@ -88,7 +94,24 @@ function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
         return { kind: 'task', number: row.index + 1, cells: columns.map((c) => cellText(ctx, row.index, c.id)), indent: ctl.grouped ? 0 : task.outline - 1, summary: !!ctx.s.tasks[row.index]?.summary, ...(style ? { style } : {}) };
       })
     : [];
-  return ganttPrintHtml({ title: ctl.project.name, columns: columns.map((c) => ({ ...c, label: t(c.label) })), rows, chart, pageLabel: (page, pages) => t('Página {page} de {pages}', { page, pages }) });
+  const s = ctl.sched;
+  const day = (time: number) => formatDate(dayOfTime(time));
+  const now = nowIn(ctl.project.timeZone);
+  const display = ctl.display();
+  const tasksAt = (positions: number[]) => positions.flatMap((i) => (display[i]?.kind === 'task' ? [(display[i] as { index: number }).index] : []));
+  const lines = { today: lineInView(chart, 'pl-today'), status: lineInView(chart, 'pl-status') };
+  const legendOf = (positions: number[]) => (ctx ? ganttLegend(ctx, ctl.gantt, { rows: tasksAt(positions), critical: ctl.showCritical, baseline: ctl.baselineShown, lines, tr: t }) : []);
+  return {
+    title: ctl.project.name,
+    columns: columns.map((c) => ({ ...c, label: t(c.label) })),
+    rows,
+    chart,
+    pageLabel: (page, pages) => t('Página {page} de {pages}', { page, pages }),
+    ...(ctl.project.page ? { page: ctl.project.page } : {}),
+    fields: { date: day(now), time: `${String(Math.floor((now % 1440) / 60)).padStart(2, '0')}:${String(Math.floor(now % 60)).padStart(2, '0')}`, start: s ? day(s.start) : '', finish: s ? day(s.finish) : '', statusDate: ctl.project.statusDate === null ? '' : day(ctl.project.statusDate) },
+    legend: legendOf(display.map((_, i) => i)),
+    legendOf,
+  };
 }
 
 const MPP_MESSAGE = 'Los archivos .mpp de Microsoft Project (formato binario propio) no se pueden abrir. En Project usa Archivo > Guardar como > "XML de Project (*.xml)" y abre ese archivo aquí.';
@@ -113,6 +136,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   const [dialog, setDialog] = useState<PlanDialog | null>(null);
+  const [importing, setImporting] = useState<ImportRequest | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const gantt = useRef<GanttHandle>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -224,15 +248,52 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
   }, []);
 
   /** The report on screen as a page (and the data behind it). */
-  const reportHtml = () => {
+  const reportHtml = (setup: PageSetup | undefined = ctl.project.page, preview?: number) => {
     const sched = ctl.sched;
     if (!sched || !sched.tasks.length) {
       ctl.say(t('No hay tareas que mostrar en el informe.'));
       return null;
     }
-    const report = buildReport(ctl.reportId, ctl.project, sched, { baseline: ctl.baselineShown, now: nowIn(ctl.project.timeZone) });
-    const page = reportToHtml(report, { project: ctl.project.name, lang: document.documentElement.lang || 'es', date: new Date().toLocaleDateString(), autoPrint: false }, t);
+    const report = reportById(ctl.reportId, ctl.project, sched, { baseline: ctl.baselineShown, now: nowIn(ctl.project.timeZone) });
+    const page = reportToHtml(report, { project: ctl.project.name, lang: document.documentElement.lang || 'es', date: new Date().toLocaleDateString(), autoPrint: false, ...(setup ? { page: setup } : {}), ...(preview ? { preview } : {}) }, t);
     return { report, page, title: report.title };
+  };
+
+  /** Draw the whole chart (not just what is on screen), copy it, then go back to the windowed view. */
+  const capture = useCallback<Capture>(
+    (range?: Range) =>
+      new Promise((resolve) => {
+        ctl.fullRender = true;
+        ctl.touch();
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const input = buildPrintInput(ctl, gantt.current?.chart(range) ?? null);
+            ctl.fullRender = false;
+            ctl.touch();
+            resolve(input);
+          }),
+        );
+      }),
+    [ctl],
+  );
+
+  const takePicture = (to: 'clipboard' | 'file', picture: PictureRequest) => {
+    const failed = (e: unknown) => window.alert(t('No se pudo crear la imagen: {error}', { error: (e as Error).message }));
+    const png = () => svgToPng(picture.svg, picture.width, picture.height);
+    if (to === 'clipboard') {
+      if (!navigator.clipboard?.write) return failed(new Error(t('El sistema no permite copiar imágenes desde aquí: guárdala como imagen.')));
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })]).then(() => ctl.say('La imagen se copió al portapapeles.'), failed);
+      return;
+    }
+    png()
+      .then(async (blob) => saveBytes(`${safeName(ctl.project.name)} - Gantt.png`, new Uint8Array(await blob.arrayBuffer()), [{ name: 'PNG', extensions: ['png'] }]))
+      .catch(failed);
+  };
+
+  const imported = (r: ImportResult, mode: ImportMode) => {
+    if (mode === 'new' && ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
+    ctl.applyImport(r.project, mode === 'new');
+    ctl.say(r.warnings.length ? t('Importado, con {n} avisos.', { n: r.warnings.length }) : t('Importación terminada.'));
   };
 
   const ui: PlanUI = useMemo(
@@ -283,11 +344,26 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       exportMspdiExtended: async () => {
         await saveBytes(`${safeName(ctl.project.name)}.xml`, new TextEncoder().encode(exportMspdi(ctl.project, { extendedFields: true })), [{ name: 'Project XML', extensions: ['xml'] }]);
       },
+      exportXlsx: async () => {
+        await saveBytes(`${safeName(ctl.project.name)}.xlsx`, await exportProjectXlsx(ctl.project, t), [{ name: 'Excel', extensions: ['xlsx'] }]);
+      },
+      importSheet: async () => {
+        const f = await pickAndRead([{ name: 'Excel o CSV', extensions: ['xlsx', 'xlsm', 'csv', 'txt'] }]).catch(() => null);
+        if (!f) return;
+        try {
+          const source = await readSource(f.data, f.name);
+          if (!source.sheets.some((s) => s.rows.length)) throw new Error(t('El archivo no tiene filas que importar.'));
+          setImporting({ source, fileName: f.name });
+        } catch (e) {
+          window.alert(t('No se pudo leer "{name}": {error}', { name: f.name, error: (e as Error).message }));
+        }
+      },
       exportReport: async (kind) => {
         const html = reportHtml();
         if (!html) return;
         const base = `${safeName(ctl.project.name)} - ${t(html.title)}`;
-        if (kind === 'html') await saveBytes(`${base}.html`, new TextEncoder().encode(html.page), [{ name: 'HTML', extensions: ['html'] }]);
+        if (kind === 'xlsx') await saveBytes(`${base}.xlsx`, await reportWorkbook(html.report, t), [{ name: 'Excel', extensions: ['xlsx'] }]);
+        else if (kind === 'html') await saveBytes(`${base}.html`, new TextEncoder().encode(html.page), [{ name: 'HTML', extensions: ['html'] }]);
         else await saveBytes(`${base}.csv`, new TextEncoder().encode('\uFEFF' + reportToCsv(html.report, t)), [{ name: 'CSV', extensions: ['csv'] }]);
       },
       printReport: () => {
@@ -298,19 +374,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       exportCsv: async () => {
         await saveBytes(`${safeName(ctl.project.name)}.csv`, new TextEncoder().encode(exportCsv(ctl.project)), [{ name: 'CSV', extensions: ['csv'] }]);
       },
-      print: () => {
-        // draw the whole chart (not just what is on screen), copy it, then go back to the windowed view
-        ctl.fullRender = true;
-        ctl.touch();
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            const html = buildPrintHtml(ctl, gantt.current?.chart() ?? null);
-            ctl.fullRender = false;
-            ctl.touch();
-            printPage(html);
-          }),
-        );
-      },
+      print: () => void capture().then((input) => input && printPage(ganttPrintHtml(input))),
       insertSubproject: async () => {
         const f = await pickAndRead([{ name: 'Proyectos', extensions: ['novaplan', 'xml'] }]).catch(() => null);
         if (!f) return;
@@ -356,7 +420,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       // the close guard asks about unsaved changes, here and from the title bar
       close: () => void closeThisWindow(),
     }),
-    [ctl, loadFile, saveNow, printPage, module.name],
+    [ctl, loadFile, saveNow, printPage, capture, module.name],
   );
 
   useEffect(() => {
@@ -449,9 +513,13 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       { kind: 'command', command: 'plan.save' },
       { kind: 'command', command: 'plan.saveAs' },
       { kind: 'command', command: 'plan.import.mspdi' },
+      { kind: 'command', command: 'plan.import.sheet' },
       { kind: 'command', command: 'plan.export.mspdi' },
+      { kind: 'command', command: 'plan.export.xlsx' },
       { kind: 'command', command: 'plan.export.csv' },
       { kind: 'command', command: 'plan.print' },
+      { kind: 'command', command: 'plan.pageSetup' },
+      { kind: 'command', command: 'plan.copyPicture' },
       { kind: 'separator' },
       ...pages,
       { kind: 'command', command: 'plan.about' },
@@ -521,7 +589,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.view === 'resourceUsage' && <UsageView ctl={ctl} mode="resource" />}
         {ctl.view === 'resourceSheet' && <ResourceSheet ctl={ctl} onInfo={(id) => { ctl.foundResource = id; setDialog('resource'); }} />}
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
-        {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
+        {ctl.view === 'reports' && <ReportsView ctl={ctl} onEdit={(existing) => setDialog(existing ? 'reportEdit' : 'reportNew')} />}
         {ctl.details && ctl.view !== 'reports' && <TaskDetails ctl={ctl} />}
         </div>
         {ctl.inspector && <Inspector ctl={ctl} onLevel={() => setDialog('level')} onClose={() => ctl.toggleInspector()} />}
@@ -529,6 +597,18 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {(dialog === 'barStyles' || dialog === 'textStyles' || dialog === 'grid' || dialog === 'timescale' || dialog === 'taskFormat') && <GanttDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {(dialog === 'recurring' || dialog === 'update' || dialog === 'resource') && <ProgramDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
+        {dialog === 'pageSetup' && (
+          <PageSetupDialog
+            ctl={ctl}
+            capture={capture}
+            report={ctl.view === 'reports' ? (setup, width) => reportHtml(setup, width)?.page ?? null : null}
+            onPrint={(setup, input) => printPage(ctl.view === 'reports' ? (reportHtml(setup)?.page ?? '') : input ? ganttPrintHtml({ ...input, page: setup }) : '')}
+            onClose={closeDialog}
+          />
+        )}
+        {dialog === 'picture' && <PictureDialog ctl={ctl} capture={capture} screen={gantt.current?.visibleSpan() ?? null} selected={ctl.display().flatMap((row, i) => (row.kind === 'task' && ctl.selected.includes(row.index) ? [i] : []))} onTake={takePicture} onClose={closeDialog} />}
+        {(dialog === 'reportNew' || dialog === 'reportEdit') && <ReportDialog ctl={ctl} edit={dialog === 'reportEdit'} onClose={closeDialog} />}
+        <ImportDialog ctl={ctl} request={importing} onDone={imported} onClose={() => setImporting(null)} />
         {dialog === 'spelling' && (
           <PlacesSpellDialog
             id="pl-sp"

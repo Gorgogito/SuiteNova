@@ -1,5 +1,7 @@
 import { dayBasis } from './ops';
 import { validZone } from './zone';
+import { sanitizePage } from './page';
+import { sanitizeReports } from './customReports';
 import { sanitizeFormat, sanitizeGantt } from './gantt';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOf, isoOfTime, newId, newProject, standardCalendar, timeOf,
@@ -267,6 +269,8 @@ export function parseProject(text: string): Project {
     ...(raw.taskCalendarDays === true ? { taskCalendarDays: true } : {}),
     ...(typeof raw.timeZone === 'string' && validZone(raw.timeZone) ? { timeZone: raw.timeZone } : {}),
     ...(raw.weightedEarnedValue === true ? { weightedEarnedValue: true } : {}),
+    ...(sanitizePage(raw.page) ? { page: sanitizePage(raw.page)! } : {}),
+    ...(sanitizeReports(raw.reports).length ? { reports: sanitizeReports(raw.reports) } : {}),
     ...(Array.isArray(raw.macros) && raw.macros.length ? { macros: raw.macros.filter((m: any) => typeof m?.name === 'string' && typeof m?.code === 'string').map((m: any) => ({ name: m.name, code: m.code })) } : {}),
   };
 }

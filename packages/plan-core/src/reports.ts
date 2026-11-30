@@ -21,13 +21,23 @@ export interface TableSpec {
   rows: (string | number)[][];
 }
 
+/** A piece of a report in the order the user put it. */
+export type ReportBlockRef = { kind: 'kpis'; from: number; to: number } | { kind: 'text'; text: string } | { kind: 'chart'; index: number } | { kind: 'table'; index: number };
+
 export interface Report {
-  id: ReportId;
+  /** One of the built-in reports, or the id of one made by the user. */
+  id: ReportId | (string & Record<never, never>);
   title: string;
   kpis: { label: string; value: string; tone?: 'good' | 'bad' | 'warn' }[];
   charts: ChartSpec[];
   tables: TableSpec[];
+  /** Order of the pieces; without it: figures, charts, tables. */
+  layout?: ReportBlockRef[];
 }
+
+/** The pieces of a report in order. */
+export const reportLayout = (r: Report): ReportBlockRef[] =>
+  r.layout ?? [{ kind: 'kpis', from: 0, to: r.kpis.length }, ...r.charts.map((_, index) => ({ kind: 'chart' as const, index })), ...r.tables.map((_, index) => ({ kind: 'table' as const, index }))];
 
 export type ReportId = 'overview' | 'cost' | 'work' | 'resources' | 'earned' | 'burndown';
 

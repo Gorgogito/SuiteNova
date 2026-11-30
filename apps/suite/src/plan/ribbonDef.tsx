@@ -190,7 +190,7 @@ export function planTabs(): RibbonTab[] {
             icon: 'list',
             size: 'large',
             keytip: 'RS',
-            entries: REPORTS.map((r) => cmd(`plan.report.${r.id}`)),
+            entries: [...REPORTS.map((r) => cmd(`plan.report.${r.id}`)), cmd('plan.report.new'), cmd('plan.report.edit')],
           },
         ],
       },
@@ -200,6 +200,7 @@ export function planTabs(): RibbonTab[] {
         icon: 'exportFile',
         items: [
           { kind: 'button', command: 'plan.import.mspdi', size: 'large', keytip: 'IM' },
+          { kind: 'button', command: 'plan.import.sheet', size: 'large', keytip: 'IX' },
           {
             kind: 'dropdown',
             id: 'exportMenu',
@@ -207,7 +208,7 @@ export function planTabs(): RibbonTab[] {
             icon: 'exportFile',
             size: 'large',
             keytip: 'EX',
-            entries: [cmd('plan.export.mspdi'), cmd('plan.export.mspdi.ext'), cmd('plan.export.csv'), cmd('plan.print'), cmd('plan.export.report.csv'), cmd('plan.export.report.html'), cmd('plan.print.report')],
+            entries: [cmd('plan.export.xlsx'), cmd('plan.export.mspdi'), cmd('plan.export.mspdi.ext'), cmd('plan.export.csv'), cmd('plan.print'), cmd('plan.pageSetup'), cmd('plan.export.report.xlsx'), cmd('plan.export.report.csv'), cmd('plan.export.report.html'), cmd('plan.print.report')],
           },
         ],
       },
@@ -325,6 +326,7 @@ export function planTabs(): RibbonTab[] {
         ],
       },
       { id: 'zoomchart', label: 'Escala', icon: 'calendar', items: [btn('plan.gantt.timescale', 'ES', 'large'), btn('plan.zoom.in', 'AC'), btn('plan.zoom.out', 'AL'), btn('plan.zoom.project', 'PE'), btn('plan.zoom.selection', 'TS')] },
+      { id: 'paper', label: 'Imprimir', icon: 'print', items: [btn('plan.pageSetup', 'CG', 'large'), btn('plan.copyPicture', 'IG', 'large')] },
     ],
   };
   return [task, resource, project, view, format, developer, helpTab()];

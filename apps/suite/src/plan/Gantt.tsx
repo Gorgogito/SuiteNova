@@ -11,7 +11,10 @@ import { HEAD_H, centred, timescale } from './timescale';
 
 export interface GanttHandle {
   /** The chart as drawn (all of it when `fullRender` is on), to be printed. */
-  chart(): PrintChart | null;
+  /** With `range`, only the part of the chart between those moments. */
+  chart(range?: { from: Time; to: Time }): PrintChart | null;
+  /** The moments at the two edges of the chart on screen. */
+  visibleSpan(): { from: Time; to: Time } | null;
   /** Widen (> 1) or narrow the days, keeping the middle of the chart in place. */
   zoomBy(factor: number): void;
   /** Zoom so that the time between the two moments fills the chart. */
@@ -157,7 +160,12 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   };
 
   useImperativeHandle(ref, () => ({
-    chart() {
+    visibleSpan() {
+      const el = scroller.current;
+      if (!el) return null;
+      return { from: Math.round(dayAt(0) * 1440), to: Math.round(dayAt(Math.max(1, el.clientWidth - paneW)) * 1440) };
+    },
+    chart(range) {
       const layer = scroller.current?.querySelector('svg.pl-svg .pl-layer');
       const defs = scroller.current?.querySelector('svg.pl-svg defs');
       if (!layer || !defs) return null;
@@ -172,7 +180,17 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
         if (look.slack && s.slack > 0 && !s.summary) right = Math.max(right, x(sched.calendars.get(s.calendar).addWork(s.finish, s.slack)) + 8);
       });
       const snap = bottomUnit === 'hour' ? ppd : 7 * ppd;
-      return { defs: defs.outerHTML, body: layer.innerHTML, width: Math.min(width, Math.ceil(right)), ticks: timescale(tiers, lo, hi, lo, hi, ppd, isOff), snap, centred: tiers.map(centred) };
+      let left = 0;
+      let end = Math.min(width, Math.ceil(right));
+      if (range) {
+        // the chart starts on a whole mark, so the time marks of every sheet line up
+        left = Math.max(0, Math.floor(Math.max(0, x(range.from)) / snap) * snap);
+        end = Math.max(left + 1, Math.min(width, Math.ceil(x(range.to))));
+      }
+      // written as XML, so the same drawing serves for the printed page and for a picture
+      const xml = new XMLSerializer();
+      const body = Array.from(layer.childNodes, (node) => xml.serializeToString(node)).join('');
+      return { defs: xml.serializeToString(defs), body, left, width: end, ticks: timescale(tiers, lo, hi, lo, hi, ppd, isOff), snap, centred: tiers.map(centred) };
     },
     zoomBy(factor) {
       const el = scroller.current;

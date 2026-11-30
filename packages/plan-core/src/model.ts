@@ -1,3 +1,5 @@
+import type { CustomReport } from './customReports';
+import type { PageSetup } from './page';
 import type { GanttSettings, TaskFormat } from './gantt';
 /** Calendar days since 1970-01-01 (UTC). */
 export type Day = number;
@@ -346,6 +348,10 @@ export interface Project {
   layout?: TableLayout;
   /** Currency symbol shown with costs. */
   currency: string;
+  /** Paper, margins, header, footer and legend for printing (absent = the usual ones). */
+  page?: PageSetup;
+  /** Reports made by the user. */
+  reports?: CustomReport[];
   /** A task advances only while the calendar of the task and the calendar of at least one of its work resources are both working. */
   resourceCalendars?: boolean;
   /** "Days" typed or shown for a task use the hours per day of that task's own calendar. */

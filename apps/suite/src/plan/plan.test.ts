@@ -23,6 +23,8 @@ function setup() {
     importMspdi: async () => undefined,
     exportMspdi: async () => undefined,
     exportCsv: async () => undefined,
+    exportXlsx: async () => undefined,
+    importSheet: async () => undefined,
     exportMspdiExtended: async () => undefined,
     exportReport: async () => undefined,
     printReport: () => undefined,

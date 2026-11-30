@@ -212,3 +212,31 @@ asignación «sin asignar». Diferencias que quedan: en `LIMITACIONES.md`.
 
 Pruebas: 33 nuevas en `plan-core`, 10 en la aplicación y `scripts/e2e-plan-programming.mjs` (13), con las capturas
 revisadas. Los cuadros **no se han comparado** con los de Project. No probado en la aplicación de escritorio.
+
+### Fase 7 (hecha, 2026-11-30): imprimir, informes e intercambio
+
+- **Configurar página** (`page.ts`, guardada en el proyecto): papel, márgenes, escala o «tantas hojas», encabezado y
+  pie con campos, leyenda y vista previa. La impresión por hojas sale de esa configuración.
+- **Copiar como imagen:** la tabla y el Gantt en un solo dibujo (SVG a PNG), con filas, fechas y leyenda a elegir.
+- **Excel** (`excel.ts`, con `xlsx-io`): tareas, recursos y asignaciones. Al volver se aplican **solo las celdas
+  cambiadas**, comparando con una hoja oculta que guarda lo que salió; cada una entra como si se escribiera en la tabla,
+  así las fechas que solo viajaron no ponen restricciones. También importa CSV y libros ajenos, eligiendo columnas.
+- **Informes propios** (`customReports.ts`): cifras, textos, tablas y gráficos en el orden que se quiera; se exportan
+  a Excel, CSV y HTML.
+- **XML:** contra el esquema publicado por Microsoft (2007) no validaba. Se corrigió: faltaba `CurrencyCode`, había
+  elementos fuera de orden (encabezado, excepciones de calendario, resumen del proyecto, atributos extendidos y líneas
+  base) y las tasas de materiales usaban un formato no admitido. El esquema es antiguo: los elementos nuevos que escribe
+  Project se apartan antes de validar (`scripts/validate-mspdi.ps1`), y aun un XML del propio Project con línea base
+  no lo cumple.
+
+**Fallos encontrados en las capturas y corregidos:** la leyenda anunciaba «Hoy» sin estar en el diagrama; la vista
+previa de un informe salía gris; un libro de otra copia del proyecto se daba entero por nuevo; la importación contaba
+como cambiado lo que no cambiaba.
+
+**Comprobado con Excel** (16.0.20726, por automatización): abre el libro sin reparar, y lo que guarda (sin cambios,
+editado y como CSV en UTF-8 y en la codificación de Windows) se importa como se esperaba. **Con Project no:** Office se
+actualizó y su automatización dejó de arrancar, así que los XML con estos cambios no se han abierto en él.
+
+Pruebas: 11 nuevas en `plan-core`, las de `excel.test.ts` y `print.test.ts` en la aplicación y
+`scripts/e2e-plan-exchange.mjs` (16), con las capturas revisadas. No probado en la aplicación de escritorio ni con una
+impresora.

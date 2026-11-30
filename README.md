@@ -60,6 +60,8 @@ node scripts/e2e-plan-table.mjs --shots dir  # Plan: divisor, columnas, arrastra
 node scripts/e2e-plan-chart.mjs --shots dir  # Plan: estilos del Gantt, escala y zoom, seguimiento y línea de progreso (13)
 node scripts/e2e-plan-views.mjs --shots dir  # Plan: calendario, línea de tiempo, organizador, vista dividida e inspector (14)
 node scripts/e2e-plan-programming.mjs --shots dir  # Plan: inactivas, periódicas, desde el fin, actualizar, tarifas y contornos (13)
+node scripts/e2e-plan-exchange.mjs --shots dir  # Plan: configurar página, imagen, Excel, CSV e informes propios (16)
+pwsh scripts/validate-mspdi.ps1 -Schema mspdi_pj12.xsd -Reference de-project.xml archivo.xml  # XML contra el esquema de Microsoft (no incluido)
 node scripts/e2e-diagram.mjs --shots dir     # ídem para Nova Diagram (27 comprobaciones)
 node scripts/e2e-diagram-fixes.mjs --shots dir # Diagram: impresión, guardar al escribir, conectores, zoom (9)
 node scripts/e2e-diagram-visio.mjs --shots dir # Diagram: abrir y guardar dibujos de Visio (6)

@@ -1,7 +1,7 @@
 import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
 import {
-  bucketsOf, buildReport, dayBasis, dayOfTime, formatDuration, formatTime, formatValue, networkLayout, nowIn, resourceUsage, taskUsage, REPORTS, deleteResource,
+  bucketsOf, reportById, reportLayout, dayBasis, dayOfTime, formatDuration, formatTime, formatValue, networkLayout, nowIn, resourceUsage, taskUsage, REPORTS, deleteResource,
   type ChartSpec, type Project, type Resource, type UsageSeries,
 } from '@suitenova/plan-core';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -395,67 +395,111 @@ export function ResourceGraph({ ctl }: { ctl: PlanCtl }) {
 
 // ---------- visual reports ----------
 
-export function ReportsView({ ctl }: { ctl: PlanCtl }) {
+export function ReportsView({ ctl, onEdit }: { ctl: PlanCtl; onEdit: (existing: boolean) => void }) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const s = ctl.sched;
   const p = ctl.project;
-  const report = useMemo(() => (s && s.tasks.length ? buildReport(ctl.reportId, p, s, { baseline: ctl.baselineShown, now: nowIn(p.timeZone) }) : null), [p, s, ctl.reportId, ctl.baselineShown]);
+  const report = useMemo(() => (s && s.tasks.length ? reportById(ctl.reportId, p, s, { baseline: ctl.baselineShown, now: nowIn(p.timeZone) }) : null), [p, s, ctl.reportId, ctl.baselineShown]);
+  const own = p.reports ?? [];
+  const mine = own.some((r) => r.id === report?.id);
+  // what the user wrote (names, titles, task names) is shown as written
+  const say = (text: string) => (mine ? text : t(text));
   if (!report) return <Empty text="No hay tareas con las que construir informes." />;
   return (
     <div className="pl-view pl-reports">
       <div className="pl-viewbar" role="tablist" aria-label={t('Informes')}>
-        {REPORTS.map((r) => (
-          <button key={r.id} type="button" role="tab" aria-selected={ctl.reportId === r.id} className={`pl-tab${ctl.reportId === r.id ? ' is-on' : ''}`} onClick={() => ctl.setReport(r.id)}>
-            {t(r.title)}
+        {[...REPORTS.map((r) => ({ id: r.id as string, name: t(r.title) })), ...own.map((r) => ({ id: r.id, name: r.name }))].map((r) => (
+          <button key={r.id} type="button" role="tab" aria-selected={report.id === r.id} className={`pl-tab${report.id === r.id ? ' is-on' : ''}`} onClick={() => ctl.setReport(r.id)}>
+            {r.name}
           </button>
         ))}
+        <button type="button" className="nv-btn nv-btn--small" onClick={() => onEdit(false)}>
+          {t('Nuevo informe…')}
+        </button>
+        {mine && (
+          <button type="button" className="nv-btn nv-btn--small" onClick={() => onEdit(true)}>
+            {t('Editar informe…')}
+          </button>
+        )}
       </div>
-      <h2 className="pl-reporth">{t(report.title)}</h2>
-      <div className="pl-kpis">
-        {report.kpis.map((k) => (
-          <div key={k.label} className={`pl-kpi${k.tone ? ` is-${k.tone}` : ''}`}>
-            <div className="pl-kpi-v">{k.value}</div>
-            <div className="pl-kpi-l">{t(k.label)}</div>
+      <h2 className="pl-reporth">{say(report.title)}</h2>
+      {!report.layout && (
+        <>
+          <div className="pl-kpis">
+            {report.kpis.map((k) => (
+              <div key={k.label} className={`pl-kpi${k.tone ? ` is-${k.tone}` : ''}`}>
+                <div className="pl-kpi-v">{k.value}</div>
+                <div className="pl-kpi-l">{t(k.label)}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="pl-charts">
-        {report.charts.map((c) => (
-          <div key={c.id} className="pl-chartcard">
-            <Chart spec={c} />
+          <div className="pl-charts">
+            {report.charts.map((c) => (
+              <div key={c.id} className="pl-chartcard">
+                <Chart spec={c} />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      {report.tables.map((tb) => (
-        <section key={tb.title} className="pl-reporttable">
-          <h3>{t(tb.title)}</h3>
-          <table className="pl-usage" aria-label={t(tb.title)}>
-            <thead>
-              <tr>
-                {tb.columns.map((c) => (
-                  <th key={c}>{t(c)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {tb.rows.map((r, i) => (
-                <tr key={i}>
-                  {r.map((v, k) => (
-                    <td key={k} className={typeof v === 'number' ? 'pl-usenum' : ''}>
-                      {typeof v === 'string' ? t(v) : v}
-                    </td>
+        </>
+      )}
+      {reportLayout(report).filter((b) => !!report.layout || b.kind === 'table').map((b, n) => {
+        if (b.kind === 'text')
+          return (
+            <p key={n} className="pl-reportp">
+              {b.text}
+            </p>
+          );
+        if (b.kind === 'kpis')
+          return (
+            <div key={n} className="pl-kpis">
+              {report.kpis.slice(b.from, b.to).map((k) => (
+                <div key={k.label} className={`pl-kpi${k.tone ? ` is-${k.tone}` : ''}`}>
+                  <div className="pl-kpi-v">{k.value}</div>
+                  <div className="pl-kpi-l">{t(k.label)}</div>
+                </div>
+              ))}
+            </div>
+          );
+        if (b.kind === 'chart')
+          return (
+            <div key={n} className="pl-charts">
+              <div className="pl-chartcard">
+                <Chart spec={report.charts[b.index]!} />
+              </div>
+            </div>
+          );
+        const tb = report.tables[b.index]!;
+        return (
+          <section key={n} className="pl-reporttable">
+            <h3>{say(tb.title)}</h3>
+            <table className="pl-usage" aria-label={say(tb.title)}>
+              <thead>
+                <tr>
+                  {tb.columns.map((c, k) => (
+                    <th key={k}>{t(c)}</th>
                   ))}
                 </tr>
-              ))}
-              {tb.rows.length === 0 && (
-                <tr>
-                  <td colSpan={tb.columns.length}>{t('Sin datos')}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
-      ))}
+              </thead>
+              <tbody>
+                {tb.rows.map((r, i) => (
+                  <tr key={i}>
+                    {r.map((v, k) => (
+                      <td key={k} className={typeof v === 'number' ? 'pl-usenum' : 'pl-reportcell'}>
+                        {typeof v === 'string' ? say(v) : v}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                {tb.rows.length === 0 && (
+                  <tr>
+                    <td colSpan={Math.max(1, tb.columns.length)}>{t('Sin datos')}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
     </div>
   );
 }

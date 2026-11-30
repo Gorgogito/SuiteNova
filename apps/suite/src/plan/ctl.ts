@@ -4,7 +4,7 @@ import {
   newAssignment, setAssignments, sanitizeFormat, sanitizeGantt, textStyleOf, type GanttSettings, type TaskFormat, type TextStyle, type TimeTier,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   editRecurring, insertRecurring, setActive, updateProgress, type Recurrence, type UpdateMode,
-  type LevelOptions, type ReportId, type Step,
+  type LevelOptions, type CustomReport, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
 } from '@suitenova/plan-core';
 import { getLocale, t } from '@suitenova/core-ui';
@@ -90,7 +90,8 @@ export class PlanCtl {
   dayWidth: number | null = null;
   /** The resource the last search stopped on. */
   foundResource: string | null = null;
-  reportId: ReportId = 'overview';
+  /** The report on screen: a built-in one or one of the project's. */
+  reportId: string = 'overview';
   /** Time unit of the usage tables and the resource graph. */
   usageStep: Step = 'week';
   fileName: string | null = null;
@@ -388,10 +389,34 @@ export class PlanCtl {
     const now = this.textStyle(i)[key] ?? (key === 'bold' && !!s?.summary);
     this.formatSelected((f) => ({ ...f, text: { ...f.text, [key]: !now } }));
   }
-  setReport(id: ReportId): void {
+  setReport(id: string): void {
     this.reportId = id;
     this.view = 'reports';
     this.touch();
+  }
+  /** Add a report of the user's, or change it, and show it. */
+  saveReport(report: CustomReport): void {
+    const list = this.project.reports ?? [];
+    const next = list.some((r) => r.id === report.id) ? list.map((r) => (r.id === report.id ? report : r)) : [...list, report];
+    if (JSON.stringify(next) !== JSON.stringify(list)) this.commit({ ...this.project, reports: next });
+    this.setReport(report.id);
+  }
+  deleteReport(id: string): void {
+    const list = this.project.reports ?? [];
+    if (!list.some((r) => r.id === id)) return;
+    const rest = list.filter((r) => r.id !== id);
+    const next: Project = { ...this.project, reports: rest };
+    if (!rest.length) delete next.reports;
+    this.commit(next);
+    this.setReport('overview');
+  }
+  /** Take what a spreadsheet brought in: one undo step, or another project when it made a new one. */
+  applyImport(project: Project, replace: boolean): void {
+    if (replace) {
+      this.load(project, null, null);
+      this.dirty = true;
+      this.touch();
+    } else this.commit(project);
   }
   setUsageStep(s: Step): void {
     this.usageStep = s;
