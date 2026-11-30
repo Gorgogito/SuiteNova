@@ -21,16 +21,18 @@ const TASK_FIELDS: [(t: Task, p: Project) => unknown, (t: Task, p: Project) => s
   [(t) => t.fixedCost, (t) => `FixedCost = ${num(t.fixedCost)}`],
   [(t) => t.priority ?? 500, (t) => `Priority = ${num(t.priority ?? 500)}`],
   [(t) => t.manual, (t) => `Manual = ${t.manual ? 'True' : 'False'}`],
+  [(t) => !t.inactive, (t) => `Active = ${t.inactive ? 'False' : 'True'}`],
   [(t, p) => formatPredecessors(p, t), (t, p) => `Predecessors = ${vbString(formatPredecessors(p, t))}`],
   [(t, p) => namesOf(t, p), (t, p) => `ResourceNames = ${vbString(namesOf(t, p))}`],
 ];
-const HANDLED = new Set(['id', 'name', 'notes', 'duration', 'estimated', 'elapsed', 'percent', 'outline', 'fixedCost', 'priority', 'manual', 'links', 'assignments']);
+const HANDLED = new Set(['id', 'name', 'notes', 'duration', 'estimated', 'elapsed', 'percent', 'outline', 'fixedCost', 'priority', 'manual', 'inactive', 'links', 'assignments']);
 
 const RESOURCE_FIELDS: [keyof Resource, (r: Resource) => string][] = [
   ['name', (r) => `Name = ${vbString(r.name)}`],
   ['type', (r) => `Type = ${Math.max(0, TYPES.indexOf(r.type))}`],
   ['maxUnits', (r) => `MaxUnits = ${num(r.maxUnits)}`],
   ['rate', (r) => `StandardRate = ${num(r.rate)}`],
+  ['overtimeRate', (r) => `OvertimeRate = ${num(r.overtimeRate ?? 0)}`],
   ['costPerUse', (r) => `CostPerUse = ${num(r.costPerUse)}`],
   ['group', (r) => `Group = ${vbString(r.group)}`],
   ['email', (r) => `EmailAddress = ${vbString(r.email)}`],
@@ -64,6 +66,9 @@ const LABELS: Record<string, string> = {
   subproject: 'subproyectos',
   fixedCostAccrual: 'acumulación del costo fijo',
   format: 'formato de las tareas',
+  recurrence: 'tareas periódicas',
+  rates: 'tablas de costos',
+  availability: 'disponibilidad de los recursos',
   timeline: 'línea de tiempo',
 };
 const label = (k: string) => LABELS[k] ?? k;
@@ -87,6 +92,9 @@ export function describeChange(prev: Project, next: Project): { lines: string[];
   const later: [Task, Task, string][] = [];
   const set = (before: Task, after: Task, at: string) => {
     for (const [get, line] of TASK_FIELDS) if (!same(get(before, prev), get(after, next))) lines.push(`${at}.${line(after, next)}`);
+    // a macro names the resources of a task, but not how each of them works on it
+    const how = (t: Task) => t.assignments.filter((a) => a.overtime || a.contour || a.rateTable).map((a) => [a.resource, a.overtime, a.contour, a.rateTable]);
+    if (!same(how(before), how(after))) un.add('horas extra, contornos y tablas de costos de las asignaciones');
     for (const k of otherChanges(before, after, HANDLED)) un.add(label(k));
   };
 

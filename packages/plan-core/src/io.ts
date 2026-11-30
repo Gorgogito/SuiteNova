@@ -3,7 +3,8 @@ import { validZone } from './zone';
 import { sanitizeFormat, sanitizeGantt } from './gantt';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOf, isoOfTime, newId, newProject, standardCalendar, timeOf,
-  type Accrual, type Assignment, type Baseline, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomValue, type FilterDef, type GroupDef, type Link, type LinkType, type Project, type Resource, type Task, type TaskType, type Time, type WorkPeriod, type TableLayout } from './model';
+  type Accrual, type Assignment, type Availability, type Baseline, type CalendarDef, type ConstraintType, type Contour, type CustomFieldDef, type CustomValue, type FilterDef, type GroupDef, type Link, type LinkType, type Project, type RateRow, type Recurrence, type Resource, type Task, type TaskType, type Time, type WorkPeriod, type TableLayout } from './model';
+import { CONTOURS } from './taskcalc';
 import { normalizePeriods } from './calendar';
 import { formatDuration, formatPredecessors } from './ops';
 import { durationLabel, schedule } from './schedule';
@@ -46,13 +47,43 @@ function sanitizeCustomMap(v: unknown): Record<string, CustomValue> {
   return out;
 }
 
+function sanitizeAssignment(a: any): Assignment {
+  const out: Assignment = { resource: a.resource, units: num(a.units, 1), actualWork: timeOrNull(a.actualWork), actualCost: timeOrNull(a.actualCost) };
+  if (num(a.overtime) > 0) out.overtime = Math.round(a.overtime);
+  if (typeof a.contour === 'string' && Object.hasOwn(CONTOURS, a.contour)) out.contour = a.contour as Contour;
+  if (num(a.span) > 0 && a.span < 1) out.span = a.span;
+  if (Number.isInteger(a.rateTable) && a.rateTable >= 1 && a.rateTable <= 4) out.rateTable = a.rateTable;
+  return out;
+}
+
+const int = (v: unknown, lo: number, hi: number): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : null);
+
+function sanitizeRecurrence(raw: any): Recurrence | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.from !== 'number') return null;
+  const out: Recurrence = { freq: pick(raw.freq, ['daily', 'weekly', 'monthly', 'yearly'] as const, 'weekly'), every: int(raw.every, 1, 999) ?? 1, from: Math.round(raw.from), duration: Math.max(0, Math.round(num(raw.duration, 480))) };
+  if (raw.workdays === true) out.workdays = true;
+  if (raw.elapsed === true) out.elapsed = true;
+  if (Array.isArray(raw.days)) out.days = [...new Set<number>(raw.days.filter((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6))];
+  const day = int(raw.day, 1, 31);
+  if (day !== null) out.day = day;
+  if (raw.nth && int(raw.nth.week, 1, 5) !== null && int(raw.nth.dow, 0, 6) !== null) out.nth = { week: int(raw.nth.week, 1, 5)!, dow: int(raw.nth.dow, 0, 6)! };
+  const month = int(raw.month, 0, 11);
+  if (month !== null) out.month = month;
+  const count = int(raw.count, 1, 500);
+  if (count !== null) out.count = count;
+  if (typeof raw.until === 'number' && Number.isFinite(raw.until)) out.until = Math.round(raw.until);
+  return out;
+}
+
+const dayOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
+
 function sanitizeTask(r: any, ids: Set<string>): Task {
   let id = str(r?.id) || newId('t');
   while (ids.has(id)) id = newId('t');
   ids.add(id);
   const ct = pick<ConstraintType>(r?.constraint?.type, CONSTRAINTS, 'asap');
   const assignments: Assignment[] = Array.isArray(r?.assignments)
-    ? r.assignments.filter((a: any) => typeof a?.resource === 'string').map((a: any): Assignment => ({ resource: a.resource, units: num(a.units, 1), actualWork: timeOrNull(a.actualWork), actualCost: timeOrNull(a.actualCost) }))
+    ? r.assignments.filter((a: any) => typeof a?.resource === 'string').map(sanitizeAssignment)
     : [];
   const links: Link[] = Array.isArray(r?.links)
     ? r.links.filter((l: any) => typeof l?.task === 'string').map((l: any): Link => ({ task: l.task, type: pick<LinkType>(l.type, ['FS', 'SS', 'FF', 'SF'] as const, 'FS'), lag: Math.round(num(l.lag)), ...(l.elapsed ? { elapsed: true } : {}), ...(l.percent ? { percent: true } : {}) }))
@@ -89,6 +120,9 @@ function sanitizeTask(r: any, ids: Set<string>): Task {
   if (typeof r?.levelDelay === 'number' && r.levelDelay > 0) t.levelDelay = Math.round(r.levelDelay);
   if (r?.estimated === true) t.estimated = true;
   if (r?.timeline === 'bar' || r?.timeline === 'callout') t.timeline = r.timeline;
+  if (r?.inactive === true) t.inactive = true;
+  const recurrence = sanitizeRecurrence(r?.recurrence);
+  if (recurrence) t.recurrence = recurrence;
   if (r?.subproject && typeof r.subproject === 'object') t.subproject = { name: str(r.subproject.name), path: typeof r.subproject.path === 'string' ? r.subproject.path : null, ...(r.subproject.live === true ? { live: true } : {}), ...(typeof r.subproject.stamp === 'string' ? { stamp: r.subproject.stamp } : {}) };
   if (typeof r?.origin === 'string') t.origin = r.origin;
   const format = sanitizeFormat(r?.format);
@@ -97,7 +131,16 @@ function sanitizeTask(r: any, ids: Set<string>): Task {
 }
 
 function sanitizeResource(r: any): Resource {
+  const rates: RateRow[] = Array.isArray(r?.rates)
+    ? r.rates.filter((x: any) => Number.isInteger(x?.table) && x.table >= 0 && x.table <= 4).map((x: any): RateRow => ({ table: x.table, from: dayOrNull(x.from), rate: Math.max(0, num(x.rate)), overtimeRate: Math.max(0, num(x.overtimeRate)), costPerUse: Math.max(0, num(x.costPerUse)) }))
+    : [];
+  const availability: Availability[] = Array.isArray(r?.availability)
+    ? r.availability.filter((x: any) => typeof x?.units === 'number').map((x: any): Availability => ({ from: dayOrNull(x.from), to: dayOrNull(x.to), units: Math.max(0, num(x.units)) }))
+    : [];
   return {
+    ...(num(r?.overtimeRate) > 0 ? { overtimeRate: r.overtimeRate as number } : {}),
+    ...(rates.length ? { rates } : {}),
+    ...(availability.length ? { availability } : {}),
     id: str(r?.id) || newId('r'),
     name: str(r?.name),
     type: r?.type === 'material' ? 'material' : r?.type === 'cost' ? 'cost' : 'work',
@@ -219,6 +262,7 @@ export function parseProject(text: string): Project {
     view: { filter: typeof raw.view?.filter === 'string' ? raw.view.filter : null, group: typeof raw.view?.group === 'string' ? raw.view.group : null },
     currency: str(raw.currency, '€') || '€',
     ...(sanitizeLayout(raw.layout) ? { layout: sanitizeLayout(raw.layout)! } : {}),
+    ...(raw.fromFinish === true && typeof raw.finish === 'number' && Number.isFinite(raw.finish) ? { fromFinish: true, finish: raw.finish } : {}),
     ...(raw.resourceCalendars === true ? { resourceCalendars: true } : {}),
     ...(raw.taskCalendarDays === true ? { taskCalendarDays: true } : {}),
     ...(typeof raw.timeZone === 'string' && validZone(raw.timeZone) ? { timeZone: raw.timeZone } : {}),

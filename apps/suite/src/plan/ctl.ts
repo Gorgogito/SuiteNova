@@ -3,6 +3,7 @@ import {
   branchIds, copyTasks, formatTable, freshTask, insertTask, moveTasks, parentsOf, parseTable, pasteTasks, readTaskClip, writeTaskClip, type TableLayout,
   newAssignment, setAssignments, sanitizeFormat, sanitizeGantt, textStyleOf, type GanttSettings, type TaskFormat, type TextStyle, type TimeTier,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
+  editRecurring, insertRecurring, setActive, updateProgress, type Recurrence, type UpdateMode,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
 } from '@suitenova/plan-core';
@@ -42,7 +43,7 @@ export const MAX_COLUMN = 1200;
 /** The project with a task made to start at `start`: its dates when it is manual, "not before" otherwise. */
 function startingAt(p: Project, i: number, start: Time, length: number): Project {
   const task = p.tasks[i]!;
-  return task.manual ? updateTask(p, task.id, { manualStart: start, manualFinish: start + length }) : updateTask(p, task.id, { constraint: { type: 'snet', date: start } });
+  return task.manual ? updateTask(p, task.id, { manualStart: start, manualFinish: start + length }) : updateTask(p, task.id, { constraint: { type: p.fromFinish ? 'snlt' : 'snet', date: start } });
 }
 
 const sameText = (a: string, b: string) => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
@@ -176,7 +177,10 @@ export class PlanCtl {
     const p = this.preview ?? this.project;
     if (this.cache?.project !== p) {
       try {
-        this.cache = { project: p, result: schedule(p) };
+        const result = schedule(p);
+        // scheduled from the finish, the start is a result: everything that reads it finds it up to date
+        if (p.fromFinish) p.start = result.start;
+        this.cache = { project: p, result };
       } catch (e) {
         this.cache = { project: p, result: { error: (e as Error).message } };
       }
@@ -750,8 +754,8 @@ export class PlanCtl {
     const s = this.sched;
     for (const i of this.selected) {
       const t = p.tasks[i]!;
-      // percent on a summary is calculated from its children
-      if (s?.tasks[i]?.summary) continue;
+      // percent on a summary is calculated from its children; an inactive task does not advance
+      if (s?.tasks[i]?.summary || (percent > 0 && s?.tasks[i]?.inactive)) continue;
       p = updateTask(p, t.id, { percent });
     }
     this.commit(p);
@@ -767,6 +771,42 @@ export class PlanCtl {
       p = updateTask(p, p.tasks[i]!.id, on ? { manual: true, manualStart: st.start, manualFinish: st.finish } : { manual: false, manualStart: null, manualFinish: null });
     }
     this.commit(p);
+  }
+
+  /** Inactivate the selected tasks, or activate them when they all are inactive. */
+  toggleActive(): void {
+    const s = this.sched;
+    if (!s || !this.selected.length) return;
+    const ids = this.selected.map((i) => this.project.tasks[i]!.id);
+    const activate = this.selected.every((i) => s.tasks[i]!.inactive);
+    const r = setActive(this.project, ids, activate);
+    this.commit(r.project);
+    if (r.refused) this.say('Las tareas con avance no se pueden desactivar.');
+  }
+
+  /** "Update project": give the tasks the progress they should have by a date, or move what is not done after it. */
+  updateProgress(date: Time, mode: UpdateMode, onlySelected: boolean): number {
+    const s = this.sched;
+    if (!s) return 0;
+    const ids = onlySelected ? this.selected.map((i) => this.project.tasks[i]!.id) : undefined;
+    const r = updateProgress(this.project, s, date, mode, ids);
+    this.commit(r.project);
+    return r.changed;
+  }
+  /** The selected tasks advance as planned up to the status date (today when there is none). */
+  markOnTrack(): void {
+    const n = this.updateProgress(this.project.statusDate ?? nowIn(this.project.timeZone), 'percent', true);
+    this.say(n ? (n === 1 ? t('1 tarea actualizada.') : t('{n} tareas actualizadas.', { n })) : t('Ninguna tarea necesitaba cambios a esa fecha.'));
+  }
+
+  /** Create a recurring task before the selected row, or change the one with that id. Returns what is wrong, if anything. */
+  saveRecurring(name: string, recurrence: Recurrence, id?: string): string | null {
+    const at = this.active >= 0 ? this.active : this.project.tasks.length;
+    const r = id ? editRecurring(this.project, id, name, recurrence) : insertRecurring(this.project, at, name, recurrence);
+    if (r.error) return r.error;
+    this.commit(r.project);
+    this.select(r.index);
+    return null;
   }
 
   /** Link the selected tasks one after the other in row order (finish-to-start). */
@@ -1000,7 +1040,8 @@ export class PlanCtl {
       const left = task.assignments.find((a) => a.resource === from);
       const list = task.assignments.filter((a) => a.resource !== from);
       // dropped on someone who already works on it, it only leaves the other
-      if (to && !list.some((a) => a.resource === to)) list.push(newAssignment(to, left?.units ?? 1));
+      // the way of working goes with the task; what was already done and the rates belong to the one who leaves
+      if (to && !list.some((a) => a.resource === to)) list.push(left ? { ...left, resource: to, actualWork: null, actualCost: null, rateTable: undefined } : newAssignment(to, 1));
       next = setAssignments(next, task.id, list);
     }
     if (days) next = startingAt(next, i, st.start + days * 1440, st.finish - st.start);

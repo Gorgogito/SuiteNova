@@ -2,10 +2,12 @@ import { XMLBuilder, XMLParser } from 'fast-xml-parser';
 import { CalendarSet, normalizePeriods } from './calendar';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOfTime, isoOfTime, newAssignment, newId, newProject, newResource, newTask, standardCalendar, timeOf, timeOfIso,
-  type Accrual, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomFieldType, type LinkType, type Project, type TaskType, type WorkPeriod,
+  type Accrual, type CalendarDef, type ConstraintType, type Contour, type CustomFieldDef, type CustomFieldType, type LinkType, type Project, type Resource, type TaskType, type Time, type WorkPeriod,
 } from './model';
+import { contourAverage, derive } from './taskcalc';
 import { isEstimated } from './ops';
-import { schedule } from './schedule';
+import { schedule, type AssignmentCalc, type Segment } from './schedule';
+import { frontLoad, shapeOf } from './spread';
 
 const NS = 'http://schemas.microsoft.com/project';
 
@@ -16,7 +18,11 @@ export function parseIsoDuration(s: string): number {
   return Math.round(Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 60);
 }
 
-const isoDuration = (minutes: number): string => `PT${Math.floor(minutes / 60)}H${Math.round(minutes % 60)}M0S`;
+/** Minutes (which may have a fraction) as Project writes a length of time. */
+const isoDuration = (minutes: number): string => {
+  const seconds = Math.round(Math.max(0, minutes) * 6000) / 100;
+  return `PT${Math.floor(seconds / 3600)}H${Math.floor((seconds % 3600) / 60)}M${Math.round((seconds % 60) * 100) / 100}S`;
+};
 const arr = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
 // MSPDI link type: 0 FF, 1 FS, 2 SF, 3 SS
@@ -32,6 +38,42 @@ const ACCRUAL_IN: Record<number, Accrual> = { 1: 'start', 2: 'end', 3: 'prorated
 
 /** Formats 4, 6, 8, 10, 12 (and the estimated variants +32) are elapsed units. */
 const isElapsedFormat = (f: number): boolean => [4, 6, 8, 10, 12, 36, 38, 40, 42, 44].includes(f);
+
+/** Work contours by their number in Project (0 is flat; 8, a hand-made one, has no equivalent here). */
+const CONTOUR_IN: (Contour | undefined)[] = [undefined, 'back', 'front', 'doublePeak', 'earlyPeak', 'latePeak', 'bell', 'turtle'];
+
+/** Project writes amounts of money in hundredths (rates per hour or unit are written as they are). */
+const money = (v: number): number => Math.round(v * 10000) / 100;
+/** Project's own "no limit" dates. */
+const FIRST = '1984-01-01T00:00:00';
+const LAST = '2049-12-31T23:59:00';
+const dayStart = (day: number): string => isoOfTime(timeOf(day, 0));
+
+/** The cost rate tables of a resource as rows of dates, the way Project lists them. */
+function ratesOut(r: Resource): object[] {
+  const out: object[] = [];
+  for (let table = 0; table < 5; table++) {
+    const rows = (r.rates ?? []).filter((x) => x.table === table);
+    const open = table === 0 ? undefined : rows.find((x) => x.from === null);
+    const first = table === 0 ? { rate: r.rate, overtimeRate: r.overtimeRate ?? 0, costPerUse: r.costPerUse } : (open ?? { rate: 0, overtimeRate: 0, costPerUse: 0 });
+    const later = rows.filter((x) => x.from !== null).sort((a, b) => a.from! - b.from!);
+    if (table > 0 && !rows.length) continue;
+    [{ ...first, from: null }, ...later].forEach((x, k) => {
+      const next = later[k];
+      out.push({
+        RatesFrom: x.from === null ? FIRST : dayStart(x.from),
+        RatesTo: next ? dayStart(next.from!) : LAST,
+        RateTable: table,
+        StandardRate: x.rate,
+        StandardRateFormat: r.type === 'work' ? 2 : 0,
+        OvertimeRate: x.overtimeRate,
+        OvertimeRateFormat: 2,
+        CostPerUse: money(x.costPerUse),
+      });
+    });
+  }
+  return out;
+}
 
 const clock = (m: number): string => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00`;
 const minuteOfClock = (s: string): number => {
@@ -130,7 +172,28 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
 
   const bl = (i: number, id: string) => {
     const e = p.baselines[i]?.tasks[id];
-    return e ? { Number: i, Start: isoOfTime(e.start), Finish: isoOfTime(e.finish), Duration: isoDuration(e.duration), DurationFormat: 7, Work: isoDuration(e.work), Cost: Math.round(e.cost * 100) / 100 } : null;
+    return e ? { Number: i, Start: isoOfTime(e.start), Finish: isoOfTime(e.finish), Duration: isoDuration(e.duration), DurationFormat: 7, Work: isoDuration(e.work), Cost: money(e.cost) } : null;
+  };
+
+  /** The stretches of a split task, joined across the pauses that the work done has not reached yet. */
+  const reached = (i: number): Segment[] => {
+    const st = s.tasks[i]!;
+    const done = Math.round((st.duration * st.percent) / 100);
+    const out: Segment[] = [];
+    let worked = 0;
+    for (const seg of st.segments) {
+      const last = out[out.length - 1];
+      if (last && done < worked) out[out.length - 1] = { start: last.start, finish: seg.finish };
+      else if (last && done <= 0) out[out.length - 1] = { start: last.start, finish: seg.finish };
+      else out.push(seg);
+      worked += s.taskCalendars[i]!.workBetween(seg.start, seg.finish);
+    }
+    return out;
+  };
+  /** Where the work under way stopped and went on: the last pause it has reached. */
+  const pause = (i: number) => {
+    const parts = reached(i);
+    return parts.length > 1 ? { Stop: isoOfTime(parts[parts.length - 2]!.finish), Resume: isoOfTime(parts[parts.length - 1]!.start) } : {};
   };
 
   const tasks = [
@@ -138,48 +201,55 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
     ...p.tasks.map((t, i) => {
       const st = s.tasks[i]!;
       const baselines = Array.from({ length: BASELINES }, (_, k) => bl(k, t.id)).filter((x): x is NonNullable<ReturnType<typeof bl>> => x !== null);
+      /** Working minutes already done and still to do. */
+      const done = st.summary ? 0 : Math.round((st.duration * st.percent) / 100);
       return {
         UID: i + 1,
         ID: i + 1,
         Name: t.name,
+        Active: st.inactive ? 0 : 1,
+        Manual: t.manual ? 1 : 0,
         Type: TYPE_OUT[t.type],
         IsNull: 0,
         WBS: st.wbs,
         OutlineNumber: st.wbs,
         OutlineLevel: t.outline,
         Priority: t.priority ?? 500,
-        ...(t.levelDelay ? { LevelingDelay: t.levelDelay * 10, LevelingDelayFormat: 3 } : {}),
         Start: isoOfTime(st.start),
         Finish: isoOfTime(st.finish),
         Duration: isoDuration(st.duration),
+        ...(t.manual && t.manualStart !== null ? { ManualStart: isoOfTime(t.manualStart) } : {}),
+        ...(t.manual && t.manualFinish !== null ? { ManualFinish: isoOfTime(t.manualFinish) } : {}),
+        ...(t.manual ? { ManualDuration: isoDuration(st.duration) } : {}),
         DurationFormat: (t.elapsed ? 8 : 7) + (isEstimated(p, i) ? 32 : 0),
         Work: isoDuration(st.work),
+        // Project keeps only one interruption of a task here, and only once the work has got to it
+        ...(!st.summary && reached(i).length > 1 ? { ...pause(i), ResumeValid: 1 } : {}),
         EffortDriven: t.effortDriven ? 1 : 0,
+        Recurring: t.recurrence ? 1 : 0,
         Estimated: isEstimated(p, i) ? 1 : 0,
         Milestone: st.milestone ? 1 : 0,
         Summary: st.summary ? 1 : 0,
         Critical: st.critical ? 1 : 0,
         ...(t.subproject ? { IsSubproject: 1, SubprojectName: t.subproject.path ?? t.subproject.name } : {}),
-        ...(t.calendar ? { CalendarUID: cuid(t.calendar) } : { CalendarUID: -1 }),
-        // Project keeps only the last interruption of a task
-        ...(st.segments.length > 1 ? { Stop: isoOfTime(st.segments[st.segments.length - 2]!.finish), Resume: isoOfTime(st.segments[st.segments.length - 1]!.start), ResumeValid: 1 } : {}),
-        ConstraintType: CONSTRAINT_OUT[t.constraint.type],
-        ...(t.constraint.date !== null && t.constraint.type !== 'asap' && t.constraint.type !== 'alap' ? { ConstraintDate: isoOfTime(t.constraint.date) } : {}),
-        ...(t.deadline !== null ? { Deadline: isoOfTime(t.deadline) } : {}),
+        FixedCost: money(t.fixedCost),
+        FixedCostAccrual: ACCRUAL_OUT[t.fixedCostAccrual],
         PercentComplete: Math.round(st.percent),
         PercentWorkComplete: st.work > 0 ? Math.round((st.actualWork / st.work) * 100) : Math.round(st.percent),
-        FixedCost: t.fixedCost,
-        FixedCostAccrual: ACCRUAL_OUT[t.fixedCostAccrual],
-        Cost: Math.round(st.cost * 100) / 100,
-        ActualCost: Math.round(st.actualCost * 100) / 100,
-        ActualWork: isoDuration(st.actualWork),
-        RemainingWork: isoDuration(st.remainingWork),
+        Cost: money(st.cost),
+        OvertimeWork: isoDuration(st.summary ? 0 : derive(t, p.resources).overtime),
         ...(st.actualStart !== null ? { ActualStart: isoOfTime(st.actualStart) } : {}),
         ...(st.actualFinish !== null ? { ActualFinish: isoOfTime(st.actualFinish) } : {}),
-        Manual: t.manual ? 1 : 0,
-        ...(t.manual && t.manualStart !== null ? { ManualStart: isoOfTime(t.manualStart) } : {}),
-        ...(t.manual && t.manualFinish !== null ? { ManualFinish: isoOfTime(t.manualFinish) } : {}),
-        ...(t.manual ? { ManualDuration: isoDuration(st.duration) } : {}),
+        ...(st.summary ? {} : { ActualDuration: isoDuration(done) }),
+        ActualCost: money(st.actualCost),
+        ActualWork: isoDuration(st.actualWork),
+        ...(st.summary ? {} : { RemainingDuration: isoDuration(Math.max(0, st.duration - done)) }),
+        RemainingWork: isoDuration(st.remainingWork),
+        ConstraintType: CONSTRAINT_OUT[t.constraint.type],
+        ...(t.calendar ? { CalendarUID: cuid(t.calendar) } : { CalendarUID: -1 }),
+        ...(t.constraint.date !== null && t.constraint.type !== 'asap' && t.constraint.type !== 'alap' ? { ConstraintDate: isoOfTime(t.constraint.date) } : {}),
+        ...(t.deadline !== null ? { Deadline: isoOfTime(t.deadline) } : {}),
+        ...(t.levelDelay ? { LevelingDelay: t.levelDelay * 10, LevelingDelayFormat: 3 } : {}),
         ...(t.notes ? { Notes: t.notes } : {}),
         ...(t.links.length
           ? {
@@ -202,37 +272,125 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
     }),
   ];
   const resources = [
-    { UID: 0, ID: 0, Name: 'Sin asignar', Type: 1, IsNull: 0 },
+    // the row of "nobody", which Project writes without a name
+    { UID: 0, ID: 0, Type: 1, IsNull: 0 },
     ...p.resources.map((r, i) => ({
       UID: i + 1,
       ID: i + 1,
       Name: r.name,
-      Type: r.type === 'work' ? 1 : r.type === 'cost' ? 2 : 0,
+      Type: r.type === 'work' ? 1 : 0,
       IsNull: 0,
       ...(r.group ? { Group: r.group } : {}),
       ...(r.email ? { EmailAddress: r.email } : {}),
       MaxUnits: r.maxUnits,
       StandardRate: r.rate,
       StandardRateFormat: r.type === 'work' ? 2 : 0,
-      CostPerUse: r.costPerUse,
+      OvertimeRate: r.overtimeRate ?? 0,
+      OvertimeRateFormat: 2,
+      CostPerUse: money(r.costPerUse),
       ...(r.calendar ? { CalendarUID: cuid(r.calendar) } : {}),
+      IsCostResource: r.type === 'cost' ? 1 : 0,
+      ...(r.availability?.length ? { AvailabilityPeriods: { AvailabilityPeriod: r.availability.map((a) => ({ AvailableFrom: a.from === null ? FIRST : dayStart(a.from), AvailableTo: a.to === null ? LAST : isoOfTime(timeOf(a.to, 1439)), AvailableUnits: a.units })) } } : {}),
+      ...(r.type !== 'cost' && (r.rates?.length || r.overtimeRate) ? { Rates: { Rate: ratesOut(r) } } : {}),
     })),
   ];
+  /**
+   * The regular work of each day, done (type 2) and to be done (type 1). Project takes from it how a contoured
+   * assignment is spread and where a task is split (the days of a pause are left out).
+   */
+  const timephased = (i: number, days: AssignmentCalc['days'], uidOf: number): object[] => {
+    const rows: object[] = [];
+    const slot = (type: number, from: Time, to: Time, value: number) => {
+      if (to > from) rows.push({ Type: type, UID: uidOf, Start: isoOfTime(from), Finish: isoOfTime(to), Unit: 1, Value: isoDuration(value) });
+    };
+    // a pause still ahead is written as days with no work; the days of one already passed are left out
+    const parts = reached(i);
+    for (const type of [2, 1]) {
+      for (const seg of parts) {
+        const first = dayOfTime(seg.start);
+        const last = dayOfTime(Math.max(seg.start, seg.finish - 1));
+        const clockOf = seg.start - timeOf(first, 0);
+        for (let d = first; d <= last; d++) {
+          const all = days.work.get(d) ?? 0;
+          const regular = days.regular.get(d) ?? 0;
+          const done = all > 0 ? ((days.actualWork.get(d) ?? 0) * regular) / all : 0;
+          const value = type === 2 ? done : regular - done;
+          if (value <= 0.01 && (type === 2 || done > 0.01)) continue;
+          slot(type, d === first ? seg.start : timeOf(d, clockOf), d === last ? seg.finish : timeOf(d + 1, clockOf), value);
+        }
+      }
+    }
+    return rows;
+  };
+  /** The days of a split task without resources: all of its working time. */
+  const ownDays = (i: number, percent: number): AssignmentCalc['days'] => {
+    const work = shapeOf(s.taskCalendars[i]!, s.tasks[i]!.segments, false, s.tasks[i]!.start);
+    const total = [...work.values()].reduce((a, b) => a + b, 0);
+    return { work, regular: work, actualWork: frontLoad(work, (total * percent) / 100), cost: new Map(), actualCost: new Map() };
+  };
   const assignments: object[] = [];
-  s.assignments.forEach((a) => {
-    const r = ruid(a.resource);
-    if (r <= 0) return;
-    assignments.push({
-      UID: assignments.length + 1,
-      TaskUID: a.task + 1,
-      ResourceUID: r,
-      Units: a.units,
-      Work: isoDuration(a.work),
-      ActualWork: isoDuration(a.actualWork),
-      RemainingWork: isoDuration(a.remainingWork),
-      Cost: Math.round(a.cost * 100) / 100,
-      ActualCost: Math.round(a.actualCost * 100) / 100,
-    });
+  // the assignments of inactive tasks are part of the plan too, although they weigh nothing
+  const calcs = new Map(s.assignments.map((a) => [`${a.task}|${a.resource}`, a]));
+  p.tasks.forEach((t, i) => {
+    const st = s.tasks[i]!;
+    if (st.summary) return;
+    const split = st.segments.length > 1;
+    for (const own of t.assignments) {
+      const r = ruid(own.resource);
+      if (r <= 0) continue;
+      const a = calcs.get(`${i}|${own.resource}`);
+      const type = p.resources[r - 1]!.type;
+      const uidOf = assignments.length + 1;
+      const pct = st.percent / 100;
+      // Project writes the quantity of a material as hours of "work", and the amount of a cost as ten-thousandths of an hour
+      const quantity = type === 'material' ? own.units * 60 : type === 'cost' ? own.units * 0.006 : 0;
+      const work = type === 'work' ? (a ? a.work : derive(t, p.resources).work) : quantity;
+      const overtime = type === 'work' ? (a?.overtime ?? own.overtime ?? 0) : 0;
+      const actual = type === 'work' ? (a?.actualWork ?? 0) : quantity * pct;
+      const actualOvertime = work > 0 ? (overtime * actual) / work : 0;
+      assignments.push({
+        UID: uidOf,
+        TaskUID: i + 1,
+        ResourceUID: r,
+        ActualCost: money(a?.actualCost ?? 0),
+        ActualOvertimeWork: isoDuration(actualOvertime),
+        ActualWork: isoDuration(actual),
+        Cost: money(a?.cost ?? (type === 'cost' ? own.units : 0)),
+        CostRateTable: own.rateTable ?? 0,
+        Finish: isoOfTime(st.finish),
+        ...(type === 'work' ? {} : { HasFixedRateUnits: 1, FixedMaterial: type === 'material' ? 1 : 0 }),
+        OvertimeWork: isoDuration(overtime),
+        RegularWork: isoDuration(Math.max(0, work - overtime)),
+        RemainingCost: money(a?.remainingCost ?? 0),
+        RemainingOvertimeWork: isoDuration(overtime - actualOvertime),
+        // Project reads the overtime apart from this: what is left in regular hours
+        RemainingWork: isoDuration(Math.max(0, work - actual - (overtime - actualOvertime))),
+        Start: isoOfTime(st.start),
+        ...pause(i),
+        ...(type === 'cost' ? {} : { Units: own.units }),
+        Work: isoDuration(work),
+        // Project cannot keep a named contour on a split task: it is then a hand-made one (8), given by the days
+        WorkContour: own.contour ? (split ? 8 : CONTOUR_IN.indexOf(own.contour)) : 0,
+        ...(a && type === 'work' && (own.contour || own.span !== undefined || split) ? { TimephasedData: timephased(i, a.days, uidOf) } : {}),
+      });
+    }
+    if (split && !t.assignments.length) {
+      const uidOf = assignments.length + 1;
+      const done = Math.round((st.duration * st.percent) / 100);
+      assignments.push({
+        UID: uidOf,
+        TaskUID: i + 1,
+        ResourceUID: -65535,
+        ActualWork: isoDuration(done),
+        Finish: isoOfTime(st.finish),
+        RemainingWork: isoDuration(st.duration - done),
+        Start: isoOfTime(st.start),
+        ...pause(i),
+        Units: 1,
+        Work: isoDuration(st.duration),
+        TimephasedData: timephased(i, ownDays(i, st.percent), uidOf),
+      });
+    }
   });
   const doc = {
     '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8', '@_standalone': 'yes' },
@@ -242,9 +400,9 @@ export function exportMspdi(p: Project, opts: MspdiExportOptions = {}): string {
       Name: p.name,
       Title: p.name,
       CreationDate: new Date().toISOString().slice(0, 19),
-      ScheduleFromStart: 1,
-      StartDate: isoOfTime(p.start),
-      FinishDate: isoOfTime(s.finish),
+      ScheduleFromStart: p.fromFinish ? 0 : 1,
+      StartDate: isoOfTime(p.fromFinish ? s.start : p.start),
+      FinishDate: isoOfTime(p.fromFinish && p.finish !== undefined ? p.finish : s.finish),
       ...(p.statusDate !== null ? { StatusDate: isoOfTime(p.statusDate) } : {}),
       CalendarUID: cuid(null),
       MinutesPerDay: p.minutesPerDay,
@@ -287,6 +445,16 @@ export function importMspdi(xml: string): MspdiResult {
   const first = rawTasksAll.find((t) => String(t.UID) !== '0');
   const start = timeOfIso(String(root.StartDate ?? '')) ?? timeOfIso(String(first?.Start ?? '')) ?? timeOf(Math.floor(Date.now() / 86400000), 480);
   const p = newProject(String(root.Title ?? root.Name ?? 'Proyecto importado'), start);
+  // Nova Plan used to write amounts of money as they are: its files are told apart by the name it gave to "nobody"
+  const old = root.BuildNumber === undefined && arr<any>(root.Resources?.Resource).some((r) => String(r.UID) === '0' && String(r.Name) === 'Sin asignar');
+  const cash = (v: unknown): number => (Number(v) || 0) / (old ? 1 : 100);
+  if (String(root.ScheduleFromStart) === '0') {
+    const finish: Time | null = timeOfIso(String(root.FinishDate ?? ''));
+    if (finish !== null) {
+      p.fromFinish = true;
+      p.finish = finish;
+    }
+  }
   p.minutesPerDay = minPerDay;
   p.minutesPerWeek = Number(root.MinutesPerWeek) > 0 ? Number(root.MinutesPerWeek) : minPerDay * 5;
   p.daysPerMonth = Number(root.DaysPerMonth) > 0 ? Number(root.DaysPerMonth) : 20;
@@ -361,7 +529,8 @@ export function importMspdi(xml: string): MspdiResult {
     t.percent = Math.min(100, Math.max(0, Number(r.PercentComplete) || 0));
     if (r.Priority !== undefined && Number(r.Priority) !== 500 && Number.isFinite(Number(r.Priority))) t.priority = Math.min(1000, Math.max(0, Math.round(Number(r.Priority))));
     if (Number(r.LevelingDelay) > 0) t.levelDelay = Math.round(Number(r.LevelingDelay) / 10);
-    t.fixedCost = Number(r.FixedCost) || 0;
+    t.fixedCost = cash(r.FixedCost);
+    if (String(r.Active) === '0') t.inactive = true;
     t.fixedCostAccrual = ACCRUAL_IN[Number(r.FixedCostAccrual)] ?? 'prorated';
     t.notes = r.Notes ? String(r.Notes) : '';
     const ct = Number(r.ConstraintType) || 0;
@@ -397,20 +566,53 @@ export function importMspdi(xml: string): MspdiResult {
       const bf = timeOfIso(String(b.Finish ?? ''));
       if (!(n >= 0 && n < BASELINES) || bs === null || bf === null) continue;
       const cur = (p.baselines[n] ??= { date: status ?? p.start, tasks: {} });
-      cur.tasks[t.id] = { start: bs, finish: bf, duration: b.Duration ? parseIsoDuration(String(b.Duration)) : 0, work: b.Work ? parseIsoDuration(String(b.Work)) : 0, cost: Number(b.Cost) || 0 };
+      cur.tasks[t.id] = { start: bs, finish: bf, duration: b.Duration ? parseIsoDuration(String(b.Duration)) : 0, work: b.Work ? parseIsoDuration(String(b.Work)) : 0, cost: cash(b.Cost) };
     }
     return t;
   });
-  // the interruption that Project writes (stop and resume dates); the full list comes from NovaPlan's own attribute
+  // Where a task is split: the days of its assignments show it (stretches with no work, or left out). Without them, the
+  // stop and resume dates that Project writes tell one interruption. The full list may come in Nova Plan's own attribute
   const sets = new CalendarSet(p.calendars, projCal);
+  const spreads = new Map<string, any[]>();
+  for (const a of arr<any>(root.Assignments?.Assignment)) {
+    // (a split task has a "hand-made" contour, 8; a named contour says nothing about pauses)
+    if (a.TimephasedData && [0, 8].includes(Number(a.WorkContour) || 0)) spreads.set(String(a.TaskUID), [...(spreads.get(String(a.TaskUID)) ?? []), ...arr<any>(a.TimephasedData)]);
+  }
   rawTasks.forEach((r, i) => {
     const t = tasks[i]!;
-    if (t.splits.length || !(String(r.ResumeValid) === '1' && r.Stop && r.Resume)) return;
+    if (t.splits.length || t.elapsed || String(r.Summary) === '1') return;
+    const cal = sets.get(t.calendar ?? null);
+    const slots = (spreads.get(String(r.UID)) ?? [])
+      .filter((x) => String(x.Type) === '1' || String(x.Type) === '2')
+      .map((x) => ({ from: timeOfIso(String(x.Start ?? '')), to: timeOfIso(String(x.Finish ?? '')), work: parseIsoDuration(String(x.Value ?? 'PT0H0M0S')) }))
+      .filter((x): x is { from: Time; to: Time; work: number } => x.from !== null && x.to !== null && x.to > x.from)
+      .sort((a, b) => a.from - b.from);
+    let done = 0;
+    let gap = 0;
+    /** Up to where the slots seen so far reach. */
+    let until: Time | null = null;
+    const splits: { after: number; gap: number }[] = [];
+    for (const x of slots) {
+      if (x.work <= 0) continue;
+      if (until !== null && x.from < until) {
+        until = Math.max(until, x.to);
+        continue;
+      }
+      if (until !== null) gap = cal.workBetween(until, x.from);
+      if (gap > 0 && done > 0 && done < t.duration) splits.push({ after: done, gap });
+      done += cal.workBetween(x.from, x.to);
+      until = x.to;
+    }
+    // only a spread that covers the whole task says where it stops
+    if (splits.length && Math.abs(done - t.duration) <= 1) {
+      t.splits = splits;
+      return;
+    }
+    if (!(String(r.ResumeValid) === '1' && r.Stop && r.Resume)) return;
     const a = timeOfIso(String(r.Start ?? ''));
     const stop = timeOfIso(String(r.Stop));
     const back = timeOfIso(String(r.Resume));
     if (a === null || stop === null || back === null || stop <= a || back < stop) return;
-    const cal = sets.get(t.calendar ?? null);
     const after = cal.workBetween(a, stop);
     if (after > 0 && after < t.duration) t.splits = [{ after, gap: cal.workBetween(stop, back) }];
   });
@@ -436,17 +638,45 @@ export function importMspdi(xml: string): MspdiResult {
   for (const r of arr<any>(root.Resources?.Resource)) {
     if (String(r.UID) === '0' || String(r.IsNull) === '1' || !r.Name) continue;
     const res = newResource(String(r.Name));
-    res.type = Number(r.Type) === 0 ? 'material' : Number(r.Type) === 2 ? 'cost' : 'work';
+    res.type = String(r.IsCostResource) === '1' || Number(r.Type) === 2 ? 'cost' : Number(r.Type) === 0 ? 'material' : 'work';
     res.maxUnits = r.MaxUnits !== undefined ? Number(r.MaxUnits) || 1 : 1;
-    res.rate = res.type === 'cost' ? 1 : Number(r.StandardRate) || 0;
+    res.rate = res.type === 'cost' ? 0 : Number(r.StandardRate) || 0;
     // rates per day or week would need converting; Project writes per hour by default
-    const rf = Number(r.StandardRateFormat);
-    if (res.type === 'work' && rf && rf !== 2) {
-      const per = rf === 1 ? 1 / 60 : rf === 3 ? 1 / (minPerDay / 60) : rf === 4 ? 1 / (p.minutesPerWeek / 60) : 1;
-      res.rate = res.rate * per;
-      if (rf > 4) warnings.push(`La tasa de "${res.name}" está en una unidad (mes o año) que no se admite: se ha dejado como tasa por hora.`);
+    const perHour = (value: unknown, format: unknown): number => {
+      const rf = Number(format);
+      const v = Number(value) || 0;
+      if (res.type !== 'work' || !rf || rf === 2) return v;
+      if (rf > 4) {
+        const text = `La tasa de "${res.name}" está en una unidad (mes o año) que no se admite: se ha dejado como tasa por hora.`;
+        if (!warnings.includes(text)) warnings.push(text);
+        return v;
+      }
+      return v * (rf === 1 ? 60 : rf === 3 ? 1 / (minPerDay / 60) : 1 / (p.minutesPerWeek / 60));
+    };
+    if (res.type === 'work') res.rate = perHour(r.StandardRate, r.StandardRateFormat);
+    res.costPerUse = cash(r.CostPerUse);
+    const overtimeRate = perHour(r.OvertimeRate, r.OvertimeRateFormat);
+    if (overtimeRate > 0) res.overtimeRate = overtimeRate;
+    const dayIn = (v: unknown): number | null => {
+      const time = timeOfIso(String(v ?? ''));
+      return time === null || time <= timeOfIso(FIRST)! || time >= timeOfIso('2049-01-01T00:00:00')! ? null : dayOfTime(time);
+    };
+    // the cost rate tables: the first row of table A holds the rates of the resource
+    const rows = arr<any>(r.Rates?.Rate)
+      .map((x) => ({ table: Number(x.RateTable) || 0, from: dayIn(x.RatesFrom), rate: perHour(x.StandardRate, x.StandardRateFormat), overtimeRate: perHour(x.OvertimeRate, x.OvertimeRateFormat), costPerUse: cash(x.CostPerUse) }))
+      .filter((x) => x.table >= 0 && x.table < 5);
+    const first = rows.find((x) => x.table === 0 && x.from === null);
+    if (first && res.type !== 'cost') {
+      res.rate = first.rate;
+      res.costPerUse = first.costPerUse;
+      if (first.overtimeRate > 0) res.overtimeRate = first.overtimeRate;
+      else delete res.overtimeRate;
     }
-    res.costPerUse = Number(r.CostPerUse) || 0;
+    const rates = rows.filter((x) => x !== first && !(x.from === null && !x.rate && !x.overtimeRate && !x.costPerUse));
+    if (rates.length && res.type !== 'cost') res.rates = rates;
+    const periods = arr<any>(r.AvailabilityPeriods?.AvailabilityPeriod).map((x) => ({ from: dayIn(x.AvailableFrom), to: dayIn(x.AvailableTo), units: Math.max(0, Number(x.AvailableUnits) || 0) }));
+    // one period without limits at the maximum units says nothing
+    if (periods.length > 1 || periods.some((x) => x.from !== null || x.to !== null)) res.availability = periods;
     res.group = r.Group ? String(r.Group) : '';
     res.email = r.EmailAddress ? String(r.EmailAddress) : '';
     if (r.CalendarUID !== undefined && calId.has(String(r.CalendarUID)) && calId.get(String(r.CalendarUID)) !== projCal) res.calendar = calId.get(String(r.CalendarUID))!;
@@ -458,10 +688,30 @@ export function importMspdi(xml: string): MspdiResult {
     const rid = ruid.get(String(a.ResourceUID));
     const task = tasks.find((t) => t.id === tid);
     if (!task || !rid) continue;
-    const isCost = p.resources.find((x) => x.id === rid)?.type === 'cost';
+    const type = p.resources.find((x) => x.id === rid)!.type;
     // the amount of a cost resource is the cost of its assignment
-    const asg = newAssignment(rid, isCost ? Number(a.Cost) || 0 : a.Units !== undefined ? Number(a.Units) || 1 : 1);
+    const asg = newAssignment(rid, type === 'cost' ? cash(a.Cost) : a.Units !== undefined ? Number(a.Units) || 1 : 1);
     if (a.ActualWork && parseIsoDuration(String(a.ActualWork)) > 0) asg.actualWork = parseIsoDuration(String(a.ActualWork));
+    if (type === 'work') {
+      const overtime = a.OvertimeWork ? parseIsoDuration(String(a.OvertimeWork)) : 0;
+      if (overtime > 0) asg.overtime = overtime;
+      const contour = CONTOUR_IN[Number(a.WorkContour) || 0];
+      if (contour) asg.contour = contour;
+      if (Number(a.WorkContour) === 8 && !task.splits.length) warnings.push(`"${task.name}": el contorno de trabajo hecho a mano no se admite: el trabajo se reparte de forma uniforme.`);
+      // a resource that works less of the task than its units would in all of it takes only a part of it
+      const work = a.Work ? parseIsoDuration(String(a.Work)) : 0;
+      const summaryTask = rawTasks[tasks.indexOf(task)]?.Summary;
+      if (work > 0 && asg.units > 0 && task.duration > 0 && String(summaryTask) !== '1' && Number(a.WorkContour) !== 8) {
+        const share = Math.max(0, work - overtime) / (asg.units * contourAverage(contour) * task.duration);
+        if (share > 0 && share < 0.995) asg.span = share;
+      }
+      // fixed duration with overtime keeps the total work as it is
+      if (overtime > 0 && task.type === 'duration') {
+        const raw = rawTasks[tasks.indexOf(task)];
+        if (raw?.Work) task.work = parseIsoDuration(String(raw.Work));
+      }
+    }
+    if (Number(a.CostRateTable) >= 1 && Number(a.CostRateTable) <= 4) asg.rateTable = Number(a.CostRateTable);
     task.assignments.push(asg);
   }
   if (tasks.length === 0) warnings.push('El proyecto no contiene tareas.');

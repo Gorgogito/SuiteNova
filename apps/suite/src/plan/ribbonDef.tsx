@@ -53,6 +53,8 @@ export function planTabs(): RibbonTab[] {
           { kind: 'button', command: 'plan.task.outdent', size: 'small', keytip: 'SD' },
           { kind: 'button', command: 'plan.task.up', size: 'small', keytip: 'MA' },
           { kind: 'button', command: 'plan.task.down', size: 'small', keytip: 'MB' },
+          { kind: 'button', command: 'plan.task.active', size: 'small', keytip: 'AC' },
+          { kind: 'button', command: 'plan.task.recurring', size: 'small', keytip: 'TP' },
         ],
       },
       {
@@ -80,7 +82,7 @@ export function planTabs(): RibbonTab[] {
             icon: 'checkSquare',
             size: 'large',
             keytip: 'PC',
-            entries: PERCENTS.map((p) => cmd(`plan.percent.${p}`)),
+            entries: [...PERCENTS.map((p) => cmd(`plan.percent.${p}`)), cmd('plan.task.onTrack')],
           },
         ],
       },
@@ -121,7 +123,7 @@ export function planTabs(): RibbonTab[] {
           { kind: 'button', command: 'plan.view.taskUsage', size: 'large', keytip: 'UT' },
         ],
       },
-      { id: 'resnew', label: 'Insertar', icon: 'plus', items: [{ kind: 'button', command: 'plan.resource.add', size: 'large', keytip: 'RN' }] },
+      { id: 'resnew', label: 'Insertar', icon: 'plus', items: [{ kind: 'button', command: 'plan.resource.add', size: 'large', keytip: 'RN' }, { kind: 'button', command: 'plan.resource.info', size: 'large', keytip: 'IF' }] },
       {
         id: 'reslevel',
         label: 'Nivelación',
@@ -162,6 +164,7 @@ export function planTabs(): RibbonTab[] {
         items: [
           { kind: 'button', command: 'plan.baselines', size: 'large', keytip: 'LB' },
           { kind: 'button', command: 'plan.status', size: 'large', keytip: 'FE' },
+          { kind: 'button', command: 'plan.project.update', size: 'large', keytip: 'AP' },
         ],
       },
       { id: 'review', label: 'Revisión', icon: 'checkSquare', items: [{ kind: 'button', command: 'plan.spelling', size: 'large', keytip: 'OR' }] },

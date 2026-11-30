@@ -3,6 +3,7 @@ import { t } from '@suitenova/core-ui';
 import {
   BASELINES, CONSTRAINT_LABEL, TASK_TYPE_LABEL, baselineName, checkFormula, fieldType, fieldsOf, formatDuration, formatPredecessors, formatTime, newAssignment, newCalendar, newId, parseDateTime,
   dayBasis, validZone, zoneNames, parseDuration, schedule, setAssignments, setDuration, setEffortDriven, setPredecessors, setTaskType, setWork, updateTask, BUILTIN_FILTERS,
+  RATE_TABLES, setActive, setContour, setOvertime, type Contour,
   type Accrual, type CalendarDef, type ConstraintType, type CustomFieldDef, type FilterCriterion, type FilterDef, type FilterOp, type GroupDef, type Project, type Task, type TaskType, type WorkPeriod,
 } from '@suitenova/plan-core';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -88,6 +89,7 @@ function checkSchedulable(p: Project): string | null {
 
 const CONSTRAINTS = Object.keys(CONSTRAINT_LABEL) as ConstraintType[];
 const ACCRUALS: [Accrual, string][] = [['start', 'Al comenzar'], ['prorated', 'Prorrateado'], ['end', 'Al terminar']];
+export const CONTOUR_LABELS: [Contour | '', string][] = [['', 'Uniforme'], ['back', 'Carga al final'], ['front', 'Carga al principio'], ['doublePeak', 'Doble pico'], ['earlyPeak', 'Pico inicial'], ['latePeak', 'Pico final'], ['bell', 'Campana'], ['turtle', 'Tortuga']];
 
 function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClose: () => void }) {
   const p0 = ctl.project;
@@ -120,6 +122,9 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
   const [notes, setNotes] = useState(t0.notes);
   const [assign, setAssign] = useState(t0.assignments);
   const [custom, setCustom] = useState(t0.custom);
+  const [inactive, setInactive] = useState(!!t0.inactive);
+  /** What was written as overtime, by resource (the ones not touched keep theirs). */
+  const [extra, setExtra] = useState<Record<string, string>>({});
   const customDefs = p0.customFields.filter((c) => c.target === 'task' && !c.formula);
   const workChanged = work !== hoursOf(st ? st.work : null);
 
@@ -182,12 +187,30 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
       p = updateTask(p, id, patch);
       p = setTaskType(p, id, type);
       p = setEffortDriven(p, id, effort);
-      p = setAssignments(p, id, assign);
-      p = setDuration(p, id, d.minutes, d.elapsed);
+      // each resource with the contour it had: a new one is applied afterwards, so that the length follows it
+      p = setAssignments(p, id, assign.map((a) => ({ ...a, contour: t0.assignments.find((x) => x.resource === a.resource)?.contour })));
+      // the length is only written when it was changed: a contour or overtime may have left a fraction that the text rounds
+      if (duration.trim() !== (st ? formatDuration(t0.duration, t0.elapsed, dayBasis(p0, t0)) : '')) p = setDuration(p, id, d.minutes, d.elapsed);
       if (workChanged && work.trim()) {
         const w = parseHours(work);
         if (w === null) return fail('El trabajo se escribe en horas (por ejemplo 40).', 'resources');
         p = setWork(p, id, w);
+      }
+      // how each resource works: overtime, contour and cost rate table
+      for (const a of assign) {
+        const was = t0.assignments.find((x) => x.resource === a.resource);
+        const text = extra[a.resource];
+        if (text !== undefined) {
+          const minutes = text.trim() ? parseHours(text) : 0;
+          if (minutes === null) return fail('Las horas extra se escriben en horas (por ejemplo 8).', 'resources');
+          if (minutes !== (was?.overtime ?? 0)) p = setOvertime(p, id, a.resource, minutes);
+        }
+        if (a.contour !== was?.contour) p = setContour(p, id, a.resource, a.contour);
+      }
+      if (inactive !== !!t0.inactive) {
+        const r = setActive(p, [id], !inactive);
+        if (r.refused) return fail('Las tareas con avance no se pueden desactivar.', 'general');
+        p = r.project;
       }
       // predecessors
       const pr = setPredecessors(p, index, preds);
@@ -195,6 +218,11 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
       p = pr.project;
     } else {
       p = updateTask(p, id, patch);
+      if (inactive !== !!t0.inactive) {
+        const r = setActive(p, [id], !inactive);
+        if (r.refused) return fail('Las tareas con avance no se pueden desactivar.', 'general');
+        p = r.project;
+      }
     }
     const bad = checkSchedulable(p);
     if (bad) return fail(bad, 'general');
@@ -226,6 +254,9 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
                 <Input id="pl-f-pct" value={percent} disabled={summary} onChange={(_e, d) => setPercent(d.value)} />
               </Field>
             </div>
+            <label className="pl-check">
+              <input type="checkbox" checked={inactive} onChange={(e) => setInactive(e.target.checked)} /> {t('Inactiva (no ocupa recursos, no suma ni retiene a las que la siguen)')}
+            </label>
             {st && (
               <p className="pl-note">
                 {t('Comienzo')}: {formatTime(st.start)} · {t('Fin')}: {formatTime(st.finish)} · {t('Holgura')}: {formatDuration(Math.max(0, st.slack), false, p0)}
@@ -285,6 +316,33 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
                       <>
                         <input type="number" className="nv-select pl-narrow" min={0} step={r.type === 'work' ? 5 : 1} aria-label={`${t('Unidades de')} ${r.name}`} value={r.type === 'work' ? Math.round(a.units * 100) : a.units} onChange={(e) => setUnits(r.id, r.type === 'work' ? Number(e.target.value) / 100 : Number(e.target.value))} />
                         <span>{r.type === 'work' ? '%' : t('uds.')}</span>
+                        {r.type === 'work' && (
+                          <>
+                            <label className="pl-assignfield">
+                              {t('Horas extra')}
+                              <input className="nv-select pl-narrow" aria-label={`${t('Horas extra')}, ${r.name}`} value={extra[r.id] ?? hoursOf(a.overtime ?? null)} placeholder="0" onChange={(e) => setExtra({ ...extra, [r.id]: e.target.value })} />
+                            </label>
+                            <select className="nv-select" aria-label={`${t('Contorno')}, ${r.name}`} value={a.contour ?? ''} onChange={(e) => patchAssign(r.id, { contour: (e.target.value || undefined) as Contour | undefined })}>
+                              {CONTOUR_LABELS.map(([k, l]) => (
+                                <option key={k} value={k}>
+                                  {t(l)}
+                                </option>
+                              ))}
+                            </select>
+                          </>
+                        )}
+                        {r.type !== 'cost' && (
+                          <label className="pl-assignfield">
+                            {t('Tabla de costos')}
+                            <select className="nv-select" aria-label={`${t('Tabla de costos')}, ${r.name}`} value={a.rateTable ?? 0} onChange={(e) => patchAssign(r.id, { rateTable: Number(e.target.value) || undefined })}>
+                              {RATE_TABLES.map((name, k) => (
+                                <option key={name} value={k}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                       </>
                     )}
                   </div>
@@ -423,7 +481,7 @@ function TaskForm({ ctl, index, onClose }: { ctl: PlanCtl; index: number; onClos
 
 export function TaskDialog({ ctl, open, onClose }: { ctl: PlanCtl; open: boolean; onClose: () => void }) {
   return (
-    <StickyDialog open={open} onClose={onClose} width={680}>
+    <StickyDialog open={open} onClose={onClose} width={780}>
       {open && ctl.active >= 0 && <TaskForm key={ctl.active} ctl={ctl} index={ctl.active} onClose={onClose} />}
     </StickyDialog>
   );
@@ -435,6 +493,8 @@ function ProjectForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
   const p = ctl.project;
   const [name, setName] = useState(p.name);
   const [start, setStart] = useState(formatTime(p.start));
+  const [fromFinish, setFromFinish] = useState(!!p.fromFinish);
+  const [finish, setFinish] = useState(formatTime(p.finish ?? ctl.sched?.finish ?? p.start));
   const [status, setStatus] = useState(p.statusDate !== null ? formatTime(p.statusDate) : '');
   const [calendar, setCalendar] = useState(p.calendar);
   const [hpd, setHpd] = useState(String(p.minutesPerDay / 60));
@@ -448,8 +508,10 @@ function ProjectForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
   const [err, setErr] = useState('');
   const ok = () => {
     if (zone && !validZone(zone)) return setErr('La zona horaria no existe. Usa un nombre como Europe/Madrid o America/Bogota.');
-    const s = parseDateTime(start, 480);
+    const s = fromFinish ? p.start : parseDateTime(start, 480);
     if (s === null) return setErr('La fecha de comienzo no es válida (14/03/2025 08:00).');
+    const end = fromFinish ? parseDateTime(finish, 1020) : null;
+    if (fromFinish && end === null) return setErr('La fecha de fin no es válida (14/03/2025 17:00).');
     let st: number | null = null;
     if (status.trim()) {
       st = parseDateTime(status, 1020);
@@ -462,8 +524,8 @@ function ProjectForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
     if (b === null || b <= 0 || b > 168) return setErr('Las horas por semana deben estar entre 0 y 168.');
     if (c === null || c <= 0 || c > 31) return setErr('Los días por mes deben estar entre 0 y 31.');
     const next = { ...p, name: name.trim() || p.name, start: s, statusDate: st, calendar, minutesPerDay: Math.round(a * 60), minutesPerWeek: Math.round(b * 60), daysPerMonth: c, currency: currency.trim() || p.currency };
-    const { resourceCalendars: _a, taskCalendarDays: _b, weightedEarnedValue: _c, timeZone: _d, ...rest } = next;
-    const withOptions: Project = { ...rest, ...(resCal ? { resourceCalendars: true } : {}), ...(taskDays ? { taskCalendarDays: true } : {}), ...(weighted ? { weightedEarnedValue: true } : {}), ...(zone ? { timeZone: zone } : {}) };
+    const { resourceCalendars: _a, taskCalendarDays: _b, weightedEarnedValue: _c, timeZone: _d, fromFinish: _e, finish: _f, ...rest } = next;
+    const withOptions: Project = { ...rest, ...(end !== null ? { fromFinish: true, finish: end } : {}), ...(resCal ? { resourceCalendars: true } : {}), ...(taskDays ? { taskCalendarDays: true } : {}), ...(weighted ? { weightedEarnedValue: true } : {}), ...(zone ? { timeZone: zone } : {}) };
     const bad = checkSchedulable(withOptions);
     if (bad) return setErr(bad);
     ctl.commit(withOptions);
@@ -475,8 +537,20 @@ function ProjectForm({ ctl, onClose }: { ctl: PlanCtl; onClose: () => void }) {
         <Input id="pl-p-name" value={name} onChange={(_e, d) => setName(d.value)} autoFocus />
       </Field>
       <div style={grid2}>
+        <Field id="pl-p-from" label="Programar desde">
+          <select id="pl-p-from" className="nv-select" value={fromFinish ? 'finish' : 'start'} onChange={(e) => setFromFinish(e.target.value === 'finish')}>
+            <option value="start">{t('La fecha de comienzo')}</option>
+            <option value="finish">{t('La fecha de fin')}</option>
+          </select>
+        </Field>
+        <Field id="pl-p-finish" label="Fecha de fin">
+          <Input id="pl-p-finish" value={fromFinish ? finish : formatTime(ctl.sched?.finish ?? p.start)} disabled={!fromFinish} onChange={(_e, d) => setFinish(d.value)} />
+        </Field>
+      </div>
+      {fromFinish && <p className="pl-note">{t('Las tareas se colocan lo más tarde posible y el comienzo sale del cálculo. Las tareas nuevas nacen con «Lo más tarde posible», y no se puede nivelar.')}</p>}
+      <div style={grid2}>
         <Field id="pl-p-start" label="Fecha de comienzo">
-          <Input id="pl-p-start" value={start} onChange={(_e, d) => setStart(d.value)} />
+          <Input id="pl-p-start" value={fromFinish ? formatTime(ctl.sched?.start ?? p.start) : start} disabled={fromFinish} onChange={(_e, d) => setStart(d.value)} />
         </Field>
         <Field id="pl-p-status" label="Fecha de estado">
           <Input id="pl-p-status" value={status} placeholder={t('(ninguna)')} onChange={(_e, d) => setStatus(d.value)} />

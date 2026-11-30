@@ -180,7 +180,9 @@ describe('Project XML extras', () => {
   it('writes the interruption of a split task and reads it back', () => {
     const p = project([{ name: 'Partida', duration: 4 * D, splits: [{ after: D, gap: D }] }]);
     const xml = exportMspdi(p);
-    expect(xml).toContain('<ResumeValid>1</ResumeValid>');
+    // not started yet: the pause is a day with no work, as Project writes it
+    expect(xml).toContain('<Value>PT0H0M0S</Value>');
+    expect(xml).not.toContain('<ResumeValid>1</ResumeValid>');
     const q = importMspdi(xml).project;
     expect(q.tasks[0]!.splits).toEqual([{ after: D, gap: D }]);
     expect(schedule(q).tasks[0]!.finish).toBe(schedule(p).tasks[0]!.finish);

@@ -90,7 +90,7 @@ export function earnedValue(p: Project, s: Schedule, index: number, asOf: Time):
   const ac = new Array<number>(n).fill(0);
   const parent = parentsOf(p.tasks);
   p.tasks.forEach((t, i) => {
-    if (isSummary(p.tasks, i)) return;
+    if (isSummary(p.tasks, i) || s.tasks[i]!.inactive) return;
     const e = b?.tasks[t.id];
     const st = s.tasks[i]!;
     ac[i] = st.actualCost;
@@ -147,7 +147,7 @@ export function evCurves(p: Project, s: Schedule, index: number, step: Step, asO
   const planned = new Map<Day, number>();
   const earned = new Map<Day, number>();
   p.tasks.forEach((t, i) => {
-    if (isSummary(p.tasks, i)) return;
+    if (isSummary(p.tasks, i) || s.tasks[i]!.inactive) return;
     const e = b?.tasks[t.id];
     if (!e) return;
     from = Math.min(from, dayOfTime(e.start));

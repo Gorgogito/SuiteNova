@@ -1,5 +1,5 @@
 import { earnedValue, type EarnedValue } from './evm';
-import { dayOfTime, isSummary, nowTime, parentsOf, type CustomFieldDef, type CustomValue, type FilterCriterion, type FilterDef, type GroupDef, type Project, type Time } from './model';
+import { dayOfTime, isSummary, nowTime, parentsOf, subtreeEnd, type CustomFieldDef, type CustomValue, type FilterCriterion, type FilterDef, type GroupDef, type Project, type Time } from './model';
 import { formatDuration, formatPredecessors, formatTime } from './ops';
 import type { Schedule } from './schedule';
 
@@ -36,6 +36,8 @@ export const TASK_FIELDS: FieldDef[] = [
   { id: 'summary', label: 'Resumen', type: 'flag' },
   { id: 'milestone', label: 'Hito', type: 'flag' },
   { id: 'manual', label: 'Programada manualmente', type: 'flag' },
+  { id: 'active', label: 'Activa', type: 'flag' },
+  { id: 'overtimeWork', label: 'Trabajo de horas extra', type: 'work' },
   { id: 'elapsed', label: 'Duración transcurrida', type: 'flag' },
   { id: 'effortDriven', label: 'Conducida por esfuerzo', type: 'flag' },
   { id: 'type', label: 'Tipo de tarea', type: 'text' },
@@ -75,6 +77,7 @@ export const RESOURCE_FIELDS: FieldDef[] = [
   { id: 'group', label: 'Grupo', type: 'text' },
   { id: 'maxUnits', label: 'Unidades máximas', type: 'percent' },
   { id: 'rate', label: 'Tasa estándar', type: 'cost' },
+  { id: 'overtimeRate', label: 'Tasa de horas extra', type: 'cost' },
   { id: 'costPerUse', label: 'Costo por uso', type: 'cost' },
   { id: 'calendar', label: 'Calendario', type: 'text' },
   { id: 'work', label: 'Trabajo', type: 'work' },
@@ -131,6 +134,12 @@ const resourceNames = (ctx: FieldContext, i: number): string =>
     .filter(Boolean)
     .join(';');
 
+/** Minutes of overtime of a task, or of the sub-tasks of a summary. */
+function overtimeIn(ctx: FieldContext, i: number): number {
+  const end = subtreeEnd(ctx.p.tasks, i);
+  return ctx.s.assignments.reduce((a, x) => (x.task === i || (x.task > i && x.task < end) ? a + x.overtime : a), 0);
+}
+
 /** The value of a field of task `i`. Dates are times, durations and work are minutes, flags are booleans. */
 export function taskValue(ctx: FieldContext, i: number, id: string): Value {
   const t = ctx.p.tasks[i];
@@ -162,6 +171,8 @@ export function taskValue(ctx: FieldContext, i: number, id: string): Value {
     case 'summary': return s.summary;
     case 'milestone': return s.milestone;
     case 'manual': return t.manual;
+    case 'active': return !s.inactive;
+    case 'overtimeWork': return overtimeIn(ctx, i);
     case 'elapsed': return t.elapsed;
     case 'effortDriven': return t.effortDriven;
     case 'type': return TASK_TYPE_LABEL[t.type];
@@ -208,6 +219,7 @@ export function resourceValue(ctx: FieldContext, index: number, id: string): Val
     case 'group': return r.group;
     case 'maxUnits': return r.maxUnits * 100;
     case 'rate': return r.rate;
+    case 'overtimeRate': return r.overtimeRate ?? 0;
     case 'costPerUse': return r.costPerUse;
     case 'calendar': return ctx.p.calendars.find((c) => c.id === (r.calendar ?? ctx.p.calendar))?.name ?? '';
     case 'work': return mine.reduce((a, x) => a + x.work, 0);
@@ -550,7 +562,7 @@ const late = (ctx: FieldContext, i: number): boolean => {
   const s = ctx.s.tasks[i]!;
   const fv = taskValue(ctx, i, 'finishVariance');
   if (typeof fv === 'number' && fv > 0) return true;
-  return s.percent < 100 && s.finish < ctx.asOf && !s.summary;
+  return s.percent < 100 && s.finish < ctx.asOf && !s.summary && !s.inactive;
 };
 
 export const BUILTIN_FILTERS: BuiltinFilter[] = [
@@ -567,6 +579,8 @@ export const BUILTIN_FILTERS: BuiltinFilter[] = [
   { id: 'noresources', name: 'Tareas sin recursos', test: (c, i) => !c.s.tasks[i]!.summary && c.p.tasks[i]!.assignments.length === 0 },
   { id: 'withresources', name: 'Tareas con recursos', test: (c, i) => c.p.tasks[i]!.assignments.length > 0 },
   { id: 'manual', name: 'Programadas manualmente', test: (c, i) => c.p.tasks[i]!.manual },
+  { id: 'active', name: 'Tareas activas', test: (c, i) => !c.s.tasks[i]!.inactive },
+  { id: 'inactive', name: 'Tareas inactivas', test: (c, i) => c.s.tasks[i]!.inactive },
   { id: 'constrained', name: 'Con restricciones', test: (c, i) => c.p.tasks[i]!.constraint.type !== 'asap' },
   { id: 'deadline', name: 'Con la fecha límite incumplida', test: (c, i) => c.s.tasks[i]!.deadlineMissed },
   {
@@ -688,7 +702,8 @@ export function groupTasks(ctx: FieldContext, g: GroupDef, rows?: number[]): Gro
     });
     return list.map(([key, b]) => {
       const leaf = ids.length ? b.ids : [];
-      const st = leaf.map((i) => ctx.s.tasks[i]!);
+      // inactive tasks are listed, but add nothing up
+      const st = leaf.map((i) => ctx.s.tasks[i]!).filter((t) => !t.inactive);
       return {
         key,
         label: b.label,

@@ -1,6 +1,7 @@
 import type { Cal } from './calendar';
 import type { Day, Project } from './model';
 import { schedule } from './schedule';
+import { unitsOn } from './spread';
 import { phase } from './usage';
 
 export interface LevelOptions {
@@ -43,6 +44,8 @@ function strip<T extends { levelDelay?: number }>(t: T): T {
  */
 export function levelResources(p0: Project, opts: LevelOptions = {}): LevelResult {
   const warnings: string[] = [];
+  // delaying a task only helps a project that goes forward from its start
+  if (p0.fromFinish) return { project: p0, moved: [], unresolved: [], warnings: ['La nivelación no funciona en un proyecto programado desde la fecha de fin.'] };
   let q: Project = opts.keepExisting ? p0 : clearLeveling(p0);
   const scope = opts.scope ? new Set(opts.scope) : null;
   const giveUp = new Set<string>();
@@ -60,12 +63,12 @@ export function levelResources(p0: Project, opts: LevelOptions = {}): LevelResul
       const load = new Map<Day, { task: number; work: number }[]>();
       for (const a of ph.assignments) {
         if (a.resource !== r.id) continue;
-        for (const [d, w] of a.work) if (w > 0) load.set(d, [...(load.get(d) ?? []), { task: a.task, work: w }]);
+        for (const [d, w] of a.regular) if (w > 0) load.set(d, [...(load.get(d) ?? []), { task: a.task, work: w }]);
       }
       for (const [d, list] of load) {
         if (giveUp.has(`${r.id}|${d}`)) continue;
         const total = list.reduce((a, x) => a + x.work, 0);
-        if (total > cal.workInDay(d) * r.maxUnits + 0.5 && (!found || d < found.day)) found = { day: d, resource: r.id, tasks: list };
+        if (total > cal.workInDay(d) * unitsOn(r, d) + 0.5 && (!found || d < found.day)) found = { day: d, resource: r.id, tasks: list };
       }
     }
     if (!found) break;

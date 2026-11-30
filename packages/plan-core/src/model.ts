@@ -73,6 +73,59 @@ export interface Assignment {
   actualWork: number | null;
   /** Cost already incurred, when entered by hand; null = actual work times the rate. */
   actualCost: number | null;
+  /** Minutes of the work done as overtime: paid at the overtime rate and not taking working time of the task. */
+  overtime?: number;
+  /** How the work is spread along the task (absent = flat). */
+  contour?: Contour;
+  /** Share of the length of the task, from its start, that this resource works (absent = all of it). */
+  span?: number;
+  /** Cost rate table of the resource that applies, 0 (A) to 4 (E); absent = A. */
+  rateTable?: number;
+}
+
+/** The work contours of Project: how much of its units a resource works in each tenth of its time. */
+export type Contour = 'back' | 'front' | 'doublePeak' | 'earlyPeak' | 'latePeak' | 'bell' | 'turtle';
+
+/** A change of rates of a resource, in one of its cost rate tables. */
+export interface RateRow {
+  /** 0 (A) to 4 (E). */
+  table: number;
+  /** First day it applies; null = from the beginning (tables B to E: table A starts with the rates of the resource). */
+  from: Day | null;
+  rate: number;
+  overtimeRate: number;
+  costPerUse: number;
+}
+
+/** The units a resource can give between two days (both included); null = open on that side. */
+export interface Availability {
+  from: Day | null;
+  to: Day | null;
+  units: number;
+}
+
+/** How a recurring task repeats. */
+export interface Recurrence {
+  freq: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  /** Every how many days, weeks, months or years. */
+  every: number;
+  /** Daily: only working days count. */
+  workdays?: boolean;
+  /** Weekly: days of the week, 0 = Sunday. */
+  days?: number[];
+  /** Monthly and yearly: a day of the month (a month that is shorter takes its last day)… */
+  day?: number;
+  /** …or the first to fourth (1–4) or the last (5) weekday. */
+  nth?: { week: number; dow: number };
+  /** Yearly: 0 = January. */
+  month?: number;
+  from: Day;
+  /** The series ends after this many times, or on this day. */
+  count?: number;
+  until?: Day;
+  /** Of each of the tasks, in minutes. */
+  duration: number;
+  elapsed?: boolean;
 }
 
 /** A pause inside a task: after `after` working minutes the task stops for `gap` working minutes, then goes on. */
@@ -123,6 +176,10 @@ export interface Task {
   levelDelay?: number;
   notes: string;
   custom: Record<string, CustomValue>;
+  /** Inactive: kept in the plan, but it takes no resources, counts in no total and holds nothing back. */
+  inactive?: boolean;
+  /** This summary task is a recurring task: how its sub-tasks repeat. */
+  recurrence?: Recurrence;
   /** Shown on the timeline view: as a bar on the line, or as a callout above it. */
   timeline?: 'bar' | 'callout';
   /** Colour of its bar and style of its text, when they are not the usual ones. */
@@ -151,6 +208,12 @@ export interface Resource {
   rate: number;
   /** Cost each time the resource is assigned to a task. */
   costPerUse: number;
+  /** Cost of an hour of overtime. */
+  overtimeRate?: number;
+  /** Later changes of the rates, and the other cost rate tables. */
+  rates?: RateRow[];
+  /** The units by dates; when there is any, a day in none of them has no units. Absent = `maxUnits` always. */
+  availability?: Availability[];
   /** Calendar of the resource (null = the project's). */
   calendar: string | null;
   group: string;
@@ -262,6 +325,9 @@ export interface Project {
   calendars: CalendarDef[];
   /** Id of the project calendar. */
   calendar: string;
+  /** The project is scheduled backwards from `finish`; its start is then a result. */
+  fromFinish?: boolean;
+  finish?: Time;
   /** How a "day", a "week" and a "month" convert to working minutes in durations. */
   minutesPerDay: number;
   minutesPerWeek: number;

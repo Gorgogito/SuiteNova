@@ -150,6 +150,34 @@
 .pl-tr.is-critical .pl-name .pl-text {
   color: var(--colorPaletteRedForeground1);
 }
+.pl-tr.is-inactive .pl-text {
+  color: var(--colorNeutralForeground3);
+  text-decoration: line-through;
+}
+.pl-recur {
+  flex: none;
+  display: inline-flex;
+  margin-left: 4px;
+  color: var(--colorNeutralForeground3);
+}
+.pl-bar.is-inactive .pl-label,
+.pl-netnode.is-inactive text {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.pl-netnode.is-inactive .pl-netbox {
+  stroke-dasharray: 4 3;
+  opacity: 0.6;
+}
+.pl-calbar.is-inactive {
+  background: transparent;
+  border: 1px dashed #8a8a8a;
+  color: var(--colorNeutralForeground3);
+  text-decoration: line-through;
+}
+.pl-rowacts {
+  white-space: nowrap;
+}
 .pl-td {
   flex: none;
   box-sizing: border-box;
@@ -427,6 +455,34 @@
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+}
+.pl-assign {
+  flex-wrap: wrap;
+}
+.pl-assign label.pl-assignfield {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pl-assignfield input.nv-select {
+  width: 64px;
+}
+.pl-two {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.pl-two label {
+  display: grid;
+  gap: 4px;
+}
+.pl-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 6px;
 }
 .pl-restable {
   width: 100%;

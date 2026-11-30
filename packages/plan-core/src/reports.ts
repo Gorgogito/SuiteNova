@@ -69,14 +69,14 @@ export function buildReport(id: ReportId, p: Project, s: Schedule, opts: ReportO
 }
 
 function overview(p: Project, s: Schedule, asOf: Time): Report {
-  const leaves = s.tasks.filter((t) => !t.summary);
+  const leaves = s.tasks.filter((t) => !t.summary && !t.inactive);
   const done = leaves.filter((t) => t.percent >= 100).length;
   const started = leaves.filter((t) => t.percent > 0 && t.percent < 100).length;
   const notStarted = leaves.length - done - started;
   const late = leaves.filter((t) => t.percent < 100 && t.finish < asOf).length;
   const crit = leaves.filter((t) => t.critical);
-  const top = s.tasks.filter((t) => t.outline === 1);
-  const miles = s.tasks.filter((t) => t.milestone);
+  const top = s.tasks.filter((t) => t.outline === 1 && !t.inactive);
+  const miles = s.tasks.filter((t) => t.milestone && !t.inactive);
   return {
     id: 'overview',
     title: 'Resumen del proyecto',
@@ -113,7 +113,7 @@ function cost(p: Project, s: Schedule, from: Day, to: Day, step: Step): Report {
     for (const [d, v] of f.actualCost) act.set(d, (act.get(d) ?? 0) + v);
   }
   const byRes = p.resources.map((r) => ({ r, cost: s.assignments.filter((a) => a.resource === r.id).reduce((a, x) => a + x.cost, 0), actual: s.assignments.filter((a) => a.resource === r.id).reduce((a, x) => a + x.actualCost, 0) })).filter((x) => x.cost > 0);
-  const top = s.tasks.filter((t) => t.outline === 1);
+  const top = s.tasks.filter((t) => t.outline === 1 && !t.inactive);
   return {
     id: 'cost',
     title: 'Costos',
@@ -128,7 +128,7 @@ function cost(p: Project, s: Schedule, from: Day, to: Day, step: Step): Report {
       { id: 'res', kind: 'stack', title: 'Costo por recurso', categories: byRes.map((x) => x.r.name), series: [{ name: 'Real', data: byRes.map((x) => Math.round(x.actual * 100) / 100), color: COLORS.actual }, { name: 'Restante', data: byRes.map((x) => Math.round((x.cost - x.actual) * 100) / 100), color: COLORS.remaining }] },
       { id: 'tasks', kind: 'bar', title: 'Costo por tarea de primer nivel', categories: top.map((t) => p.tasks[t.index]!.name || `#${t.index + 1}`), series: [{ name: 'Costo', data: top.map((t) => Math.round(t.cost * 100) / 100), color: COLORS.plan }] },
     ],
-    tables: [{ title: 'Costo por tarea', columns: ['Tarea', 'Costo', 'Costo real', 'Costo restante'], rows: s.tasks.filter((t) => t.outline <= 2).map((t) => [`${'  '.repeat(t.outline - 1)}${p.tasks[t.index]!.name}`, money(p, t.cost), money(p, t.actualCost), money(p, t.remainingCost)]) }],
+    tables: [{ title: 'Costo por tarea', columns: ['Tarea', 'Costo', 'Costo real', 'Costo restante'], rows: s.tasks.filter((t) => t.outline <= 2 && !t.inactive).map((t) => [`${'  '.repeat(t.outline - 1)}${p.tasks[t.index]!.name}`, money(p, t.cost), money(p, t.actualCost), money(p, t.remainingCost)]) }],
   };
 }
 

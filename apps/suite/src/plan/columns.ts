@@ -1,6 +1,6 @@
 import {
   TASK_TYPE_LABEL, assignResource, dayBasis, dayOfTime, fieldsOf, formatDuration, formatTime, formatValue, isEstimated, isSummary, newAssignment, newResource, nowIn, parseDateTime, parseDuration, schedule, setAssignments, setDuration, setPredecessors, setTaskType, setWork, taskValue,
-  updateTask,
+  setActive, updateTask,
   type FieldContext, type FieldDef, type Project, type Schedule, type TaskType,
 } from '@suitenova/plan-core';
 
@@ -46,7 +46,7 @@ const CUSTOM_EDITABLE = (p: Project, id: string): FieldDef | null => {
   return def && !def.formula ? { id, label: def.name, type: def.type === 'list' ? 'text' : def.type } : null;
 };
 
-const EDITABLE = new Set(['name', 'duration', 'start', 'finish', 'percent', 'predecessors', 'resources', 'work', 'actualWork', 'fixedCost', 'deadline', 'notes', 'type', 'manual', 'effortDriven', 'elapsed', 'priority']);
+const EDITABLE = new Set(['name', 'duration', 'start', 'finish', 'percent', 'predecessors', 'resources', 'work', 'actualWork', 'fixedCost', 'deadline', 'notes', 'type', 'manual', 'effortDriven', 'elapsed', 'priority', 'active']);
 
 /** What editing a cell needs: the project and, when it is already worked out, its schedule. */
 export interface CellContext {
@@ -57,7 +57,7 @@ export interface CellContext {
 export function isEditable(ctx: CellContext, i: number, id: string): boolean {
   if (!ctx.p.tasks[i]) return false;
   const summary = isSummary(ctx.p.tasks, i);
-  if (summary && !['name', 'notes'].includes(id) && !id.startsWith('custom:')) return false;
+  if (summary && !['name', 'notes', 'active'].includes(id) && !id.startsWith('custom:')) return false;
   if (id.startsWith('custom:')) return !!CUSTOM_EDITABLE(ctx.p, id) && !summary;
   return EDITABLE.has(id);
 }
@@ -98,7 +98,9 @@ export function applyCell(ctx: CellContext, i: number, id: string, text: string)
       const time = parseDateTime(v, id === 'start' ? 480 : 1020, today());
       if (time === null) return { error: 'Escribe una fecha como 14/03/2025, 14/3 10:30, 14 mar o lun.' };
       if (t.manual) return ok(updateTask(p, t.id, id === 'start' ? { manualStart: time } : { manualFinish: time }));
-      return ok(updateTask(p, t.id, { constraint: { type: id === 'start' ? 'snet' : 'fnet', date: time } }));
+      // from the finish the task goes as late as it can: a date typed is a limit on that side, as in Project
+      const type = p.fromFinish ? (id === 'start' ? 'snlt' : 'fnlt') : id === 'start' ? 'snet' : 'fnet';
+      return ok(updateTask(p, t.id, { constraint: { type, date: time } }));
     }
     case 'deadline': {
       if (!v) return ok(updateTask(p, t.id, { deadline: null }));
@@ -110,9 +112,16 @@ export function applyCell(ctx: CellContext, i: number, id: string, text: string)
       if (n === null || n < 0 || n > 1000) return { error: 'La prioridad debe estar entre 0 y 1000 (500 es la normal).' };
       return ok(updateTask(p, t.id, { priority: n === 500 ? undefined : Math.round(n) }));
     }
+    case 'active': {
+      const on = YES.test(v) ? true : NO.test(v) ? false : null;
+      if (on === null) return { error: 'Escribe Sí o No.' };
+      const r = setActive(p, [t.id], on);
+      return r.refused ? { error: 'Las tareas con avance no se pueden desactivar.' } : ok(r.project);
+    }
     case 'percent': {
       const n = parseNumber(v);
       if (n === null || n < 0 || n > 100) return { error: 'El porcentaje debe estar entre 0 y 100.' };
+      if (t.inactive && n > 0) return { error: 'Una tarea inactiva no puede tener avance: actívala primero.' };
       return ok(updateTask(p, t.id, { percent: Math.round(n) }));
     }
     case 'fixedCost': {
@@ -161,7 +170,9 @@ export function applyCell(ctx: CellContext, i: number, id: string, text: string)
         if (!r) resources.push((r = newResource(name)));
         let units = m[2] ? Number(m[2].replace(',', '.')) : 1;
         if (m[3] || (r.type === 'work' && m[2] && units > 10)) units /= 100;
-        if (!out.some((a) => a.resource === r!.id)) out.push(newAssignment(r.id, units));
+        // someone who was already on the task keeps how they work on it (overtime, contour, rates, actual figures)
+        const was = t.assignments.find((a) => a.resource === r!.id);
+        if (!out.some((a) => a.resource === r!.id)) out.push(was ? { ...was, units } : newAssignment(r.id, units));
       }
       return ok(setAssignments(resources.length === p.resources.length ? p : { ...p, resources }, t.id, out));
     }

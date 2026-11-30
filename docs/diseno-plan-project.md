@@ -180,3 +180,35 @@ Las vistas **no se han comparado con Project**. No probado en la aplicación de 
 **Sin explicar:** con aquella primera cinta, `e2e-plan.mjs` cerró tres veces la página de Edge sin ventana («Page
 crashed»), en puntos distintos. No se encontró la causa (memoria normal, sin errores en el registro del navegador y no
 se repitió en las pasadas instrumentadas). Con la cinta definitiva pasó entero las cinco veces seguidas que se ejecutó.
+
+### Fase 6 (hecha, 2026-11-29): programación
+Antes de escribir código se preguntó a Project (16.0.17528, por automatización) cómo programa cada cosa; las fechas,
+duraciones y costos que dio son los que esperan las pruebas.
+
+- **Reglas tomadas de Project:** quien sigue a una inactiva se engancha a las predecesoras de esta, con el retraso de
+  aquel vínculo y desde el fin o el comienzo del que colgaba; no se desactiva lo que tiene avance; horas extra =
+  la duración sale de las horas normales; contornos = porcentaje por décimas de la tarea (la duración se alarga por su
+  media, salvo en duración fija); fuera de los periodos de disponibilidad no hay unidades; desde el fin, las tareas van
+  tarde y las «lo antes posible» desde el comienzo calculado, y una fecha escrita pone «no después del».
+- `plan-core`: `spread.ts` (reparto por días, tarifas y disponibilidad; el costo se calcula día a día), `progress.ts`
+  (actualizar y reprogramar), `recurring.ts`, y el programador con inactivas y programación hacia atrás.
+- **Interfaz:** órdenes en Tarea, Recurso y Proyecto; cuadros «Tarea periódica», «Actualizar proyecto» e «Información
+  del recurso»; horas extra, contorno y tabla de costos en la información de la tarea; «Programar desde» en la del
+  proyecto.
+
+**Fallos anteriores corregidos al comparar con Project:**
+
+- El XML llevaba los importes sin multiplicar por 100 (Project leía 100 veces menos, y al revés).
+- Un recurso de costo creado en la hoja de recursos no sumaba nada.
+- Un recurso de costo o de material no llegaba a Project con su importe o cantidad.
+- Una tarea dividida sin avance hecha en Project se importaba sin la división, y la de Nova llegaba sin ella.
+- El uso de recursos marcaba en rojo a quien tenía más del 100 % de unidades sin estar sobreasignado.
+- Escribir en la columna Recursos o mover una tarea en el organizador borraba cómo trabajaba cada recurso.
+
+**Con Project:** se importaron sus XML (mismas fechas, trabajo y costos; 6 s de diferencia en un contorno) y se
+abrieron en él los de Nova. Para que coincidiera hubo que escribir los elementos en su orden, las horas extra
+restantes aparte, el trabajo por días en contornos y divisiones, y las tareas divididas sin recursos como una
+asignación «sin asignar». Diferencias que quedan: en `LIMITACIONES.md`.
+
+Pruebas: 33 nuevas en `plan-core`, 10 en la aplicación y `scripts/e2e-plan-programming.mjs` (13), con las capturas
+revisadas. Los cuadros **no se han comparado** con los de Project. No probado en la aplicación de escritorio.

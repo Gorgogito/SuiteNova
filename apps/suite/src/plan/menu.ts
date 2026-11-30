@@ -10,7 +10,7 @@ const GROUPS = [
   ['plan.cut', 'plan.copy', 'plan.paste'],
   ['plan.task.insert', 'plan.task.delete', 'plan.clear', 'plan.fillDown'],
   ['plan.task.indent', 'plan.task.outdent', 'plan.task.link', 'plan.task.unlink'],
-  ['percent', 'plan.task.manual', 'plan.task.auto'],
+  ['percent', 'plan.task.manual', 'plan.task.auto', 'plan.task.active'],
   ['plan.task.info', 'plan.format.task', 'plan.timeline.add'],
 ];
 

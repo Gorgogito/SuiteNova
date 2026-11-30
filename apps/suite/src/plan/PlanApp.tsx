@@ -20,6 +20,7 @@ import { Gantt, type GanttHandle } from './Gantt';
 import './icons';
 import './messages';
 import { ganttPrintHtml, type PrintChart, type PrintRow } from './print';
+import { ProgramDialog } from './dlg-program';
 import { hasTypedChange } from './typing';
 import { ContextMenu, type MenuAt } from '../mail/ContextMenu';
 import { FindPanel } from '../find';
@@ -83,7 +84,7 @@ function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
         }
         const task = ctl.project.tasks[row.index]!;
         const s = ctl.textStyle(row.index);
-        const style = [s.color && `color:${s.color}`, s.fill && `background:${s.fill}`, s.italic && 'font-style:italic', s.bold !== undefined && `font-weight:${s.bold ? 700 : 400}`].filter(Boolean).join(';');
+        const style = [s.color && `color:${s.color}`, s.fill && `background:${s.fill}`, s.italic && 'font-style:italic', s.bold !== undefined && `font-weight:${s.bold ? 700 : 400}`, ctx!.s.tasks[row.index]?.inactive && 'color:#8a8a8a;text-decoration:line-through'].filter(Boolean).join(';');
         return { kind: 'task', number: row.index + 1, cells: columns.map((c) => cellText(ctx, row.index, c.id)), indent: ctl.grouped ? 0 : task.outline - 1, summary: !!ctx.s.tasks[row.index]?.summary, ...(style ? { style } : {}) };
       })
     : [];
@@ -480,6 +481,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
               {fmtDate(Math.floor(s.start / 1440))} – {fmtDate(Math.floor(s.finish / 1440))} · {formatDuration(s.duration, false, ctl.project)}
             </span>
           )}
+          {ctl.project.fromFinish && ctl.project.finish !== undefined && <span>{t('Programado desde el fin: {date}', { date: fmtDate(Math.floor(ctl.project.finish / 1440)) })}</span>}
           {s && s.overallocations.length > 0 && <span role="status">⚠ {t('Recursos sobreasignados')}: {new Set(s.overallocations.map((o) => o.resource)).size}</span>}
           {ctl.recording && <RecordingStatus name={ctl.recording.name} paused={ctl.recording.paused} onPause={() => ctl.pauseRecording()} onStop={() => ctl.stopRecording()} />}
           {ctl.message && <span role="alert" className="pl-msg">{t(ctl.message)}</span>}
@@ -517,7 +519,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.view === 'network' && <NetworkView ctl={ctl} />}
         {ctl.view === 'taskUsage' && <UsageView ctl={ctl} mode="task" />}
         {ctl.view === 'resourceUsage' && <UsageView ctl={ctl} mode="resource" />}
-        {ctl.view === 'resourceSheet' && <ResourceSheet ctl={ctl} />}
+        {ctl.view === 'resourceSheet' && <ResourceSheet ctl={ctl} onInfo={(id) => { ctl.foundResource = id; setDialog('resource'); }} />}
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
         {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
         {ctl.details && ctl.view !== 'reports' && <TaskDetails ctl={ctl} />}
@@ -526,6 +528,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         </div>
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {(dialog === 'barStyles' || dialog === 'textStyles' || dialog === 'grid' || dialog === 'timescale' || dialog === 'taskFormat') && <GanttDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
+        {(dialog === 'recurring' || dialog === 'update' || dialog === 'resource') && <ProgramDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {dialog === 'spelling' && (
           <PlacesSpellDialog
             id="pl-sp"

@@ -1,8 +1,8 @@
 import { parseDateTime } from './dates';
-import { calendarById, dayOfTime, minuteOfTime, newAssignment, newTask, subtreeEnd, type Assignment, type Day, type Link, type LinkType, type Project, type Task, type TaskType, type Time } from './model';
+import { calendarById, dayOfTime, minuteOfTime, newAssignment, newTask, subtreeEnd, type Assignment, type Contour, type Day, type Link, type LinkType, type Project, type Task, type TaskType, type Time } from './model';
 import { CalendarSet } from './calendar';
 import type { Schedule } from './schedule';
-import { derive, sumUnits } from './taskcalc';
+import { contourAverage, derive, effectiveUnits, loadOf } from './taskcalc';
 
 /** Pure edits: every function returns a new project and leaves the argument untouched. */
 const withTasks = (p: Project, tasks: Task[]): Project => ({ ...p, tasks });
@@ -19,7 +19,9 @@ export function addTask(p: Project, afterIndex: number | null, init: Partial<Tas
 
 /** A task as it starts: one day, still to be confirmed unless a duration is given. */
 export function freshTask(p: Project, name: string, outline: number, init: Partial<Task> = {}): Task {
-  return { ...newTask(name, outline), duration: p.minutesPerDay, ...(init.duration === undefined ? { estimated: true } : {}), ...init };
+  // scheduled from the finish, a new task goes as late as it can
+  const late = p.fromFinish ? { constraint: { type: 'alap' as const, date: null } } : {};
+  return { ...newTask(name, outline), duration: p.minutesPerDay, ...(init.duration === undefined ? { estimated: true } : {}), ...late, ...init };
 }
 
 /** Insert a task before the one at `at`, at its level (at the end, at the level of the last one). */
@@ -325,16 +327,17 @@ export function setWork(p: Project, id: string, minutes: number): Project {
   const t = p.tasks.find((x) => x.id === id);
   if (!t) return p;
   const w = Math.max(0, Math.round(minutes));
-  const units = sumUnits(t, p.resources);
+  const units = effectiveUnits(t, p.resources);
   if (units <= 0) return updateTask(p, id, { work: w, type: t.type });
+  const now = derive(t, p.resources);
   if (t.type === 'duration') {
-    const cur = derive(t, p.resources).work;
-    const f = cur > 0 ? w / cur : 1;
+    const regular = now.work - now.overtime;
+    const f = regular > 0 ? Math.max(0, w - now.overtime) / regular : 1;
     const assignments = t.assignments.map((a) => (p.resources.find((r) => r.id === a.resource)?.type === 'work' ? { ...a, units: round3(a.units * f) } : a));
-    return updateTask(p, id, { assignments, work: null });
+    return updateTask(p, id, { assignments, work: now.overtime > 0 ? w : null });
   }
   if (t.type === 'work') return updateTask(p, id, { work: w });
-  return updateTask(p, id, { duration: Math.ceil(w / units), work: t.effortDriven ? w : null });
+  return updateTask(p, id, { duration: Math.ceil(Math.max(0, w - now.overtime) / units), work: t.effortDriven ? w : null });
 }
 
 /** Change the task type, keeping what the task is today (duration and work). */
@@ -357,18 +360,34 @@ export function setEffortDriven(p: Project, id: string, on: boolean): Project {
  * total work: the duration changes with fixed units, the units are shared with fixed duration.
  */
 export function setAssignments(p: Project, id: string, assignments: Assignment[]): Project {
-  const t = p.tasks.find((x) => x.id === id);
+  let t = p.tasks.find((x) => x.id === id);
   if (!t) return p;
   const before = derive(t, p.resources);
-  const known = assignments.filter((a) => a.units > 0 && p.resources.some((r) => r.id === a.resource));
+  let known = assignments.filter((a) => a.units > 0 && p.resources.some((r) => r.id === a.resource));
+  // when the one who took longest leaves, the task is as long as the longest of those who stay
+  const spans = known.filter((a) => p.resources.find((r) => r.id === a.resource)?.type === 'work').map((a) => a.span ?? 1);
+  const longest = spans.length ? Math.max(...spans) : 1;
+  if (longest < 1) {
+    known = known.map((a) => {
+      if (a.span === undefined) return a;
+      const { span, ...rest } = a;
+      const share = span / longest;
+      return share < 0.999 ? { ...rest, span: share } : rest;
+    });
+    if (t.type !== 'duration' && !(t.work !== null && (t.type === 'work' || t.effortDriven))) {
+      p = updateTask(p, id, { duration: Math.round(t.duration * longest) });
+      t = p.tasks.find((x) => x.id === id)!;
+    }
+  }
   const next: Task = { ...t, assignments: known };
-  const after = sumUnits(next, p.resources);
+  const after = effectiveUnits(next, p.resources);
   const keepWork = (t.effortDriven || t.type === 'work') && before.work > 0 && after > 0 && before.units > 0;
   if (!keepWork) return updateTask(p, id, { assignments: known, work: t.type === 'work' ? (t.work ?? (after > 0 ? derive({ ...next, work: null }, p.resources).work : null)) : null });
   if (t.type === 'duration') {
     // same work in the same time: the units are spread over the resources
-    const f = before.work / (after * Math.max(1, t.duration));
-    return updateTask(p, id, { assignments: known.map((a) => (p.resources.find((r) => r.id === a.resource)?.type === 'work' ? { ...a, units: round3(a.units * f) } : a)), work: null });
+    const extra = derive(next, p.resources).overtime;
+    const f = Math.max(0, before.work - extra) / (after * Math.max(1, t.duration));
+    return updateTask(p, id, { assignments: known.map((a) => (p.resources.find((r) => r.id === a.resource)?.type === 'work' ? { ...a, units: round3(a.units * f) } : a)), work: extra > 0 ? before.work : null });
   }
   return updateTask(p, id, { assignments: known, work: before.work });
 }
@@ -377,7 +396,98 @@ export function assignResource(p: Project, id: string, resource: string, units =
   const t = p.tasks.find((x) => x.id === id);
   if (!t) return p;
   const rest = t.assignments.filter((a) => a.resource !== resource);
-  return setAssignments(p, id, [...rest, newAssignment(resource, units)]);
+  const was = t.assignments.find((a) => a.resource === resource);
+  return setAssignments(p, id, [...rest, was ? { ...was, units } : newAssignment(resource, units)]);
+}
+
+/**
+ * Set the overtime (minutes) of one resource of a task. The work stays the same: with fixed units or fixed work the
+ * regular hours that are left make the task shorter; with fixed duration the task keeps its length.
+ */
+export function setOvertime(p: Project, id: string, resource: string, minutes: number): Project {
+  const t = p.tasks.find((x) => x.id === id);
+  if (!t || !t.assignments.some((a) => a.resource === resource) || p.resources.find((r) => r.id === resource)?.type !== 'work') return p;
+  const before = derive(t, p.resources);
+  const others = t.assignments.reduce((a, x) => a + (x.resource !== resource && p.resources.find((r) => r.id === x.resource)?.type === 'work' ? (x.overtime ?? 0) : 0), 0);
+  // overtime is part of the work: there cannot be more of it than work
+  const value = Math.max(0, Math.min(Math.round(minutes), Math.max(0, before.work - others)));
+  const assignments = t.assignments.map((a) => {
+    if (a.resource !== resource) return a;
+    const { overtime: _was, ...rest } = a;
+    return value > 0 ? { ...rest, overtime: value } : rest;
+  });
+  const total = others + value;
+  if (t.type === 'duration') return updateTask(p, id, { assignments, work: total > 0 ? before.work : null });
+  const next: Task = { ...t, assignments };
+  const workFixed = t.work !== null && (t.type === 'work' || t.effortDriven);
+  if (workFixed) return updateTask(p, id, { assignments, duration: derive(next, p.resources).duration });
+  return updateTask(p, id, { assignments, duration: before.units > 0 ? Math.ceil(Math.max(0, before.work - total) / before.units - 1e-9) : t.duration });
+}
+
+/**
+ * Give one assignment a work contour (undefined = flat). With fixed duration the work changes with it; otherwise each
+ * resource keeps its work, and the task grows or shrinks to the one that now takes longest.
+ */
+export function setContour(p: Project, id: string, resource: string, contour: Contour | undefined): Project {
+  const t = p.tasks.find((x) => x.id === id);
+  const mine = t?.assignments.find((a) => a.resource === resource);
+  if (!t || !mine || mine.contour === contour || p.resources.find((r) => r.id === resource)?.type !== 'work') return p;
+  const before = derive(t, p.resources);
+  const changed: Assignment[] = t.assignments.map((a) => {
+    if (a.resource !== resource) return a;
+    const { contour: _was, ...rest } = a;
+    return contour ? { ...rest, contour } : rest;
+  });
+  if (t.type === 'duration' || before.duration <= 0 || before.units <= 0) return updateTask(p, id, { assignments: changed, ...(t.type === 'duration' && before.overtime === 0 ? { work: null } : {}) });
+  // how long each work assignment needs for the work it has now
+  const isWork = (a: Assignment) => p.resources.find((r) => r.id === a.resource)?.type === 'work';
+  const lengths = changed.map((a, k) => {
+    if (!isWork(a) || a.units <= 0) return 0;
+    const regular = ((before.work - before.overtime) * loadOf(t.assignments[k]!)) / before.units;
+    return regular / (a.units * contourAverage(a.contour));
+  });
+  const span = Math.max(...lengths);
+  if (span <= 0) return updateTask(p, id, { assignments: changed });
+  const assignments = changed.map((a, k) => {
+    if (!isWork(a)) return a;
+    const { span: _was, ...rest } = a;
+    const share = lengths[k]! / span;
+    return share < 0.999 ? { ...rest, span: share } : rest;
+  });
+  return updateTask(p, id, { assignments, duration: Math.round(span) });
+}
+
+/**
+ * Activate or inactivate tasks (with their sub-tasks). A task that already has progress cannot be inactivated, as in
+ * Project; activating a task also activates the summaries above it.
+ */
+export function setActive(p: Project, ids: string[], active: boolean): { project: Project; refused: number } {
+  const touched = new Set<number>();
+  let refused = 0;
+  p.tasks.forEach((t, i) => {
+    if (!ids.includes(t.id)) return;
+    const branch = p.tasks.slice(i, subtreeEnd(p.tasks, i));
+    if (!active && branch.some((x) => x.percent > 0 || x.actualStart !== null || x.actualFinish !== null || (x.actualWork ?? 0) > 0)) {
+      refused++;
+      return;
+    }
+    for (let k = i; k < subtreeEnd(p.tasks, i); k++) touched.add(k);
+    if (active) {
+      let level = t.outline;
+      for (let k = i - 1; k >= 0 && level > 1; k--) {
+        if (p.tasks[k]!.outline < level) {
+          touched.add(k);
+          level = p.tasks[k]!.outline;
+        }
+      }
+    }
+  });
+  const tasks = p.tasks.map((t, i) => {
+    if (!touched.has(i) || !!t.inactive === !active) return t;
+    const { inactive: _was, ...rest } = t;
+    return active ? (rest as Task) : { ...t, inactive: true };
+  });
+  return { project: tasks.some((t, i) => t !== p.tasks[i]) ? withTasks(p, tasks) : p, refused };
 }
 
 export function setPercent(p: Project, id: string, percent: number): Project {

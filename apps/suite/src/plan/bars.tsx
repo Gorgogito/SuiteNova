@@ -112,7 +112,8 @@ export function GanttBar({ ctx, settings, s, task, cal, index, top: y, x1, x2, x
   const kind = labelKind(s);
   const paint = paintOf(settings, kind, { critical: critical && !s.summary, manual: s.manual && !s.summary }, own);
   const fallback = DEFAULT_COLORS[critical && !s.summary ? 'critical' : kind];
-  const style = paintStyle(paint, fallback);
+  // an inactive task is only outlined (written into the shape, so that it also prints like that)
+  const style = s.inactive ? { fill: 'transparent', stroke: '#8a8a8a', strokeWidth: 1.5 } : paintStyle(paint, fallback);
   const progress = paintOf(settings, 'progress');
   const based = paintOf(settings, 'baseline');
   const baseStyle = paintStyle(based, DEFAULT_COLORS.baseline);
@@ -122,7 +123,7 @@ export function GanttBar({ ctx, settings, s, task, cal, index, top: y, x1, x2, x
   const h = tracking ? (thin ? 6 : 10) : thin ? 6 : ROW_H - 16;
   const barY = y + (tracking ? (thin ? 6 : 4) : thin ? 11 : 6);
   const reached = s.percent > 0 ? x(progressTime(s, s.percent, cal)) : x1;
-  const cls = `pl-bar${selected ? ' is-sel' : ''}${critical ? ' is-critical' : ''}${s.conflict ? ' is-conflict' : ''}${s.manual ? ' is-manual' : ''}${s.deadlineMissed ? ' is-late' : ''}${tracking ? ' is-tracking' : ''}`;
+  const cls = `pl-bar${selected ? ' is-sel' : ''}${critical ? ' is-critical' : ''}${s.conflict ? ' is-conflict' : ''}${s.manual ? ' is-manual' : ''}${s.deadlineMissed ? ' is-late' : ''}${tracking ? ' is-tracking' : ''}${s.inactive ? ' is-inactive' : ''}`;
   const slackEnd = settings.slack && !s.summary && s.slack > 0 ? x(cal.addWork(s.finish, s.slack)) : null;
   const labels = labelsOf(settings, kind);
   const left = labelText(ctx, index, labels.left);
@@ -152,11 +153,13 @@ export function GanttBar({ ctx, settings, s, task, cal, index, top: y, x1, x2, x
           {parts.map((pt, k) => (
             <rect key={k} x={x(pt.start)} y={barY} width={Math.max(3, x(pt.finish) - x(pt.start))} height={h} rx={paint.shape === 'square' ? 0 : 2} className="pl-body" style={style} onPointerDown={(e) => onGrip(e, 'move')} {...pointer} />
           ))}
-          {s.percent > 0 && <rect x={x1} y={barY + Math.min(4, h / 3)} width={Math.max(0, reached - x1)} height={Math.max(2, h - 2 * Math.min(4, h / 3))} className="pl-progress" style={paintStyle(progress, DEFAULT_COLORS.progress)} pointerEvents="none" />}
+          {s.percent > 0 && !s.inactive && <rect x={x1} y={barY + Math.min(4, h / 3)} width={Math.max(0, reached - x1)} height={Math.max(2, h - 2 * Math.min(4, h / 3))} className="pl-progress" style={paintStyle(progress, DEFAULT_COLORS.progress)} pointerEvents="none" />}
           <rect x={x2 - 5} y={barY} width={6} height={h} className="pl-resize" onPointerDown={(e) => onGrip(e, 'resize')} {...pointer} />
-          <path d={`M${reached - 4},${barY + h + 5} h8 l-4,-5 z`} className="pl-progress-handle" onPointerDown={(e) => onGrip(e, 'progress')} {...pointer}>
-            <title>{t('Arrastra para cambiar el % completado')}</title>
-          </path>
+          {!s.inactive && (
+            <path d={`M${reached - 4},${barY + h + 5} h8 l-4,-5 z`} className="pl-progress-handle" onPointerDown={(e) => onGrip(e, 'progress')} {...pointer}>
+              <title>{t('Arrastra para cambiar el % completado')}</title>
+            </path>
+          )}
         </>
       )}
       {task.deadline !== null && !s.summary && <path d={`M${x(task.deadline) - 4},${y + 1} h8 l-4,6 z`} className="pl-deadline" data-testid="deadline" />}

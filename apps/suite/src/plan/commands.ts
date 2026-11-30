@@ -3,7 +3,7 @@ import { BUILTIN_FILTERS, REPORTS, newResource, type ReportId } from '@suitenova
 import type { PlanCtl, PlanView, Scale } from './ctl';
 import { commitTyping } from './typing';
 
-export type PlanDialog = 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
+export type PlanDialog = 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'recurring' | 'update' | 'resource';
 
 export interface PlanUI {
   ctl: PlanCtl;
@@ -159,6 +159,9 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.task.goto', label: 'Ir a la tarea seleccionada', icon: 'search', shortcut: 'Ctrl+Shift+F5', enabled: () => has() && gantt(), run: () => ui.scrollToSelection() });
   add({ id: 'plan.task.manual', label: 'Programar manualmente', icon: 'edit', description: 'Las fechas de la tarea las pones tú; los vínculos no la mueven.', enabled: sel, run: () => c.setManual(true) });
   add({ id: 'plan.task.auto', label: 'Programar automáticamente', icon: 'refresh', description: 'La tarea se programa según sus vínculos, restricciones y calendario.', enabled: sel, run: () => c.setManual(false) });
+  add({ id: 'plan.task.active', label: 'Inactivar tarea', icon: 'minus', description: 'La tarea inactiva sigue en el plan, pero no ocupa recursos, no suma ni retiene a las que la siguen. Vuelve a pulsarlo para activarla.', checked: () => !!c.sched?.tasks[c.active]?.inactive, enabled: sel, run: () => c.toggleActive() });
+  add({ id: 'plan.task.recurring', label: 'Tarea periódica…', icon: 'refresh', description: 'Crea una tarea que se repite (o cambia la seleccionada).', enabled: () => gantt() && !c.grouped, run: () => ui.openDialog('recurring') });
+  add({ id: 'plan.task.onTrack', label: 'Según lo programado', icon: 'checkSquare', description: 'Pone a las tareas seleccionadas el avance que deberían llevar a la fecha de estado (o a hoy).', enabled: sel, run: () => c.markOnTrack() });
   add({ id: 'plan.task.split', label: 'Dividir tarea…', icon: 'splitH', description: 'Interrumpe la tarea en una fecha y la reanuda más tarde.', enabled: () => has() && !!c.sched && !c.sched.tasks[c.active]?.summary && !c.sched.tasks[c.active]?.milestone, run: () => ui.openDialog('split') });
   add({ id: 'plan.task.unsplit', label: 'Quitar divisiones', icon: 'eraser', enabled: () => !!c.activeTask?.splits.length, run: () => c.removeSplitsActive() });
   add({ id: 'plan.subproject.insert', label: 'Insertar subproyecto…', icon: 'open', description: 'Inserta otro proyecto (.novaplan o XML de Project) como tarea de resumen.', run: () => void ui.insertSubproject() });
@@ -180,10 +183,13 @@ export function planCommands(ui: PlanUI): CommandDef[] {
     },
   });
 
+  add({ id: 'plan.resource.info', label: 'Información del recurso…', icon: 'info', description: 'Tablas de costos (tarifas por fechas y horas extra) y disponibilidad.', enabled: () => c.project.resources.length > 0, run: () => ui.openDialog('resource') });
+
   // ---- project
   add({ id: 'plan.project.info', label: 'Información del proyecto…', icon: 'info', run: () => ui.openDialog('project') });
   add({ id: 'plan.calendar', label: 'Calendarios laborales…', icon: 'calendar', run: () => ui.openDialog('calendars') });
   add({ id: 'plan.baselines', label: 'Líneas base…', icon: 'save', description: 'Guarda hasta 11 líneas base y elige con cuál se compara el plan.', enabled: () => !!c.sched, run: () => ui.openDialog('baselines') });
+  add({ id: 'plan.project.update', label: 'Actualizar proyecto…', icon: 'clock', description: 'Marca el avance previsto hasta una fecha, o reprograma el trabajo no hecho para después.', enabled: () => c.project.tasks.length > 0, run: () => ui.openDialog('update') });
   add({ id: 'plan.status', label: 'Fecha de estado: hoy', icon: 'clock', run: () => c.setStatusToday() });
   add({ id: 'plan.customFields', label: 'Campos personalizados…', icon: 'settings', run: () => ui.openDialog('customFields') });
   add({ id: 'plan.filters', label: 'Filtros…', icon: 'filter', run: () => ui.openDialog('filters') });

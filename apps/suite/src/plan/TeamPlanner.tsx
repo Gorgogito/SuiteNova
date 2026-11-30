@@ -57,7 +57,8 @@ export function TeamPlanner({ ctl, zoom, onOpen }: { ctl: PlanCtl; zoom: number;
   const bottom = marks[marks.length - 1]!;
   const people = project.resources.filter((r) => r.type === 'work');
   const working = new Set(people.map((r) => r.id));
-  const leaves = s.tasks.map((st, index) => ({ st, index })).filter((x2) => !x2.st.summary);
+  // inactive tasks take nobody's time
+  const leaves = s.tasks.map((st, index) => ({ st, index })).filter((x2) => !x2.st.summary && !x2.st.inactive);
   const rows = [...people.map((r) => ({ id: r.id, name: r.name })), { id: NOBODY, name: t('Sin asignar') }].map((row) => {
     const mine = leaves.filter(({ index }) => {
       const a = project.tasks[index]!.assignments;

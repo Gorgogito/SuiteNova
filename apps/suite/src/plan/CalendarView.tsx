@@ -70,9 +70,9 @@ export function CalendarView({ ctl, onOpen }: { ctl: PlanCtl; onOpen: () => void
     const st = s.tasks[index]!;
     const task = project.tasks[index]!;
     return {
-      className: `pl-calbar${st.summary ? ' is-summary' : ''}${st.milestone ? ' is-milestone' : ''}${ctl.showCritical && st.critical && !st.summary ? ' is-critical' : ''}${ctl.selected.includes(index) ? ' is-sel' : ''}`,
+      className: `pl-calbar${st.summary ? ' is-summary' : ''}${st.milestone ? ' is-milestone' : ''}${ctl.showCritical && st.critical && !st.summary ? ' is-critical' : ''}${st.inactive ? ' is-inactive' : ''}${ctl.selected.includes(index) ? ' is-sel' : ''}`,
       title: `${task.name}\n${formatTime(st.start)} – ${formatTime(st.finish)}`,
-      color: task.format?.bar,
+      color: st.inactive ? undefined : task.format?.bar,
       name: `${st.milestone ? '◆ ' : ''}${task.name || t('(sin nombre)')}`,
     };
   };

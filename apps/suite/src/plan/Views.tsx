@@ -49,7 +49,7 @@ export function NetworkView({ ctl }: { ctl: PlanCtl }) {
               <g
                 key={n.id}
                 transform={`translate(${n.x} ${n.y})`}
-                className={`pl-netnode${n.critical && ctl.showCritical ? ' is-critical' : ''}${sel ? ' is-sel' : ''}${n.milestone ? ' is-milestone' : ''}`}
+                className={`pl-netnode${n.critical && ctl.showCritical ? ' is-critical' : ''}${sel ? ' is-sel' : ''}${n.milestone ? ' is-milestone' : ''}${st.inactive ? ' is-inactive' : ''}`}
                 data-task-id={n.id}
                 role="button"
                 tabIndex={0}
@@ -208,14 +208,14 @@ export function UsageView({ ctl, mode }: { ctl: PlanCtl; mode: 'task' | 'resourc
 
 type ResField = 'name' | 'group' | 'email';
 
-export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
+export function ResourceSheet({ ctl, onInfo }: { ctl: PlanCtl; onInfo?: (id: string) => void }) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const p = ctl.project;
   const s = ctl.sched;
   const over = new Set(s?.overallocations.map((o) => o.resource));
   const [err, setErr] = useState('');
   const update = (id: string, patch: Partial<Resource>) => ctl.commit({ ...ctl.project, resources: ctl.project.resources.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
-  const num = (id: string, v: string, key: 'rate' | 'costPerUse' | 'maxUnits', scale = 1) => {
+  const num = (id: string, v: string, key: 'rate' | 'costPerUse' | 'maxUnits' | 'overtimeRate', scale = 1) => {
     const n = Number(v.replace(',', '.'));
     if (v.trim() === '' || !Number.isFinite(n) || n < 0) return setErr(t('Escribe un número mayor o igual que cero.'));
     setErr('');
@@ -254,6 +254,7 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
               <th>{t('Tipo')}</th>
               <th>{t('Unidades máx. (%)')}</th>
               <th>{t('Tasa estándar (por hora)')}</th>
+              <th>{t('Tasa de horas extra')}</th>
               <th>{t('Costo por uso')}</th>
               <th>{t('Calendario')}</th>
               <th>{t('Grupo')}</th>
@@ -283,10 +284,13 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
                     <input className="nv-input pl-narrow" aria-label={`${t('Unidades máx. (%)')}, ${r.name}`} disabled={r.type !== 'work'} defaultValue={Math.round(r.maxUnits * 100)} key={`${r.id}u${r.maxUnits}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'maxUnits', 100)} />
                   </td>
                   <td>
-                    <input className="nv-input pl-narrow" aria-label={`${t('Tasa estándar (por hora)')}, ${r.name}`} defaultValue={r.rate} key={`${r.id}t${r.rate}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'rate')} />
+                    <input className="nv-input pl-narrow" aria-label={`${t('Tasa estándar (por hora)')}, ${r.name}`} disabled={r.type === 'cost'} defaultValue={r.rate} key={`${r.id}t${r.rate}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'rate')} />
                   </td>
                   <td>
-                    <input className="nv-input pl-narrow" aria-label={`${t('Costo por uso')}, ${r.name}`} defaultValue={r.costPerUse} key={`${r.id}c${r.costPerUse}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'costPerUse')} />
+                    <input className="nv-input pl-narrow" aria-label={`${t('Tasa de horas extra')}, ${r.name}`} disabled={r.type !== 'work'} defaultValue={r.overtimeRate ?? 0} key={`${r.id}o${r.overtimeRate ?? 0}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'overtimeRate')} />
+                  </td>
+                  <td>
+                    <input className="nv-input pl-narrow" aria-label={`${t('Costo por uso')}, ${r.name}`} disabled={r.type === 'cost'} defaultValue={r.costPerUse} key={`${r.id}c${r.costPerUse}`} onBlur={(e) => e.target.value !== e.target.defaultValue && num(r.id, e.target.value, 'costPerUse')} />
                   </td>
                   <td>
                     <select className="nv-select" aria-label={`${t('Calendario')}, ${r.name}`} value={r.calendar ?? ''} onChange={(e) => update(r.id, { calendar: e.target.value || null })}>
@@ -307,7 +311,12 @@ export function ResourceSheet({ ctl }: { ctl: PlanCtl }) {
                   ))}
                   <td className="pl-usenum">{hours(sumOf(mine.map((a) => a.work)))}</td>
                   <td className="pl-usenum">{formatValue({ p }, 'cost', sumOf(mine.map((a) => a.cost)))}</td>
-                  <td>
+                  <td className="pl-rowacts">
+                    {onInfo && (
+                      <Button size="small" appearance="subtle" aria-label={`${t('Información de')} ${r.name}`} title={t('Tablas de costos y disponibilidad')} onClick={() => onInfo(r.id)}>
+                        {t('Información…')}
+                      </Button>
+                    )}
                     <Button size="small" appearance="subtle" aria-label={`${t('Eliminar')} ${r.name}`} onClick={() => ctl.commit(deleteResource(ctl.project, r.id))}>
                       {t('Eliminar')}
                     </Button>

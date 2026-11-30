@@ -26,6 +26,7 @@ export function Inspector({ ctl, onLevel, onClose }: { ctl: PlanCtl; onLevel: ()
         return { text: t('Comienzo del proyecto: {date}', { date }) };
       case 'link': {
         const l = f.link!;
+        if (f.bridged) return { text: t('Predecesora {task}, inactiva: la tarea sigue a lo que seguía aquella y permite empezar el {date}', { task: row(f.task!), date }), action: go(f.task!) };
         return { text: t('Predecesora {task} ({link}): permite empezar el {date}', { task: row(f.task!), link: `${linkCode(l.type)}${formatLag(l.lag, l.elapsed, p, l.percent)}`, date }), action: go(f.task!) };
       }
       case 'constraint':
@@ -39,6 +40,8 @@ export function Inspector({ ctl, onLevel, onClose }: { ctl: PlanCtl; onLevel: ()
         return { text: t('Programada manualmente: las fechas son las que se escribieron.'), action: act('Programar automáticamente', () => ctl.setManual(false)) };
       case 'alap':
         return { text: t('Lo más tarde posible: se retrasa hasta donde no mueve a las demás ({date}).', { date }) };
+      case 'projectFinish':
+        return { text: t('El proyecto se programa desde su fin ({date}): la tarea se coloca lo más tarde posible.', { date: formatTime(f.date!) }) };
       case 'summary':
         return { text: t('Es un resumen: empieza con su subtarea {task}.', { task: row(f.task!) }), action: go(f.task!) };
     }
@@ -81,6 +84,11 @@ export function Inspector({ ctl, onLevel, onClose }: { ctl: PlanCtl; onLevel: ()
             <br />
             {t('Fin')}: {formatTime(r.finish)}
           </p>
+          {r.inactive && (
+            <p className="pl-note">
+              {t('Tarea inactiva: no ocupa recursos, no suma ni retiene a las que la siguen.')} {act('Activarla', () => ctl.toggleActive())}
+            </p>
+          )}
           {r.problems.length > 0 && (
             <>
               <h3>{t('Problemas')}</h3>

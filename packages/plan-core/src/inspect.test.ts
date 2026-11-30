@@ -15,6 +15,22 @@ const driving = (p: Project, i: number) => why(p, i).factors.filter((f) => f.dri
 const link = (p: Project, a: number, b: number, type: 'FS' | 'SS' | 'FF' | 'SF' = 'FS', lag = 0) => linkTasks(p, p.tasks[a]!.id, p.tasks[b]!.id, type, lag).project;
 
 describe('why a task starts when it does', () => {
+  it('says that an inactive predecessor passes on what it followed, and that an inactive task has no problems', () => {
+    let p = project([{ duration: 2 * D }, { duration: 3 * D }, { deadline: T(0, 8) }]);
+    p = link(link(p, 0, 1), 1, 2);
+    p = { ...p, tasks: p.tasks.map((t, i) => (i === 1 ? { ...t, inactive: true } : t)) };
+    const r = why(p, 2);
+    expect(r.factors.find((f) => f.kind === 'link')).toMatchObject({ bridged: true, driving: true, allows: T(2, 8) });
+    expect([r.inactive, r.start]).toEqual([false, T(2, 8)]);
+    expect([why(p, 1).inactive, why(p, 1).problems]).toEqual([true, []]);
+  });
+
+  it('says that the finish of the project holds a task of one scheduled backwards', () => {
+    const p: Project = { ...project([{ constraint: { type: 'alap', date: null } }, { constraint: { type: 'asap', date: null } }]), fromFinish: true, finish: T(4, 17) };
+    expect(driving(p, 0)).toEqual(['projectFinish']);
+    expect(driving(p, 1)).toEqual(['projectStart']);
+  });
+
   it('says the start of the project when nothing else holds it', () => {
     expect(driving(project([{}]), 0)).toEqual(['projectStart']);
   });

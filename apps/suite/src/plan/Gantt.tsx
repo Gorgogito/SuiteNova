@@ -1,6 +1,6 @@
 import { t } from '@suitenova/core-ui';
 import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, gridOn, isEstimated, nowIn, percentAt, progressPoint, type Day, type ScheduledTask, type Time } from '@suitenova/plan-core';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cellText, type ColumnDef } from './columns';
 import { BarDefs, GanttBar, labelKind, labelText, labelWidth, labelsOf, type BarGrip } from './bars';
@@ -770,7 +770,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                   aria-selected={isSel}
                   aria-rowindex={dp + 2}
                   data-row={r}
-                  className={`pl-tr${isSel ? ' is-sel' : ''}${r === ctl.active ? ' is-active' : ''}${s.summary ? ' is-summary' : ''}${ctl.showCritical && s.critical ? ' is-critical' : ''}`}
+                  className={`pl-tr${isSel ? ' is-sel' : ''}${r === ctl.active ? ' is-active' : ''}${s.summary ? ' is-summary' : ''}${ctl.showCritical && s.critical ? ' is-critical' : ''}${s.inactive ? ' is-inactive' : ''}`}
                   style={{ height: ROW_H, top: yOf(dp) }}
                   onContextMenu={contextMenu}
                 >
@@ -807,6 +807,11 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                         ) : (
                           <span className="pl-text" title={value} style={font}>
                             {value}
+                          </span>
+                        )}
+                        {isName && !editing && task.recurrence && (
+                          <span className="pl-recur" role="img" aria-label={t('Tarea periódica')} title={t('Tarea periódica')}>
+                            <RefreshCw size={11} />
                           </span>
                         )}
                       </div>

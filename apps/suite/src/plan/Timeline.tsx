@@ -33,7 +33,7 @@ export function TimelineView({ ctl, onOpen }: { ctl: PlanCtl; onOpen: () => void
   const s = ctl.sched;
   const p = ctl.project;
   if (!s) return null;
-  const chosen = p.tasks.flatMap((task, index) => (task.timeline ? [{ task, index, st: s.tasks[index]! }] : []));
+  const chosen = p.tasks.flatMap((task, index) => (task.timeline && !s.tasks[index]!.inactive ? [{ task, index, st: s.tasks[index]! }] : []));
 
   // the line goes from the start to the end of the project (and of whatever is shown)
   const from: Time = s.tasks.length ? Math.min(s.start, ...chosen.map((c) => c.st.start)) : p.start;
