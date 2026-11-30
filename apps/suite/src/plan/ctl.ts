@@ -1,6 +1,7 @@
 import {
   addTask, assignResource, deleteTasks, fieldContext, filteredRows, formatDate, groupTasks, insertProject, linkTasks, moveBranch, newProject, nowIn, schedule, setBaseline, shiftOutline, splitTask, subtreeEnd, unlinkTasks, updateTask, wouldCycle,
   branchIds, copyTasks, formatTable, freshTask, insertTask, moveTasks, parentsOf, parseTable, pasteTasks, readTaskClip, writeTaskClip, type TableLayout,
+  sanitizeFormat, sanitizeGantt, textStyleOf, type GanttSettings, type TaskFormat, type TextStyle, type TimeTier,
   clearBaseline, clearLeveling, levelResources, removeSplits, setLinkLanguage,
   type LevelOptions, type ReportId, type Step,
   type Day, type FieldContext, type GroupNode, type Project, type Schedule, type Task, type Time,
@@ -8,6 +9,7 @@ import {
 import { getLocale, t } from '@suitenova/core-ui';
 import { DEFAULT_COLUMNS, applyCell, canStartWith, cellText, clearCell, columnDef, isEditable, type ColumnDef } from './columns';
 import { writeRows, type RowWrite, type Written } from './paste';
+import { MAX_PPD, MIN_PPD, SCALE_TIERS, zoomLevel } from './timescale';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import { MacroRecorder } from '../macros/recorder';
 import { PlanRuntime } from './macros';
@@ -69,6 +71,10 @@ export class PlanCtl {
   /** Widths of the columns that were resized, and the width of the table beside the chart (null = all of it). */
   widths: Record<string, number> = {};
   split: number | null = null;
+  /** How the Gantt chart looks. */
+  gantt: GanttSettings = {};
+  /** Pixels per day chosen by zooming; null = the width of the scale. */
+  dayWidth: number | null = null;
   /** The resource the last search stopped on. */
   foundResource: string | null = null;
   reportId: ReportId = 'overview';
@@ -125,8 +131,9 @@ export class PlanCtl {
   private get layout(): TableLayout | null {
     const plain = this.columns.join() === DEFAULT_COLUMNS.join();
     const widths = Object.keys(this.widths).length > 0;
-    if (plain && !widths && this.split === null) return null;
-    return { ...(plain ? {} : { columns: this.columns }), ...(widths ? { widths: this.widths } : {}), ...(this.split === null ? {} : { split: this.split }) };
+    const gantt = sanitizeGantt(this.gantt);
+    if (plain && !widths && this.split === null && !gantt) return null;
+    return { ...(plain ? {} : { columns: this.columns }), ...(widths ? { widths: this.widths } : {}), ...(this.split === null ? {} : { split: this.split }), ...(gantt ? { gantt } : {}) };
   }
   /** The project to save: with its macros and the layout of the table. */
   get saved(): Project {
@@ -249,6 +256,8 @@ export class PlanCtl {
     this.columns = columns.length ? columns : [...DEFAULT_COLUMNS];
     this.widths = { ...layout?.widths };
     this.split = layout?.split ?? null;
+    this.gantt = layout?.gantt ?? {};
+    this.dayWidth = null;
     this.foundResource = null;
     applyOpenPolicy(this, this.macros, path);
     this.project = p;
@@ -299,7 +308,68 @@ export class PlanCtl {
   }
   setScale(s: Scale): void {
     this.scale = s;
+    this.dayWidth = null;
     this.touch();
+  }
+  /** Pixels per day of the chart (before the zoom of the window). */
+  get ppd(): number {
+    return this.dayWidth ?? PX_PER_DAY[this.scale];
+  }
+  /** Widen or narrow the days; the time marks follow. */
+  setDayWidth(ppd: number): void {
+    const next = Math.max(MIN_PPD, Math.min(MAX_PPD, ppd));
+    this.dayWidth = next;
+    this.scale = zoomLevel(next).scale;
+    this.touch();
+  }
+  zoomChart(factor: number): void {
+    this.setDayWidth(this.ppd * factor);
+  }
+  /** The tiers of time marks on show. */
+  get tiers(): TimeTier[] {
+    return this.gantt.timescale ?? (this.dayWidth === null ? SCALE_TIERS[this.scale] : zoomLevel(this.dayWidth).tiers);
+  }
+  /** Change the look of the chart; it goes into the file but is not an edit of the plan. */
+  setGantt(patch: Partial<GanttSettings>): void {
+    const next = sanitizeGantt({ ...this.gantt, ...patch }) ?? {};
+    if (JSON.stringify(next) === JSON.stringify(sanitizeGantt(this.gantt) ?? {})) return;
+    this.gantt = next;
+    this.changedLayout();
+  }
+
+  // ---------- the look of single tasks ----------
+
+  /** The style of the text of the task at row `i`, all rules applied. */
+  textStyle(i: number): TextStyle {
+    const s = this.sched?.tasks[i];
+    const task = (this.preview ?? this.project).tasks[i];
+    if (!s || !task) return {};
+    return textStyleOf(this.gantt, { summary: s.summary, milestone: s.milestone, critical: this.showCritical && s.critical }, task.format);
+  }
+  /** Give the selected tasks a format of their own (one undo step); `change` receives the one each has. */
+  formatSelected(change: (format: TaskFormat) => TaskFormat): void {
+    if (!this.selected.length) return;
+    let changed = false;
+    const rows = new Set(this.selected);
+    const tasks = this.project.tasks.map((task, i) => {
+      if (!rows.has(i)) return task;
+      const format = sanitizeFormat(change(task.format ?? {}));
+      if (JSON.stringify(format) === JSON.stringify(task.format)) return task;
+      changed = true;
+      const next = { ...task, format };
+      if (!format) delete next.format;
+      return next;
+    });
+    if (changed) this.commit({ ...this.project, tasks });
+  }
+  /** Bold or italic for the selected tasks: off when the active one has it, on otherwise. */
+  toggleText(key: 'bold' | 'italic'): void {
+    const i = this.active;
+    if (i < 0) return;
+    const s = this.sched?.tasks[i];
+    // summaries are bold unless something says otherwise
+    const now = this.textStyle(i)[key] ?? (key === 'bold' && !!s?.summary);
+    this.formatSelected((f) => ({ ...f, text: { ...f.text, [key]: !now } }));
   }
   setReport(id: ReportId): void {
     this.reportId = id;

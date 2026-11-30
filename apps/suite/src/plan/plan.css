@@ -336,6 +336,31 @@
   fill: var(--colorNeutralForeground4);
   pointer-events: none;
 }
+.pl-baseline-milestone {
+  fill: var(--colorNeutralBackground1);
+  stroke: var(--colorNeutralForeground4);
+  stroke-width: 1.5;
+}
+.pl-slack {
+  fill: #5f8f3e;
+  pointer-events: none;
+}
+.pl-progressline {
+  fill: none;
+  stroke: #b4009e;
+  stroke-width: 1.8;
+  pointer-events: none;
+}
+.pl-pstart,
+.pl-pfinish {
+  stroke: var(--colorNeutralForeground3);
+  stroke-width: 1.2;
+  stroke-dasharray: 8 3 2 3;
+  pointer-events: none;
+}
+.pl-label-inside {
+  font-size: 10px;
+}
 .pl-linkhandle {
   fill: var(--colorBrandBackground);
   stroke: var(--colorNeutralBackground1);
@@ -812,4 +837,48 @@ td.is-over {
 }
 tr.is-found td {
   box-shadow: inset 0 2px 0 var(--colorBrandStroke1), inset 0 -2px 0 var(--colorBrandStroke1);
+}
+
+/* ---------- dialogs of the look of the chart ---------- */
+.pl-styles {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 12px;
+}
+.pl-styles th,
+.pl-styles td {
+  padding: 3px 8px 3px 0;
+  text-align: left;
+  font-weight: normal;
+}
+.pl-styles thead th {
+  font-weight: 600;
+  font-size: 12px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.pl-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pl-color input[type='color'] {
+  width: 36px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--colorNeutralStroke1);
+  background: none;
+}
+.pl-formatbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 10px;
+}
+.pl-checks {
+  display: grid;
+  gap: 4px;
+}
+.pl-subhead {
+  font-size: 13px;
+  margin: 4px 0 6px;
 }

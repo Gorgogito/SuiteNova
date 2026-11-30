@@ -242,7 +242,10 @@ await check('drag the progress handle to set the percent complete', async () => 
   const h = await box(bar(2).locator('.pl-progress-handle'));
   await drag({ x: h.x + h.width / 2, y: h.y + h.height / 2 }, { x: b.x + b.width / 2, y: h.y + h.height / 2 });
   const pc = Number(await text(2, 'percent'));
-  assert.ok(pc >= 45 && pc <= 55 && pc % 5 === 0, `percent ${pc}`);
+  // progress counts working time: this bar has a weekend in it, so its middle is past half of the work
+  assert.ok(pc >= 55 && pc <= 85 && pc % 5 === 0, `percent ${pc}`);
+  const done = await box(bar(2).locator('.pl-progress'));
+  assert.ok(Math.abs(done.x + done.width - (b.x + b.width / 2)) < 20, 'the progress reaches where the handle was dropped');
   await editCell(2, 'percent', '0');
 });
 

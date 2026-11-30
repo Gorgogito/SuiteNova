@@ -3,12 +3,14 @@ import { BUILTIN_FILTERS, REPORTS, newResource, type ReportId } from '@suitenova
 import type { PlanCtl, PlanView, Scale } from './ctl';
 import { commitTyping } from './typing';
 
-export type PlanDialog = 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
+export type PlanDialog = 'barStyles' | 'textStyles' | 'grid' | 'timescale' | 'taskFormat' | 'spelling' | 'task' | 'project' | 'calendars' | 'baselines' | 'split' | 'customFields' | 'filters' | 'groups' | 'columns' | 'about' | 'shortcuts' | 'level' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro';
 
 export interface PlanUI {
   ctl: PlanCtl;
   openDialog(kind: PlanDialog): void;
   openFind(replace: boolean): void;
+  /** Zoom the chart in or out, or to what is given. */
+  zoomChart(what: 'in' | 'out' | 'project' | 'selection'): void;
   /** Give a column the width of what is in it. */
   fitColumn(column: string): void;
   newWindow(): void;
@@ -93,6 +95,30 @@ export function planCommands(ui: PlanUI): CommandDef[] {
   add({ id: 'plan.paste', label: 'Pegar', icon: 'paste', hint: 'Ctrl+V', description: 'Pega tareas copiadas o celdas, por ejemplo de una hoja de cálculo.', enabled: gantt, run: () => ui.clipboard('paste') });
   add({ id: 'plan.clear', label: 'Borrar contenido', icon: 'eraser', hint: 'Delete', description: 'Vacía las celdas seleccionadas (con tareas enteras seleccionadas, las elimina).', enabled: picked, run: () => c.clearSelection() });
   add({ id: 'plan.fillDown', label: 'Rellenar hacia abajo', icon: 'fillDown', hint: 'Ctrl+D', description: 'Repite las celdas de la primera fila seleccionada (o de la de arriba) en las de debajo.', enabled: () => c.canFillDown, run: () => c.fillDown() });
+
+  // ---- the look of the chart and of the tasks
+  const formatted = () => gantt() && sel();
+  add({ id: 'plan.format.bold', label: 'Negrita', icon: 'bold', shortcut: 'Ctrl+B', yieldsToTyping: true, enabled: formatted, checked: () => c.active >= 0 && (c.textStyle(c.active).bold ?? !!c.sched?.tasks[c.active]?.summary), run: () => c.toggleText('bold') });
+  add({ id: 'plan.format.italic', label: 'Cursiva', icon: 'italic', shortcut: 'Ctrl+I', yieldsToTyping: true, enabled: formatted, checked: () => c.active >= 0 && !!c.textStyle(c.active).italic, run: () => c.toggleText('italic') });
+  add({ id: 'plan.format.task', label: 'Formato de la tarea…', icon: 'palette', description: 'Color de la barra, color del texto, fondo, negrita y cursiva de las tareas seleccionadas.', enabled: formatted, run: () => ui.openDialog('taskFormat') });
+  add({ id: 'plan.format.clear', label: 'Quitar el formato', icon: 'eraser', description: 'Las tareas seleccionadas vuelven a los estilos del proyecto.', enabled: () => formatted() && c.selected.some((i) => !!c.project.tasks[i]?.format), run: () => c.formatSelected(() => ({})) });
+  add({ id: 'plan.gantt.bars', label: 'Estilos de barra…', icon: 'palette', description: 'Color, forma y relleno de cada clase de barra, y qué texto lleva.', enabled: gantt, run: () => ui.openDialog('barStyles') });
+  add({ id: 'plan.gantt.text', label: 'Estilos de texto…', icon: 'text', description: 'El texto de las filas según la clase de tarea.', enabled: gantt, run: () => ui.openDialog('textStyles') });
+  add({ id: 'plan.gantt.grid', label: 'Cuadrícula…', icon: 'table', description: 'Qué líneas se dibujan en el diagrama.', enabled: gantt, run: () => ui.openDialog('grid') });
+  add({ id: 'plan.gantt.timescale', label: 'Escala de tiempo…', icon: 'calendar', description: 'Hasta tres niveles de marcas, con sus unidades y formatos.', enabled: gantt, run: () => ui.openDialog('timescale') });
+  add({ id: 'plan.gantt.tracking', label: 'Gantt de seguimiento', icon: 'chart', description: 'Cada tarea con la barra de su línea base debajo de la actual.', enabled: gantt, checked: () => !!c.gantt.tracking, run: () => {
+    const on = !c.gantt.tracking;
+    c.setGantt({ tracking: on });
+    if (on && !c.project.baselines[c.baselineShown]) c.say('Guarda una línea base (Proyecto → Líneas base) para compararla en el diagrama.');
+  } });
+  add({ id: 'plan.gantt.slack', label: 'Mostrar la holgura', icon: 'minus', description: 'Dibuja detrás de cada barra lo que la tarea puede retrasarse.', enabled: gantt, checked: () => !!c.gantt.slack, run: () => c.setGantt({ slack: !c.gantt.slack }) });
+  for (const [id, label] of [['none', 'Sin línea de progreso'], ['status', 'Línea de progreso a la fecha de estado'], ['today', 'Línea de progreso a hoy']] as const) {
+    add({ id: `plan.gantt.progress.${id}`, label, icon: 'link', enabled: gantt, checked: () => (c.gantt.progressLine ?? 'none') === id, run: () => c.setGantt({ progressLine: id }) });
+  }
+  add({ id: 'plan.zoom.in', label: 'Acercar el diagrama', icon: 'zoomIn', description: 'También con Ctrl y la rueda del ratón sobre el diagrama.', enabled: gantt, run: () => ui.zoomChart('in') });
+  add({ id: 'plan.zoom.out', label: 'Alejar el diagrama', icon: 'zoomOut', enabled: gantt, run: () => ui.zoomChart('out') });
+  add({ id: 'plan.zoom.project', label: 'Ver el proyecto entero', icon: 'fitWidth', enabled: () => gantt() && c.project.tasks.length > 0, run: () => ui.zoomChart('project') });
+  add({ id: 'plan.zoom.selection', label: 'Ver las tareas seleccionadas', icon: 'search', enabled: () => gantt() && sel(), run: () => ui.zoomChart('selection') });
 
   // ---- search, spelling and columns
   const searchable = () => gantt() || c.view === 'resourceSheet';

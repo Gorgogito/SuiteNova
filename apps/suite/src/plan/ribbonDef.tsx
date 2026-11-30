@@ -282,5 +282,26 @@ export function planTabs(): RibbonTab[] {
       },
     ],
   };
-  return [task, resource, project, view, developer, helpTab()];
+  const btn = (command: string, keytip: string, size: 'large' | 'small' = 'small'): RibbonItem => ({ kind: 'button', command, size, keytip });
+  const format: RibbonTab = {
+    id: 'format',
+    label: 'Formato',
+    keytip: 'O',
+    groups: [
+      { id: 'tasktext', label: 'Tareas seleccionadas', icon: 'bold', items: [btn('plan.format.bold', 'NE'), btn('plan.format.italic', 'CU'), btn('plan.format.clear', 'QF'), btn('plan.format.task', 'FT', 'large')] },
+      { id: 'styles', label: 'Estilos', icon: 'palette', items: [btn('plan.gantt.bars', 'EB', 'large'), btn('plan.gantt.text', 'ET', 'large'), btn('plan.gantt.grid', 'CD', 'large')] },
+      {
+        id: 'chartview',
+        label: 'Diagrama',
+        icon: 'chart',
+        items: [
+          btn('plan.gantt.tracking', 'GS', 'large'),
+          { kind: 'dropdown', id: 'progressMenu', label: 'Línea de progreso', icon: 'link', size: 'large', keytip: 'LP', entries: [cmd('plan.gantt.progress.none'), cmd('plan.gantt.progress.status'), cmd('plan.gantt.progress.today')] },
+          btn('plan.gantt.slack', 'HO'),
+        ],
+      },
+      { id: 'zoomchart', label: 'Escala', icon: 'calendar', items: [btn('plan.gantt.timescale', 'ES', 'large'), btn('plan.zoom.in', 'AC'), btn('plan.zoom.out', 'AL'), btn('plan.zoom.project', 'PE'), btn('plan.zoom.selection', 'TS')] },
+    ],
+  };
+  return [task, resource, project, view, format, developer, helpTab()];
 }

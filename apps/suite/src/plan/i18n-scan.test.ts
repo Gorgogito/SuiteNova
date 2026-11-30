@@ -10,6 +10,8 @@ function literals(file: string): string[] {
   const src = readFileSync(file, 'utf8');
   const out: string[] = [];
   for (const m of src.matchAll(/\bt\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g)) out.push(m[2]!.replace(/\\'/g, "'").replace(/\\"/g, '"'));
+  // names kept in tables and passed to t() later
+  for (const m of src.matchAll(/const [A-Z_]+_NAMES[^=]*= \{([^}]*)\}/g)) for (const v of m[1]!.matchAll(/:\s*'([^']+)'/g)) out.push(v[1]!);
   // text between tags in JSX that is not wrapped in t() is also user visible
   return out;
 }
@@ -17,7 +19,7 @@ function literals(file: string): string[] {
 describe('Nova Plan English texts', () => {
   it('translates every literal passed to t()', () => {
     const dir = __dirname;
-    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp)\.tsx$/.test(f));
+    const files = readdirSync(dir).filter((f) => /^(Dialogs|Views|Chart|Gantt|PlanApp|dlg-gantt|bars)\.tsx$|^(menu|find-host|spelling|ctl)\.ts$/.test(f));
     const seen = new Set<string>(['Material', 'Total']); // the same word in both languages
     const prev = getLocale();
     setLocale('en');

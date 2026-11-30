@@ -4,7 +4,7 @@ import { ROWS_PER_SHEET, SHEET_W, ganttPrintHtml, printStrips, type PrintChart, 
 const col = (id: string, width: number): PrintColumn => ({ id, label: id, width, align: 'left' });
 const columns = [col('name', 220), col('duration', 66), col('start', 124), col('finish', 124), col('resources', 120)];
 const rows = (n: number): PrintRow[] => Array.from({ length: n }, (_, i) => ({ kind: 'task', number: i + 1, cells: [`Tarea ${i + 1} <&>`, '1d', '', '', ''], indent: 0, summary: false }));
-const chart = (width: number): PrintChart => ({ defs: '<defs></defs>', body: '<rect/>', width, snap: 63, centred: false, ticks: { top: [{ x: 0, w: width, label: 'mar 2025' }], bottom: [] } });
+const chart = (width: number): PrintChart => ({ defs: '<defs></defs>', body: '<rect/>', width, snap: 63, centred: [false, false], ticks: [[{ x: 0, w: width, label: 'mar 2025' }], []] });
 const html = (n: number, width: number) => ganttPrintHtml({ title: 'Obra <1>', columns, rows: rows(n), chart: chart(width), pageLabel: (p, total) => `${p}/${total}` });
 
 describe('printed sheets of the Gantt chart', () => {
@@ -45,6 +45,13 @@ describe('printed sheets of the Gantt chart', () => {
     expect(page.match(/href="#pl-print-chart"/g)!.length).toBe(strips * 3);
     // the month is named again on every sheet it crosses
     expect(page.match(/>mar 2025</g)!.length).toBe(strips * 3);
+  });
+
+  it('prints three tiers of time marks and the style of each row', () => {
+    const three: PrintChart = { ...chart(200), centred: [false, false, true], ticks: [[{ x: 0, w: 200, label: '2025' }], [{ x: 0, w: 200, label: 'mar' }], [{ x: 0, w: 28, label: 'L\n3' }]] };
+    const page = ganttPrintHtml({ title: 'x', columns, rows: [{ kind: 'task', number: 1, cells: ['a'], indent: 0, summary: false, style: 'color:#ff0000;font-style:italic' }], chart: three, pageLabel: () => '' });
+    for (const label of ['>2025<', '>mar<', '>L<', '>3<']) expect(page).toContain(label);
+    expect(page).toContain(';color:#ff0000;font-style:italic">a</div>');
   });
 
   it('prints a small project on a single sheet', () => {

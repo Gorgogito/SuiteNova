@@ -15,6 +15,7 @@ function setup() {
     openDialog: () => undefined,
     openFind: () => undefined,
     fitColumn: () => undefined,
+    zoomChart: () => undefined,
     newWindow: () => undefined,
     open: async () => undefined,
     save: async () => undefined,

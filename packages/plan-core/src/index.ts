@@ -10,6 +10,7 @@ export * from './reports';
 export * from './ops';
 export * from './dates';
 export * from './transfer';
+export * from './gantt';
 export * from './io';
 export * from './mspdi';
 export * from './subproject';

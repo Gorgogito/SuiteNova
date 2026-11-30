@@ -146,3 +146,17 @@ capturas revisadas. No probado en la aplicación de escritorio.
 Pruebas: 6 nuevas en `plan-core`, 12 en la aplicación y `scripts/e2e-plan-table.mjs` (12), con las capturas revisadas;
 `e2e-diagram-text.mjs` (11) sigue pasando. No probado en la aplicación de escritorio. La apariencia de la tabla
 no se ha comparado en Project.
+
+### Fase 4 (hecha, 2026-11-29): el Gantt
+- **Pestaña Formato:** negrita, cursiva y formato de las tareas elegidas (se deshace y viaja con la tarea); estilos
+  de barra y texto en las barras; estilos de texto; cuadrícula; escala de tiempo; Gantt de seguimiento; línea de
+  progreso; holgura; zoom.
+- **Dónde se guarda:** el aspecto del diagrama, con la disposición de la tabla (`layout.gantt`, sin deshacer); el
+  formato de una tarea, en la tarea (`Task.format`).
+- `plan-core/gantt.ts`: ajustes, lectura segura del archivo y geometría del avance en tiempo laborable;
+  `plan/timescale.ts`: niveles configurables; `plan/bars.tsx`: dibujo de las barras.
+- **Cambios de comportamiento:** el avance se dibuja en tiempo laborable; el diagrama llena siempre el ancho visible
+  (si no, el zoom no podía mantener el punto bajo el ratón); los nombres de los meses siguen el idioma del programa.
+
+Pruebas: 6 nuevas en `plan-core`, 16 en la aplicación y `scripts/e2e-plan-chart.mjs` (13), con las capturas
+revisadas. El aspecto **no se ha comparado con Project**. No probado en la aplicación de escritorio.

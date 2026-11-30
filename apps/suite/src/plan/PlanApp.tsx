@@ -27,6 +27,7 @@ import { PlacesSpellDialog } from '../spell/PlacesSpellDialog';
 import { planFindHost } from './find-host';
 import { fittedWidth, screenMeasure } from './fit';
 import { headerMenu, taskMenu } from './menu';
+import { GanttDialog } from './dlg-gantt';
 import { correct, misspelled } from './spelling';
 import { planTabs } from './ribbonDef';
 import './plan.css';
@@ -55,6 +56,8 @@ const SHORTCUTS: [string, string][] = [
   ['Mayús+F10', 'Menú de la tarea'],
   ['Ctrl+F / Ctrl+H', 'Buscar / reemplazar'],
   ['F7', 'Ortografía'],
+  ['Ctrl+B / Ctrl+I', 'Negrita / cursiva en las tareas seleccionadas'],
+  ['Ctrl+rueda', 'Acercar o alejar el diagrama'],
   ['Flechas en el divisor', 'Cambiar el ancho de la tabla'],
   ['Mayús+F2', 'Información de la tarea'],
   ['Ctrl+F2 / Ctrl+Mayús+F2', 'Vincular / desvincular tareas seleccionadas'],
@@ -74,7 +77,9 @@ function buildPrintHtml(ctl: PlanCtl, chart: PrintChart | null): string {
           return { kind: 'group', depth: row.depth, label: `${row.label} — ${n === 1 ? t('1 tarea') : t('{n} tareas', { n })}` };
         }
         const task = ctl.project.tasks[row.index]!;
-        return { kind: 'task', number: row.index + 1, cells: columns.map((c) => cellText(ctx, row.index, c.id)), indent: ctl.grouped ? 0 : task.outline - 1, summary: !!ctx.s.tasks[row.index]?.summary };
+        const s = ctl.textStyle(row.index);
+        const style = [s.color && `color:${s.color}`, s.fill && `background:${s.fill}`, s.italic && 'font-style:italic', s.bold !== undefined && `font-weight:${s.bold ? 700 : 400}`].filter(Boolean).join(';');
+        return { kind: 'task', number: row.index + 1, cells: columns.map((c) => cellText(ctx, row.index, c.id)), indent: ctl.grouped ? 0 : task.outline - 1, summary: !!ctx.s.tasks[row.index]?.summary, ...(style ? { style } : {}) };
       })
     : [];
   return ganttPrintHtml({ title: ctl.project.name, columns: columns.map((c) => ({ ...c, label: t(c.label) })), rows, chart, pageLabel: (page, pages) => t('Página {page} de {pages}', { page, pages }) });
@@ -230,6 +235,13 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
       openDialog: (k) => setDialog(k),
       openFind: (replace) => setFinding(replace ? 'replace' : 'find'),
       fitColumn: (id) => ctl.setWidth(id, fittedWidth(ctl, id, screenMeasure(), t)),
+      zoomChart: (what) => {
+        if (what === 'in' || what === 'out') return gantt.current?.zoomBy(what === 'in' ? 1.35 : 1 / 1.35);
+        const s = ctl.sched;
+        if (!s) return;
+        const picked = what === 'selection' ? ctl.selected.flatMap((i) => s.tasks[i] ?? []) : s.tasks;
+        if (picked.length) gantt.current?.zoomToSpan(Math.min(...picked.map((x) => x.start)), Math.max(...picked.map((x) => x.finish)));
+      },
       newWindow: () => void openModuleWindow('plan', module.name),
       open: async () => {
         if (ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
@@ -485,6 +497,7 @@ export function PlanApp({ module }: { module: ModuleInfo }) {
         {ctl.view === 'resourceGraph' && <ResourceGraph ctl={ctl} />}
         {ctl.view === 'reports' && <ReportsView ctl={ctl} />}
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+        {(dialog === 'barStyles' || dialog === 'textStyles' || dialog === 'grid' || dialog === 'timescale' || dialog === 'taskFormat') && <GanttDialog ctl={ctl} id={dialog} onClose={closeDialog} />}
         {dialog === 'spelling' && (
           <PlacesSpellDialog
             id="pl-sp"

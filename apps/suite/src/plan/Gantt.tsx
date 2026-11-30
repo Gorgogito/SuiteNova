@@ -1,16 +1,21 @@
 import { t } from '@suitenova/core-ui';
-import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, isEstimated, nowIn, type Day, type Time } from '@suitenova/plan-core';
+import { dayBasis, dayOfTime, dowOf, formatDuration, formatTime, gridOn, isEstimated, nowIn, percentAt, progressPoint, type Day, type ScheduledTask, type Time } from '@suitenova/plan-core';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cellText, type ColumnDef } from './columns';
-import { PX_PER_DAY, ROW_H, type Column, type PlanCtl } from './ctl';
+import { BarDefs, GanttBar, labelKind, labelText, labelWidth, labelsOf, type BarGrip } from './bars';
+import { ROW_H, type Column, type PlanCtl } from './ctl';
 import { fittedWidth, screenMeasure } from './fit';
 import type { PrintChart } from './print';
-import { HEAD_H, timescale } from './timescale';
+import { HEAD_H, centred, timescale } from './timescale';
 
 export interface GanttHandle {
   /** The chart as drawn (all of it when `fullRender` is on), to be printed. */
   chart(): PrintChart | null;
+  /** Widen (> 1) or narrow the days, keeping the middle of the chart in place. */
+  zoomBy(factor: number): void;
+  /** Zoom so that the time between the two moments fills the chart. */
+  zoomToSpan(from: Time, to: Time): void;
   scrollToDay(day: Day): void;
   scrollToSelection(): void;
 }
@@ -23,7 +28,7 @@ const MIN_PANE = 90;
 type Gesture =
   | { kind: 'move'; index: number; x0: number; start: Time; moved: boolean }
   | { kind: 'resize'; index: number; x0: number; duration: number }
-  | { kind: 'progress'; index: number; x1: number; x2: number }
+  | { kind: 'progress'; index: number }
   | { kind: 'link'; id: string; x: number; y: number };
 
 const yOf = (pos: number) => pos * ROW_H;
@@ -88,7 +93,14 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     if (r.kind === 'task') pos.set(r.index, i);
   });
   const rowIndexes = display.flatMap((r) => (r.kind === 'task' ? [r.index] : []));
-  const ppd = (PX_PER_DAY[ctl.scale] * zoom) / 100;
+  const ppd = (ctl.ppd * zoom) / 100;
+  const look = ctl.gantt;
+  const tiers = ctl.tiers;
+  const bottomUnit = tiers[tiers.length - 1]!.unit;
+  /** The time and the place of the chart that a zoom has to keep together. */
+  const anchor = useRef<{ day: number; offset: number } | null>(null);
+  /** The last day the chart has to reach so that a zoom can be scrolled where it was asked to. */
+  const reach = useRef(0);
   const mpd = project.minutesPerDay;
 
   // ---- timeline range (in days)
@@ -102,6 +114,13 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   lo -= 3;
   lo -= (((dowOf(lo) + 6) % 7) + 7) % 7; // back to Monday
   hi += 21;
+  if (ctx && Object.values(look.labels ?? {}).some((l) => l?.left)) {
+    let room = 0;
+    ctx.s.tasks.forEach((s, i) => (room = Math.max(room, labelWidth(labelText(ctx, i, labelsOf(look, labelKind(s)).left)))));
+    if (room) lo -= Math.ceil((room + 16) / ppd / 7) * 7;
+  }
+  // the chart fills what is on screen, as a timeline that goes on
+  hi = Math.max(hi, lo + Math.ceil((view.w - paneW) / ppd), Math.ceil(reach.current));
   const days = hi - lo;
   const width = Math.ceil(days * ppd);
   const x = (tm: Time) => (tm / 1440 - lo) * ppd;
@@ -124,22 +143,50 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   const dFrom = Math.max(lo, lo + Math.floor(xFrom / ppd) - 1);
   const dTo = Math.min(hi, lo + Math.ceil(xTo / ppd) + 1);
 
+  const isOff = (d: Day) => !!sched && sched.calendars.default.periodsOf(d).length === 0;
+  /** The day (with its fraction) shown `offset` pixels after the table. */
+  const dayAt = (offset: number) => lo + ((scroller.current?.scrollLeft ?? 0) + offset) / ppd;
+  /** Remember what has to stay `offset` pixels after the table once the days are `next` pixels wide. */
+  const keep = (day: number, offset: number, next: number) => {
+    anchor.current = { day, offset };
+    reach.current = day + view.w / next;
+  };
+  const zoomAt = (factor: number, offset: number) => {
+    keep(dayAt(offset), offset, ppd * factor);
+    ctl.zoomChart(factor);
+  };
+
   useImperativeHandle(ref, () => ({
     chart() {
       const layer = scroller.current?.querySelector('svg.pl-svg .pl-layer');
-      const marker = scroller.current?.querySelector('svg.pl-svg defs');
-      if (!layer || !marker) return null;
-      // names are written to the right of the bars: the chart ends after the last of them
+      const defs = scroller.current?.querySelector('svg.pl-svg defs');
+      if (!layer || !defs) return null;
+      // the chart ends after the last bar and what is written after it
       let right = 0;
       sched?.tasks.forEach((s, i) => {
-        right = Math.max(right, x(s.finish) + 24 + (project.tasks[i]?.name.length ?? 0) * 6.5);
+        right = Math.max(right, x(s.finish) + 24 + (ctx ? labelWidth(labelText(ctx, i, labelsOf(look, labelKind(s)).right)) : 0));
         const dead = project.tasks[i]?.deadline;
         if (dead != null) right = Math.max(right, x(dead) + 8);
         const base = project.baselines[ctl.baselineShown]?.tasks[s.id];
         if (base) right = Math.max(right, x(base.finish) + 8);
+        if (look.slack && s.slack > 0 && !s.summary) right = Math.max(right, x(sched.calendars.get(s.calendar).addWork(s.finish, s.slack)) + 8);
       });
-      const all = timescale(ctl.scale, lo, hi, lo, hi, ppd, isOff);
-      return { defs: marker.outerHTML, body: layer.innerHTML, width: Math.min(width, Math.ceil(right)), ticks: all, snap: ctl.scale === 'hour' ? ppd : 7 * ppd, centred: ctl.scale === 'day' };
+      const snap = bottomUnit === 'hour' ? ppd : 7 * ppd;
+      return { defs: defs.outerHTML, body: layer.innerHTML, width: Math.min(width, Math.ceil(right)), ticks: timescale(tiers, lo, hi, lo, hi, ppd, isOff), snap, centred: tiers.map(centred) };
+    },
+    zoomBy(factor) {
+      const el = scroller.current;
+      if (el) zoomAt(factor, Math.max(0, el.clientWidth - paneW) / 2);
+    },
+    zoomToSpan(from, to) {
+      const el = scroller.current;
+      if (!el) return;
+      const room = Math.max(240, el.clientWidth - paneW);
+      // a margin at each side, and room for what is written after the last bar
+      const span = Math.max(0.25, (to - from) / 1440);
+      const next = (room - 140) / span;
+      keep(from / 1440, 16, next);
+      ctl.setDayWidth((next * 100) / zoom);
     },
     scrollToDay(day) {
       const el = scroller.current;
@@ -155,19 +202,44 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     },
   }));
 
-  // bring the start of the project into view when the scale, the zoom or the start change
+  // after a zoom the same moment stays where it was; otherwise the start of the project is brought into view when the
+  // scale, the zoom of the window or the start change
   const startDay = dayOfTime(project.start);
+  const shown = useRef('');
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollLeft = Math.max(0, (startDay - lo) * ppd - 12);
-  }, [ctl.scale, zoom, startDay]); // eslint-disable-line react-hooks/exhaustive-deps
+    const key = `${ctl.scale}|${zoom}|${startDay}`;
+    if (!el) return;
+    if (anchor.current) {
+      el.scrollLeft = Math.max(0, (anchor.current.day - lo) * ppd - anchor.current.offset);
+      anchor.current = null;
+    } else if (shown.current !== key) {
+      reach.current = 0;
+      el.scrollLeft = Math.max(0, (startDay - lo) * ppd - 12);
+    }
+    shown.current = key;
+  }, [ctl.scale, zoom, startDay, ppd, lo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Ctrl + wheel over the chart zooms it around the pointer
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const offset = e.clientX - el.getBoundingClientRect().left - paneW;
+      if (offset < 0 || !e.deltaY) return;
+      e.preventDefault();
+      zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, offset);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  });
 
   // ---- header ticks (visible part only)
-  const isOff = (d: Day) => !!sched && sched.calendars.default.periodsOf(d).length === 0;
-  const { top, bottom } = timescale(ctl.scale, dFrom, dTo, lo, hi, ppd, isOff);
+  const marks = timescale(tiers, dFrom, dTo, lo, hi, ppd, isOff);
+  const bottom = marks[marks.length - 1]!;
   // non-working time (shaded) on the hour scale
   const idle: { x: number; w: number }[] = [];
-  if (sched && ctl.scale === 'hour') {
+  if (sched && bottomUnit === 'hour' && gridOn(look, 'nonworking')) {
     for (let d = dFrom; d < dTo; d++) {
       let at = 0;
       for (const p of sched.calendars.default.periodsOf(d)) {
@@ -193,7 +265,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   }
 
   const arrows: { d: string; key: string; critical: boolean }[] = [];
-  if (sched) {
+  if (sched && gridOn(look, 'links')) {
     const idIndex = new Map<string, number>();
     sched.tasks.forEach((s, i) => idIndex.set(s.id, i));
     const seen = new Set<string>();
@@ -248,8 +320,9 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     return ((clientX - svg.getBoundingClientRect().left) / ppd + lo) * 1440;
   };
   const stepMin = ctl.scale === 'hour' ? 30 : 1440;
+  const calOf = (s: ScheduledTask) => (project.tasks[s.index]!.elapsed && !s.summary ? sched!.calendars.elapsed : sched!.calendars.get(s.calendar));
 
-  const onBarDown = (e: React.PointerEvent, b: Geom, kind: 'move' | 'resize' | 'progress' | 'link') => {
+  const onBarDown = (e: React.PointerEvent, b: Geom, kind: BarGrip) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const i = b.index;
@@ -258,7 +331,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (kind === 'move') gesture.current = { kind, index: i, x0: e.clientX, start: s.start, moved: false };
     else if (kind === 'resize') gesture.current = { kind, index: i, x0: e.clientX, duration: project.tasks[i]!.duration };
-    else if (kind === 'progress') gesture.current = { kind, index: i, x1: b.x1, x2: b.x2 };
+    else if (kind === 'progress') gesture.current = { kind, index: i };
     else {
       gesture.current = { kind, id: b.id, x: b.x2, y: yOf(b.pos) + ROW_H / 2 };
       setLinkDrag({ x1: b.x2, y1: yOf(b.pos) + ROW_H / 2, x2: b.x2, y2: yOf(b.pos) + ROW_H / 2 });
@@ -277,7 +350,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
       // a step is half an hour on the hour scale and a whole working day otherwise
       ctl.previewDuration(g.index, g.duration + steps * (ctl.scale === 'hour' ? 30 : mpd));
     } else if (g.kind === 'progress') {
-      ctl.previewPercent(g.index, Math.round((((timeAt(e.clientX) / 1440 - lo) * ppd - g.x1) / Math.max(1, g.x2 - g.x1)) * 20) * 5);
+      const s = sched.tasks[g.index]!;
+      ctl.previewPercent(g.index, Math.round(percentAt(s, timeAt(e.clientX), calOf(s)) / 5) * 5);
     } else {
       const svg = scroller.current!.querySelector('svg.pl-svg') as SVGSVGElement;
       const r = svg.getBoundingClientRect();
@@ -583,6 +657,22 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
   const several = !ctl.wholeRows && (ctl.selected.length > 1 || cols.length > 1);
   const cursor = ctl.cursor;
   const baseline = project.baselines[ctl.baselineShown];
+  const todayX = bottomUnit === 'hour' ? x(nowT) : xd(today) + ppd / 2;
+  // the line from the date of the reading that leans to where the work of each task really is
+  let progressPath = '';
+  if (look.progressLine === 'status' || look.progressLine === 'today') {
+    const at = look.progressLine === 'status' ? (project.statusDate ?? nowT) : nowT;
+    const sx = x(at);
+    progressPath = `M${sx},${yOf(firstPos)}`;
+    winDisplay.forEach((row, wi) => {
+      if (row.kind !== 'task') return;
+      const s = sched.tasks[row.index]!;
+      const point = progressPoint(s, at, calOf(s));
+      const top = yOf(firstPos + wi);
+      if (point !== null) progressPath += ` L${sx},${top} L${x(point)},${top + ROW_H / 2} L${sx},${top + ROW_H}`;
+    });
+    progressPath += ` L${sx},${yOf(firstPos + winDisplay.length)}`;
+  }
 
   function editor(r: number, c: ColumnDef) {
     if (!edit) return null;
@@ -669,6 +759,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
               const s = sched.tasks[r]!;
               const task = project.tasks[r]!;
               const isSel = ctl.selected.includes(r);
+              const text = ctl.textStyle(r);
+              const font: React.CSSProperties = { color: text.color, fontStyle: text.italic ? 'italic' : undefined, fontWeight: text.bold === undefined ? undefined : text.bold ? 700 : 400 };
               return (
                 <div
                   key={task.id}
@@ -686,7 +778,7 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                   </div>
                   {COLS.map((c) => {
                     const editing = edit?.row === r && edit.col === c.id;
-                    const text = cellText(ctx, r, c.id);
+                    const value = cellText(ctx, r, c.id);
                     const isName = c.id === 'name';
                     return (
                       <div
@@ -695,7 +787,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                         aria-label={`${t(c.label)}, ${t('fila')} ${r + 1}`}
                         aria-selected={isSel && (ctl.wholeRows || cols.includes(c.id))}
                         className={`pl-td pl-${c.id.replace(':', '-')}${cursor === c.id && r === ctl.active ? ' is-cursor' : ''}${several && isSel && cols.includes(c.id) ? ' is-range' : ''}${c.align === 'right' ? ' pl-num' : ''}`}
-                        style={{ width: c.width, paddingLeft: isName && !ctl.grouped ? 4 + (task.outline - 1) * 14 : undefined }}
+                        // the fill of the task does not cover the mark of the selection
+                        style={{ width: c.width, paddingLeft: isName && !ctl.grouped ? 4 + (task.outline - 1) * 14 : undefined, ...font, background: isSel ? undefined : text.fill }}
                         onMouseDown={(e) => pressCell(e, r, c.id)}
                         onMouseEnter={(e) => enterCell(e, r, c.id)}
                         onDoubleClick={() => startEdit(r, c.id)}
@@ -711,8 +804,8 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
                         {editing ? (
                           editor(r, c)
                         ) : (
-                          <span className="pl-text" title={text}>
-                            {text}
+                          <span className="pl-text" title={value} style={font}>
+                            {value}
                           </span>
                         )}
                       </div>
@@ -773,24 +866,28 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
               <marker id="pl-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
                 <path d="M0,0 L8,4 L0,8 z" fill="currentColor" />
               </marker>
+              <BarDefs settings={look} tasks={project.tasks} />
             </defs>
             <g className="pl-layer" transform={`translate(0 ${HEAD_H})`}>
               {/* row stripes and non-working time */}
               {winDisplay.map((row, wi) => {
                 const dp = firstPos + wi;
+                const line = gridOn(look, 'rows') ? (look.grid?.color ? { stroke: look.grid.color } : undefined) : { stroke: 'none' };
                 return row.kind === 'task' ? (
-                  <rect key={row.key} x={xFrom} y={yOf(dp)} width={Math.max(0, xTo - xFrom)} height={ROW_H} className={`pl-rowbg${ctl.selected.includes(row.index) ? ' is-sel' : ''}`} data-task-id={sched.tasks[row.index]!.id} onPointerDown={(e) => e.button === 0 && select(row.index, e)} />
+                  <rect key={row.key} x={xFrom} y={yOf(dp)} width={Math.max(0, xTo - xFrom)} height={ROW_H} className={`pl-rowbg${ctl.selected.includes(row.index) ? ' is-sel' : ''}`} style={line} data-task-id={sched.tasks[row.index]!.id} onPointerDown={(e) => e.button === 0 && select(row.index, e)} />
                 ) : (
-                  <rect key={row.key} x={xFrom} y={yOf(dp)} width={Math.max(0, xTo - xFrom)} height={ROW_H} className="pl-rowbg pl-grouprow" />
+                  <rect key={row.key} x={xFrom} y={yOf(dp)} width={Math.max(0, xTo - xFrom)} height={ROW_H} className="pl-rowbg pl-grouprow" style={line} />
                 );
               })}
-              {ctl.scale === 'day' && bottom.filter((b) => b.weekend).map((b, i) => <rect key={`w${i}`} x={b.x} y={0} width={b.w} height={height} className="pl-weekend" />)}
+              {bottomUnit === 'day' && gridOn(look, 'nonworking') && bottom.filter((b) => b.weekend).map((b, i) => <rect key={`w${i}`} x={b.x} y={0} width={b.w} height={height} className="pl-weekend" />)}
               {idle.map((b, i) => (
                 <rect key={`i${i}`} x={b.x} y={0} width={b.w} height={height} className="pl-weekend" />
               ))}
-              {bottom.map((b, i) => (b.w > 0 ? <line key={`g${i}`} x1={b.x} x2={b.x} y1={0} y2={height} className="pl-grid" /> : null))}
-              {today >= lo && today < hi && <line x1={ctl.scale === 'hour' ? x(nowT) : xd(today) + ppd / 2} x2={ctl.scale === 'hour' ? x(nowT) : xd(today) + ppd / 2} y1={0} y2={height} className="pl-today" data-testid="today" />}
-              {statusX !== null && <line x1={statusX} x2={statusX} y1={0} y2={height} className="pl-status" data-testid="status" />}
+              {gridOn(look, 'columns') && bottom.map((b, i) => (b.w > 0 ? <line key={`g${i}`} x1={b.x} x2={b.x} y1={0} y2={height} className="pl-grid" style={look.grid?.color ? { stroke: look.grid.color } : undefined} /> : null))}
+              {gridOn(look, 'today') && today >= lo && today < hi && <line x1={todayX} x2={todayX} y1={0} y2={height} className="pl-today" data-testid="today" />}
+              {gridOn(look, 'status') && statusX !== null && <line x1={statusX} x2={statusX} y1={0} y2={height} className="pl-status" data-testid="status" />}
+              {gridOn(look, 'projectStart') && <line x1={x(sched.start)} x2={x(sched.start)} y1={0} y2={height} className="pl-pstart" />}
+              {gridOn(look, 'projectFinish') && <line x1={x(sched.finish)} x2={x(sched.finish)} y1={0} y2={height} className="pl-pfinish" />}
 
               {/* group totals */}
               {winDisplay.map((row, wi) =>
@@ -809,76 +906,65 @@ export const Gantt = forwardRef<GanttHandle, { ctl: PlanCtl; zoom: number; onMen
               {bars.map((b) => {
                 const s = sched.tasks[b.index]!;
                 const task = project.tasks[b.index]!;
-                const y = yOf(b.pos);
-                const sel = ctl.selected.includes(b.index);
-                const crit = ctl.showCritical && s.critical;
-                const bl = baseline?.tasks[s.id];
                 const title = `${task.name}\n${formatTime(s.start)} – ${formatTime(s.finish)} · ${formatDuration(s.duration, task.elapsed && !s.summary, dayBasis(project, s.summary ? null : task), isEstimated(project, b.index))} · ${Math.round(s.percent)} %`;
-                const cls = `pl-bar${sel ? ' is-sel' : ''}${crit ? ' is-critical' : ''}${s.conflict ? ' is-conflict' : ''}${s.manual ? ' is-manual' : ''}${s.deadlineMissed ? ' is-late' : ''}`;
-                const pointer = { onPointerMove: onMove, onPointerUp: onUp };
-                const parts = s.segments.length ? s.segments : [{ start: s.start, finish: s.finish }];
                 return (
-                  <g key={s.id} onContextMenu={(e) => { if (!(ctl.selected.includes(b.index) && ctl.wholeRows)) ctl.selectRow(b.index); contextMenu(e); }} className={cls} data-task-id={s.id} data-row={b.index} data-kind={s.summary ? 'summary' : s.milestone ? 'milestone' : 'task'} data-split={parts.length > 1 ? parts.length : undefined}>
-                    <title>{title}</title>
-                    {bl && !s.summary && <rect x={x(bl.start)} y={y + ROW_H - 8} width={Math.max(2, x(bl.finish) - x(bl.start))} height={3} className="pl-baseline" />}
-                    {s.milestone ? (
-                      <path d={`M${b.x1},${y + 5} l8,8 l-8,8 l-8,-8 z`} className="pl-milestone" onPointerDown={(e) => onBarDown(e, b, 'move')} {...pointer} />
-                    ) : s.summary ? (
-                      <g onPointerDown={(e) => e.button === 0 && ctl.select(b.index)}>
-                        <rect x={b.x1} y={y + 8} width={Math.max(2, b.x2 - b.x1)} height={7} className="pl-summary" />
-                        <path d={`M${b.x1},${y + 15} v6 l6,-6 z M${b.x2},${y + 15} v6 l-6,-6 z`} className="pl-summary" />
-                      </g>
-                    ) : (
-                      <>
-                        {parts.length > 1 &&
-                          parts.slice(1).map((pt, k) => <line key={`sp${k}`} x1={x(parts[k]!.finish)} x2={x(pt.start)} y1={y + ROW_H / 2} y2={y + ROW_H / 2} className="pl-splitline" />)}
-                        {parts.map((pt, k) => (
-                          <rect key={k} x={x(pt.start)} y={y + 6} width={Math.max(3, x(pt.finish) - x(pt.start))} height={ROW_H - 16} rx={2} className="pl-body" onPointerDown={(e) => onBarDown(e, b, 'move')} {...pointer} />
-                        ))}
-                        {s.percent > 0 && <rect x={b.x1} y={y + 10} width={Math.max(0, ((b.x2 - b.x1) * s.percent) / 100)} height={ROW_H - 24} className="pl-progress" pointerEvents="none" />}
-                        <rect x={b.x2 - 5} y={y + 6} width={6} height={ROW_H - 16} className="pl-resize" onPointerDown={(e) => onBarDown(e, b, 'resize')} {...pointer} />
-                        <path d={`M${b.x1 + ((b.x2 - b.x1) * s.percent) / 100 - 4},${y + ROW_H - 5} h8 l-4,-5 z`} className="pl-progress-handle" onPointerDown={(e) => onBarDown(e, b, 'progress')} {...pointer}>
-                          <title>{t('Arrastra para cambiar el % completado')}</title>
-                        </path>
-                      </>
-                    )}
-                    {task.deadline !== null && !s.summary && <path d={`M${x(task.deadline) - 4},${y + 1} h8 l-4,6 z`} className="pl-deadline" data-testid="deadline" />}
-                    {!s.summary && (
-                      <circle cx={b.x2 + 9} cy={y + ROW_H / 2} r={4} className="pl-linkhandle" onPointerDown={(e) => onBarDown(e, b, 'link')} {...pointer}>
-                        <title>{t('Arrastra hasta otra tarea para vincularla')}</title>
-                      </circle>
-                    )}
-                    <text x={b.x2 + 18} y={y + ROW_H / 2 + 4} className="pl-label">
-                      {task.name}
-                    </text>
-                  </g>
+                  <GanttBar
+                    key={s.id}
+                    ctx={ctx}
+                    settings={look}
+                    s={s}
+                    task={task}
+                    cal={calOf(s)}
+                    index={b.index}
+                    top={yOf(b.pos)}
+                    x1={b.x1}
+                    x2={b.x2}
+                    x={x}
+                    baseline={baseline?.tasks[s.id]}
+                    critical={ctl.showCritical && s.critical}
+                    selected={ctl.selected.includes(b.index)}
+                    title={title}
+                    onGrip={(e, grip) => onBarDown(e, b, grip)}
+                    onChoose={() => ctl.select(b.index)}
+                    onMenu={(e) => {
+                      if (!(ctl.selected.includes(b.index) && ctl.wholeRows)) ctl.selectRow(b.index);
+                      contextMenu(e);
+                    }}
+                    pointer={{ onPointerMove: onMove, onPointerUp: onUp }}
+                  />
                 );
               })}
+              {progressPath && <path d={progressPath} className="pl-progressline" data-testid="progressline" />}
               {linkDrag && <line x1={linkDrag.x1} y1={linkDrag.y1} x2={linkDrag.x2} y2={linkDrag.y2} className="pl-linkline" />}
             </g>
             {/* header: drawn last and moved with the vertical scroll so it stays in view */}
             <g className="pl-head" style={{ transform: 'translateY(var(--st, 0px))' }}>
               <rect x={0} y={0} width={width} height={HEAD_H} className="pl-head-bg" />
-              {top.map((h, i) => (
-                <g key={`t${i}`}>
-                  <line x1={h.x} x2={h.x} y1={0} y2={HEAD_H / 2} className="pl-line" />
-                  <text x={h.x + 4} y={14} className="pl-htext">
-                    {h.label}
-                  </text>
-                </g>
-              ))}
-              <line x1={0} x2={width} y1={HEAD_H / 2} y2={HEAD_H / 2} className="pl-line" />
-              {bottom.map((h, i) => (
-                <g key={`b${i}`}>
-                  {h.weekend && <rect x={h.x} y={HEAD_H / 2} width={h.w} height={HEAD_H / 2} className="pl-weekend-head" />}
-                  <line x1={h.x} x2={h.x} y1={HEAD_H / 2} y2={HEAD_H} className="pl-line" />
-                  {h.label.split('\n').map((ln, k, all) => (
-                    <text key={k} x={h.x + (ctl.scale === 'day' ? h.w / 2 : 3)} y={all.length === 1 ? HEAD_H - 7 : HEAD_H / 2 + 9 + k * 10} textAnchor={ctl.scale === 'day' ? 'middle' : 'start'} className="pl-htext pl-htext--small">
-                      {ln}
-                    </text>
-                  ))}
-                </g>
-              ))}
+              {marks.map((tier, level) => {
+                const tierH = HEAD_H / marks.length;
+                const y0 = level * tierH;
+                const mid = centred(tiers[level]!);
+                return (
+                  <g key={`tier${level}`}>
+                    {level > 0 && <line x1={0} x2={width} y1={y0} y2={y0} className="pl-line" />}
+                    {tier.map((h, i) => {
+                      const lines = h.label.split('\n');
+                      const small = level === marks.length - 1 && marks.length > 1;
+                      return (
+                        <g key={i}>
+                          {h.weekend && <rect x={h.x} y={y0} width={h.w} height={tierH} className="pl-weekend-head" />}
+                          <line x1={h.x} x2={h.x} y1={y0} y2={y0 + tierH} className="pl-line" />
+                          {lines.map((ln, k) => (
+                            <text key={k} x={h.x + (mid ? h.w / 2 : 4)} y={lines.length === 1 ? y0 + tierH / 2 + 4 : y0 + tierH / 2 - 2 + k * 10} textAnchor={mid ? 'middle' : 'start'} className={`pl-htext${small ? ' pl-htext--small' : ''}`}>
+                              {ln}
+                            </text>
+                          ))}
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })}
             </g>
           </svg>
         </div>

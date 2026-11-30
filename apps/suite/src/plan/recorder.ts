@@ -63,6 +63,7 @@ const LABELS: Record<string, string> = {
   custom: 'campos personalizados',
   subproject: 'subproyectos',
   fixedCostAccrual: 'acumulación del costo fijo',
+  format: 'formato de las tareas',
 };
 const label = (k: string) => LABELS[k] ?? k;
 

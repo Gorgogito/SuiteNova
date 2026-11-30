@@ -1,3 +1,4 @@
+import type { GanttSettings, TaskFormat } from './gantt';
 /** Calendar days since 1970-01-01 (UTC). */
 export type Day = number;
 /** Minutes since 1970-01-01 00:00 (UTC). Dates and hours of the day are one number; there are no time zones or DST. */
@@ -122,6 +123,8 @@ export interface Task {
   levelDelay?: number;
   notes: string;
   custom: Record<string, CustomValue>;
+  /** Colour of its bar and style of its text, when they are not the usual ones. */
+  format?: TaskFormat;
   /** This summary task stands for another project that was inserted here. */
   subproject?: {
     name: string;
@@ -245,6 +248,8 @@ export interface TableLayout {
   widths?: Record<string, number>;
   /** Width of the table beside the chart; absent = all of the table. */
   split?: number;
+  /** How the Gantt chart looks. */
+  gantt?: GanttSettings;
 }
 
 export interface Project {

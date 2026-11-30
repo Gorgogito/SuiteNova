@@ -11,7 +11,7 @@ const GROUPS = [
   ['plan.task.insert', 'plan.task.delete', 'plan.clear', 'plan.fillDown'],
   ['plan.task.indent', 'plan.task.outdent', 'plan.task.link', 'plan.task.unlink'],
   ['percent', 'plan.task.manual', 'plan.task.auto'],
-  ['plan.task.info'],
+  ['plan.task.info', 'plan.format.task'],
 ];
 
 /** The menu of a column heading (`column` null = the heading of the numbers). */

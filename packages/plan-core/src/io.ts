@@ -1,5 +1,6 @@
 import { dayBasis } from './ops';
 import { validZone } from './zone';
+import { sanitizeFormat, sanitizeGantt } from './gantt';
 import {
   BASELINES, STANDARD_CALENDAR_ID, dayOf, isoOfTime, newId, newProject, standardCalendar, timeOf,
   type Accrual, type Assignment, type Baseline, type CalendarDef, type ConstraintType, type CustomFieldDef, type CustomValue, type FilterDef, type GroupDef, type Link, type LinkType, type Project, type Resource, type Task, type TaskType, type Time, type WorkPeriod, type TableLayout } from './model';
@@ -89,6 +90,8 @@ function sanitizeTask(r: any, ids: Set<string>): Task {
   if (r?.estimated === true) t.estimated = true;
   if (r?.subproject && typeof r.subproject === 'object') t.subproject = { name: str(r.subproject.name), path: typeof r.subproject.path === 'string' ? r.subproject.path : null, ...(r.subproject.live === true ? { live: true } : {}), ...(typeof r.subproject.stamp === 'string' ? { stamp: r.subproject.stamp } : {}) };
   if (typeof r?.origin === 'string') t.origin = r.origin;
+  const format = sanitizeFormat(r?.format);
+  if (format) t.format = format;
   return t;
 }
 
@@ -168,6 +171,8 @@ function sanitizeLayout(raw: any): TableLayout | null {
   const widths = raw.widths && typeof raw.widths === 'object' ? Object.entries(raw.widths as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])) : [];
   if (widths.length) out.widths = Object.fromEntries(widths.map(([k, v]) => [k, Math.max(24, Math.min(1200, Math.round(v)))]));
   if (typeof raw.split === 'number' && Number.isFinite(raw.split) && raw.split > 0) out.split = Math.round(raw.split);
+  const gantt = sanitizeGantt(raw.gantt);
+  if (gantt) out.gantt = gantt;
   return Object.keys(out).length ? out : null;
 }
 

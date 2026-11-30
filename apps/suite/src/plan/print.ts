@@ -4,7 +4,7 @@
  * first and then across, as Microsoft Project does.
  */
 import { ROW_H } from './ctl';
-import { HEAD_H, type Timescale } from './timescale';
+import { HEAD_H, type Tick } from './timescale';
 
 export interface PrintColumn {
   id: string;
@@ -13,18 +13,28 @@ export interface PrintColumn {
   align: 'left' | 'right';
 }
 
-export type PrintRow = { kind: 'task'; number: number; cells: string[]; indent: number; summary: boolean } | { kind: 'group'; label: string; depth: number };
+export type PrintRow =
+  | {
+      kind: 'task';
+      number: number;
+      cells: string[];
+      indent: number;
+      summary: boolean;
+      /** Colour, bold, italic and fill of its text, as a CSS declaration. */
+      style?: string;
+    }
+  | { kind: 'group'; label: string; depth: number };
 
 export interface PrintChart {
   /** The `<defs>` of the chart and the inner SVG of its rows and bars, with every row and day drawn. */
   defs: string;
   body: string;
   width: number;
-  ticks: Timescale;
+  /** The tiers of time marks, top first, and which of them centre their text. */
+  ticks: Tick[][];
   /** A slice of the chart ends on a multiple of this width (whole weeks, or days on the hour scale). */
   snap: number;
-  /** The lower marks are centred (day scale). */
-  centred: boolean;
+  centred: boolean[];
 }
 
 export interface PrintInput {
@@ -96,13 +106,13 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 function tableHtml(input: PrintInput, strip: Strip, rows: PrintRow[]): string {
   const cols = strip.columns.map((i) => ({ i, c: input.columns[i]! }));
   const width = ID_W + cols.reduce((a, x) => a + x.c.width, 0);
-  const box = (w: number, text: string, cls = '', pad = 0) => `<div class="c${cls}" style="width:${w}px${pad ? `;padding-left:${pad}px` : ''}">${esc(text)}</div>`;
+  const box = (w: number, text: string, cls = '', pad = 0, style = '') => `<div class="c${cls}" style="width:${w}px${pad ? `;padding-left:${pad}px` : ''}${style ? `;${esc(style)}` : ''}">${esc(text)}</div>`;
   const head = `<div class="r h">${box(ID_W, '#')}${cols.map((x) => box(x.c.width, x.c.label)).join('')}</div>`;
   const body = rows
     .map((r) =>
       r.kind === 'group'
         ? `<div class="r g">${box(ID_W, '')}${box(width - ID_W, r.label, '', 4 + r.depth * 14)}</div>`
-        : `<div class="r${r.summary ? ' s' : ''}">${box(ID_W, String(r.number), ' n')}${cols.map((x) => box(x.c.width, r.cells[x.i] ?? '', x.c.align === 'right' ? ' n' : '', x.c.id === 'name' ? 4 + r.indent * 14 : 0)).join('')}</div>`,
+        : `<div class="r${r.summary ? ' s' : ''}">${box(ID_W, String(r.number), ' n')}${cols.map((x) => box(x.c.width, r.cells[x.i] ?? '', x.c.align === 'right' ? ' n' : '', x.c.id === 'name' ? 4 + r.indent * 14 : 0, r.style)).join('')}</div>`,
     )
     .join('');
   return `<div class="t" style="width:${width}px">${head}${body}</div>`;
@@ -112,16 +122,24 @@ function headSvg(chart: PrintChart, from: number, width: number): string {
   const inside = (x: number, w: number) => x < from + width && x + w > from;
   const text = (x: number, y: number, label: string, anchor = 'start') => `<text x="${x}" y="${y}" text-anchor="${anchor}" class="pl-htext">${esc(label)}</text>`;
   const line = (x: number, y1: number, y2: number) => `<line x1="${x}" x2="${x}" y1="${y1}" y2="${y2}" class="pl-line"/>`;
-  // a month or year that began on the sheet before is named again at the left edge
-  const top = chart.ticks.top.filter((h) => inside(h.x, h.w)).map((h) => line(h.x, 0, HEAD_H / 2) + (Math.min(h.x + h.w, from + width) - Math.max(h.x, from) > 44 ? text(Math.max(h.x, from) + 4, 14, h.label) : ''));
-  const bottom = chart.ticks.bottom
-    .filter((h) => inside(h.x, h.w))
-    .map((h) => {
-      const lines = h.label.split('\n');
-      const labels = lines.map((l, k) => text(h.x + (chart.centred ? h.w / 2 : 3), lines.length === 1 ? HEAD_H - 7 : HEAD_H / 2 + 9 + k * 10, l, chart.centred ? 'middle' : 'start')).join('');
-      return (h.weekend ? `<rect x="${h.x}" y="${HEAD_H / 2}" width="${h.w}" height="${HEAD_H / 2}" class="pl-weekend"/>` : '') + line(h.x, HEAD_H / 2, HEAD_H) + labels;
-    });
-  return `<svg width="${width}" height="${HEAD_H}" viewBox="${from} 0 ${width} ${HEAD_H}"><rect x="${from}" y="0" width="${width}" height="${HEAD_H}" class="pl-head-bg"/>${top.join('')}<line x1="${from}" x2="${from + width}" y1="${HEAD_H / 2}" y2="${HEAD_H / 2}" class="pl-line"/>${bottom.join('')}</svg>`;
+  const levels = chart.ticks.length;
+  const h = HEAD_H / levels;
+  const tiers = chart.ticks.map((tier, level) => {
+    const y = level * h;
+    const upper = level < levels - 1;
+    const marks = tier
+      .filter((k) => inside(k.x, k.w))
+      .map((k) => {
+        const lines = k.label.split('\n');
+        const mid = chart.centred[level]!;
+        // an upper mark that began on the sheet before is named again at the left edge, when there is room for it
+        if (upper) return line(k.x, y, y + h) + (Math.min(k.x + k.w, from + width) - Math.max(k.x, from) > 44 ? text(Math.max(k.x, from) + 4, y + h / 2 + 4, lines.join(' ')) : '');
+        const labels = lines.map((l, i) => text(k.x + (mid ? k.w / 2 : 3), lines.length === 1 ? y + h / 2 + 4 : y + h / 2 - 2 + i * 10, l, mid ? 'middle' : 'start')).join('');
+        return (k.weekend ? `<rect x="${k.x}" y="${y}" width="${k.w}" height="${h}" class="pl-weekend"/>` : '') + line(k.x, y, y + h) + labels;
+      });
+    return (level ? `<line x1="${from}" x2="${from + width}" y1="${y}" y2="${y}" class="pl-line"/>` : '') + marks.join('');
+  });
+  return `<svg width="${width}" height="${HEAD_H}" viewBox="${from} 0 ${width} ${HEAD_H}"><rect x="${from}" y="0" width="${width}" height="${HEAD_H}" class="pl-head-bg"/>${tiers.join('')}</svg>`;
 }
 
 const CSS = `
@@ -149,7 +167,8 @@ svg{display:block;font-family:'Segoe UI',Calibri,sans-serif}
 .pl-bar.is-conflict .pl-body{stroke:#ff8c00;stroke-width:2;stroke-dasharray:3 2}.pl-bar.is-late .pl-body{stroke:#c0392b;stroke-width:2}
 .pl-progress{fill:#1b3d82;opacity:.85}.pl-bar.is-critical .pl-progress{fill:#7a0f18}
 .pl-summary,.pl-milestone{fill:#222}.pl-bar.is-critical .pl-milestone{fill:#b3202c}
-.pl-baseline{fill:#999}.pl-splitline{stroke:#555;stroke-width:1.5;stroke-dasharray:3 2}.pl-deadline{fill:#c0392b}
+.pl-baseline{fill:#999}.pl-baseline-milestone{fill:#fff;stroke:#999;stroke-width:1.5}.pl-slack{fill:#5f8f3e}
+.pl-progressline{fill:none;stroke:#b4009e;stroke-width:1.8}.pl-pstart,.pl-pfinish{stroke:#666;stroke-width:1.2;stroke-dasharray:8 3 2 3}.pl-label-inside{font-size:10px}.pl-splitline{stroke:#555;stroke-width:1.5;stroke-dasharray:3 2}.pl-deadline{fill:#c0392b}
 .pl-label{font-size:11px;fill:#111}
 .pl-linkhandle,.pl-resize,.pl-progress-handle,.pl-linkline{display:none}
 `;
