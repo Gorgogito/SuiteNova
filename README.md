@@ -125,6 +125,11 @@ Los instaladores se generan con `pnpm --filter @suitenova/suite tauri build` (un
 | `SuiteNova_0.0.18_x64-setup.exe` | Instalador normal (NSIS). Instala **solo para tu usuario**, sin permisos de administrador, y crea acceso directo y desinstalador. |
 | `SuiteNova_0.0.18_x64_es-ES.msi` / `..._en-US.msi` | Paquete MSI (por ejemplo para despliegues). |
 
+- **No mezcles `setup.exe` y MSI en un mismo equipo: elige uno.** El MSI toma la carpeta que dejó anotada el
+  `setup.exe` y se instala encima: aparecen dos entradas en *Aplicaciones* que comparten archivos, y desinstalar una
+  deja la otra sin funcionar. Esa anotación se conserva al desinstalar el `setup.exe` (salvo que se marque borrar los
+  datos de la aplicación, que además borra tus datos): si pasas al MSI, revisa la carpeta de destino en su asistente. Si
+  ya están mezclados, desinstala la entrada del MSI y vuelve a ejecutar el `setup.exe`.
 - **Aviso de Windows SmartScreen:** los instaladores **no están firmados** (no hay certificado de firma de código), así que
   Windows mostrará «Windows protegió su PC»: *Más información → Ejecutar de todas formas*. Los hashes de `instaladores/SHA256.txt`
   permiten comprobar que el archivo es el generado aquí.
