@@ -39,6 +39,39 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.25);
   overflow: hidden;
 }
+/* toda la hoja es para escribir: cursor de texto y esquinas que marcan el área */
+.nw-sheet:not(.nw-selecting) {
+  cursor: text;
+}
+.nw-corner {
+  position: absolute;
+  box-sizing: border-box;
+  border: 0 solid #b4b4b4;
+}
+.nw-corner-tl {
+  border-right-width: 1px;
+  border-bottom-width: 1px;
+}
+.nw-corner-tr {
+  border-left-width: 1px;
+  border-bottom-width: 1px;
+}
+.nw-corner-bl {
+  border-right-width: 1px;
+  border-top-width: 1px;
+}
+.nw-corner-br {
+  border-left-width: 1px;
+  border-top-width: 1px;
+}
+.nw-printing .nw-corner {
+  display: none;
+}
+@media print {
+  .nw-corner {
+    display: none;
+  }
+}
 .nw-hf {
   position: absolute;
   overflow: hidden;

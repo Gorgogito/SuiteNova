@@ -122,8 +122,8 @@ Los instaladores se generan con `pnpm --filter @suitenova/suite tauri build` (un
 
 | Archivo | Para qué |
 |---|---|
-| `SuiteNova_0.0.18_x64-setup.exe` | Instalador normal (NSIS). Instala **solo para tu usuario**, sin permisos de administrador, y crea acceso directo y desinstalador. |
-| `SuiteNova_0.0.18_x64_es-ES.msi` / `..._en-US.msi` | Paquete MSI (por ejemplo para despliegues). |
+| `SuiteNova_0.0.19_x64-setup.exe` | Instalador normal (NSIS). Instala **solo para tu usuario**, sin permisos de administrador, y crea acceso directo y desinstalador. |
+| `SuiteNova_0.0.19_x64_es-ES.msi` / `..._en-US.msi` | Paquete MSI (por ejemplo para despliegues). |
 
 - **No mezcles `setup.exe` y MSI en un mismo equipo: elige uno.** El MSI toma la carpeta que dejó anotada el
   `setup.exe` y se instala encima: aparecen dos entradas en *Aplicaciones* que comparten archivos, y desinstalar una

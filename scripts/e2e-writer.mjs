@@ -390,6 +390,24 @@ await check('zoom keeps the layout; with Windows in dark mode (theme Black) the 
   assert.equal(await page.locator('.nw-page').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
 });
 
+await check('click anywhere on the page to write, and paste several lines as paragraphs', async () => {
+  await page.evaluate(() => window.__novaWriter.ctl.newDoc());
+  await settle();
+  await page.evaluate(() => document.activeElement?.blur());
+  // the earlier checks leave the window scrolled: start from the top of the first page
+  await page.evaluate(() => (document.querySelector('.nw-scroll').scrollTop = 0));
+  const sheet = await page.locator('.nw-page').first().boundingBox();
+  await page.mouse.click(sheet.x + sheet.width / 2, sheet.y + 400);
+  assert.ok(await page.evaluate(() => window.__novaWriter.ctl.mainView.hasFocus()), 'the click must focus the document');
+  await page.evaluate(() => navigator.clipboard.writeText('Primera\nSegunda\nTercera'));
+  await page.keyboard.press('Control+V');
+  await settle();
+  const doc = await page.evaluate(() => window.__novaWriter.ctl.mainView.state.doc.toString());
+  assert.equal(doc, 'doc(section(paragraph("Primera"), paragraph("Segunda"), paragraph("Tercera")))');
+  assert.equal(await page.locator('.nw-page .nw-corner').count(), 4);
+  await shot('paste-multiline');
+});
+
 await check('no console errors or unexpected dialogs', async () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(dialogs, []);

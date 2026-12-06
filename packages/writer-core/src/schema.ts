@@ -318,7 +318,8 @@ const nodes: Record<string, NodeSpec> = {
     parseDOM: [{ tag: 'div.nw-pagebreak' }],
     toDOM: () => ['div', { class: 'nw-pagebreak', contenteditable: 'false' }, ['span', 'Salto de página']],
   },
-  hard_break: { inline: true, group: 'inline', selectable: false, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
+  // `linebreakReplacement`: al pegar un `<pre>` (o texto con `white-space: pre`), cada salto de línea es uno de estos y no un espacio
+  hard_break: { inline: true, group: 'inline', selectable: false, linebreakReplacement: true, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
   image: {
     inline: true,
     group: 'inline',
@@ -472,7 +473,9 @@ const nodes: Record<string, NodeSpec> = {
     isolating: true,
     draggable: false,
     attrs: {
-      kind: { default: 'rect' },
+      // sin valor por omisión a propósito: con un atributo obligatorio, ProseMirror no puede crear una forma por su cuenta para
+      // «envolver» párrafos (lo hacía al pegar varias líneas, que acababan dentro de un cuadro de texto)
+      kind: {},
       width: { default: 120 },
       height: { default: 80 },
       fill: { default: '#ffffff' },

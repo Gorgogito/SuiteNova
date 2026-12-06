@@ -144,6 +144,7 @@ export function PageOverlay({ ctl }: { ctl: WriterCtl }) {
         const f = editing?.kind === 'footer' ? '' : hfHtml(footer);
         return (
           <div key={i} className={`nw-page${r.spec.blank ? ' nw-page-blank' : ''}`} style={{ top: r.topCss, left: r.left, width: r.width, height: r.height, ...(ctl.pageColor ? { background: ctl.pageColor } : {}) }}>
+            {!r.spec.blank && <MarginCorners p={p} />}
             {sec.props.borders && <PageBorder b={sec.props.borders} p={p} />}
             {wm && <Watermark wm={wm} width={r.width} height={r.height} />}
             {h && (
@@ -164,6 +165,23 @@ export function PageOverlay({ ctl }: { ctl: WriterCtl }) {
         );
       })}
     </div>
+  );
+}
+
+/** The four corner marks of the text area, as Word shows them in print layout: they say where the writing starts. Never printed. */
+function MarginCorners({ p }: { p: SectionProps['page'] }) {
+  const top = ptToPx(p.marginTop);
+  const bottom = ptToPx(p.marginBottom);
+  const left = ptToPx(p.marginLeft);
+  const right = ptToPx(p.marginRight);
+  const size = (margin: number) => Math.max(0, Math.min(24, margin));
+  return (
+    <>
+      <span className="nw-corner nw-corner-tl" style={{ top: top - size(top), left: left - size(left), width: size(left), height: size(top) }} />
+      <span className="nw-corner nw-corner-tr" style={{ top: top - size(top), right: right - size(right), width: size(right), height: size(top) }} />
+      <span className="nw-corner nw-corner-bl" style={{ bottom: bottom - size(bottom), left: left - size(left), width: size(left), height: size(bottom) }} />
+      <span className="nw-corner nw-corner-br" style={{ bottom: bottom - size(bottom), right: right - size(right), width: size(right), height: size(bottom) }} />
+    </>
   );
 }
 

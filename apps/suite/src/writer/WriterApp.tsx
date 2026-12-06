@@ -36,6 +36,7 @@ import './messages-image';
 import { selectedImage } from './commands-image';
 import { selectedShapePositions } from './shape-selection';
 import { PageOverlay } from './PageOverlay';
+import { placeCursorFromPage } from './page-click';
 import { startShapeMarquee } from './shape-marquee';
 import { LineNumbersLayer } from './LineNumbers';
 import { ZonesLayer } from './ZonesLayer';
@@ -170,6 +171,8 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
     ctl.onControl = (pos) => setControlPos(pos);
     ctl.onSpellMenu = (m) => setSpellTarget(m);
     ctl.attach(mountRef.current!, sheetRef.current!);
+    // como en Word: al abrir, el cursor ya está en el documento y se puede escribir
+    ctl.focus();
     return () => ctl.detach();
   }, [ctl]);
 
@@ -450,6 +453,9 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
               // en captura, para que el editor no mueva el cursor (y se pierda la selección) cuando el recuadro empieza dentro del texto
               onMouseDownCapture={(e) => {
                 if (ctl.selectObjects && ctl.mainView && startShapeMarquee(ctl.mainView, e.nativeEvent)) e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                if (ctl.mainView && !ctl.hfEdit && !ctl.selectObjects) placeCursorFromPage(ctl.mainView, e.nativeEvent);
               }}
               className={`nw-sheet nw-view-${ctl.viewMode} nw-mk-${ctl.markup}${ctl.showMarks ? ' nw-marks' : ''}${ctl.selectObjects ? ' nw-selecting' : ''}${ctl.hfEdit ? ' nw-hf-editing' : ''}`}
               style={{ width: web ? undefined : sheetW, height: web ? undefined : total, ...(web ? { zoom: z } : { transform: `scale(${z})` }), ['--nw-gap' as string]: `${PAGE_GAP}px`, ['--nw-sheet-w' as string]: `${sheetW}px` }}
