@@ -485,3 +485,56 @@
 .calc-tab.is-active {
   --colorStrokeFocus2: #000;
 }
+
+.calc-editor-mirror {
+  position: absolute;
+  z-index: 9;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 3px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  line-height: 1.25;
+  white-space: pre;
+  pointer-events: none;
+}
+.calc-argshelp {
+  position: absolute;
+  z-index: 20;
+  max-width: 460px;
+  padding: 4px 8px;
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 4px;
+  background: var(--colorNeutralBackground1);
+  box-shadow: var(--shadow8);
+  font-size: 12px;
+  pointer-events: none;
+}
+.calc-argshelp__d {
+  color: var(--colorNeutralForeground3);
+}
+
+.calc-fbar__wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.calc-fbar__mirror {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  line-height: 16px;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+.calc-fbar__mirror.is-expanded {
+  white-space: pre-wrap;
+}

@@ -1,3 +1,4 @@
+import { auditXml } from './audit-io';
 import {
   BUILTIN_FORMATS,
   CalcError,
@@ -352,6 +353,7 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
     hyperlinksXml(sheet, parts.externalRel) +
     page.options +
     page.breaks +
+    auditXml(sheet) +
     (parts.drawingRId ? `<drawing r:id="${parts.drawingRId}"/>` : '') +
     (parts.legacyRId ? `<legacyDrawing r:id="${parts.legacyRId}"/>` : '') +
     (parts.tableRIds.length ? `<tableParts count="${parts.tableRIds.length}">${parts.tableRIds.map((r) => `<tablePart r:id="${r}"/>`).join('')}</tableParts>` : '') +
@@ -581,7 +583,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${hidden.has(sheet.name) ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
-      '<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>',
+      calcPrXml(wb) + '</workbook>',
   );
 
   const n = sheetFiles.length;
@@ -658,4 +660,13 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
   put('[Content_Types].xml', ct);
 
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+}
+
+/** The calculation options of the book: manual or automatic, iteration. Excel recalculates on opening because the cached values are Nova's own. */
+function calcPrXml(wb: Workbook): string {
+  const c = wb.calc;
+  const mode = c.mode === 'manual' ? ' calcMode="manual"' : c.mode === 'autoNoTable' ? ' calcMode="autoNoTable"' : '';
+  const iter = c.iterate ? ` iterate="1" iterateCount="${c.maxIterations}" iterateDelta="${c.maxChange}"` : '';
+  const ref = c.r1c1 ? ' refMode="R1C1"' : '';
+  return `<calcPr calcId="191029"${mode}${iter}${ref} fullCalcOnLoad="1"/>`;
 }

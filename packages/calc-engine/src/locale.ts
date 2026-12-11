@@ -105,10 +105,11 @@ export const canonicalFunctionName = (name: string, loc: FormulaLocale): string 
 };
 
 /** Canonical formula body (no "=") -> text in the display locale. Unparseable input is returned unchanged. */
-export function localizeFormula(text: string, loc: FormulaLocale): string {
-  if (loc === 'en') return text;
+export function localizeFormula(text: string, loc: FormulaLocale, origin?: { row: number; col: number; letter?: string }): string {
+  if (loc === 'en' && !origin) return text;
   try {
-    return printFormula(parseFormula(text), { sep: ';', dec: ',', fn: (n) => localizedFunctionName(n, 'es'), bool: ['VERDADERO', 'FALSO'] });
+    if (loc === 'en') return printFormula(parseFormula(text), { origin });
+    return printFormula(parseFormula(text), { sep: ';', dec: ',', fn: (n) => localizedFunctionName(n, 'es'), bool: ['VERDADERO', 'FALSO'], origin });
   } catch {
     return text;
   }

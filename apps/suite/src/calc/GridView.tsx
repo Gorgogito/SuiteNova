@@ -2,7 +2,9 @@ import { htmlGrid, parseClipboardHtml } from './htmlclip';
 import { chartOfPaste, putChart } from '../chart/clipboard';
 import { mathOfPaste, putMath } from '../math/clipboard';
 import { equationClipOf, pasteEquation } from './equation-clip';
-import { MAX_COLS, MAX_ROWS, canonicalFormula, formatA1, hyperlinkAt, normRect, parseFormula, walk, type Hyperlink, type Rect } from '@suitenova/calc-engine';
+import { ErrorTag } from './ErrorTag';
+import { REF_COLORS } from './refcolors';
+import { MAX_COLS, MAX_ROWS, canonicalFormula, formatA1, printR1C1, hyperlinkAt, normRect, parseFormula, walk, type Hyperlink, type Rect } from '@suitenova/calc-engine';
 import { useCore } from '@suitenova/core-ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CalcDoc } from './doc';
@@ -33,18 +35,23 @@ export interface GridViewProps {
   onFrame?: (layout: Layout, viewport: Viewport) => void;
 }
 
-const REF_COLORS = ['#4472c4', '#ed7d31', '#a64d79', '#2f855a', '#7f6000', '#00b0f0', '#c00000'];
 const MAX_SPACER = 30_000_000;
 
 /** Ranges referenced by a formula being edited, for coloured highlighting. */
 function formulaRefs(doc: CalcDoc, text: string): { rect: Rect; color: string }[] {
   if (!text.startsWith('=')) return [];
   try {
-    const ast = parseFormula(canonicalFormula(text.slice(1), doc.locale));
+    const a = doc.sel.active;
+    const ast = parseFormula(canonicalFormula(doc.toA1Text(text.slice(1), a.row, a.col), doc.locale));
     const out: { rect: Rect; color: string }[] = [];
+    let idx = 0;
     walk(ast, (n) => {
-      if (n.t === 'ref' && !n.sheet) out.push({ rect: { r1: n.a.row, c1: n.a.col, r2: n.a.row, c2: n.a.col }, color: REF_COLORS[out.length % REF_COLORS.length]! });
-      else if (n.t === 'range' && !n.sheet) out.push({ rect: normRect({ r1: n.a.row, c1: n.a.col, r2: n.b.row, c2: n.b.col }), color: REF_COLORS[out.length % REF_COLORS.length]! });
+      if (n.t !== 'ref' && n.t !== 'range') return;
+      // every reference takes a colour (the editor paints the same one on its text); only those on this sheet are outlined
+      const color = REF_COLORS[idx++ % REF_COLORS.length]!;
+      if (n.sheet) return;
+      if (n.t === 'ref') out.push({ rect: { r1: n.a.row, c1: n.a.col, r2: n.a.row, c2: n.a.col }, color });
+      else if (!n.whole) out.push({ rect: normRect({ r1: n.a.row, c1: n.a.col, r2: n.b.row, c2: n.b.col }), color });
     });
     return out;
   } catch {
@@ -217,7 +224,9 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     const e = doc.edit!;
     const text = e.text;
     const caret = e.caret ?? text.length;
-    const ref = rect.r1 === rect.r2 && rect.c1 === rect.c2 ? formatA1(rect.r1, rect.c1) : `${formatA1(rect.r1, rect.c1)}:${formatA1(rect.r2, rect.c2)}`;
+    const act = doc.sel.active;
+    const one = (r: number, c: number) => (doc.r1c1 ? printR1C1({ row: r, col: c, absRow: false, absCol: false }, { row: act.row, col: act.col, letter: doc.locale === 'es' ? 'F' : 'R' }) : formatA1(r, c));
+    const ref = rect.r1 === rect.r2 && rect.c1 === rect.c2 ? one(rect.r1, rect.c1) : `${one(rect.r1, rect.c1)}:${one(rect.r2, rect.c2)}`;
     const d = drag.current;
     const start = replace && d?.pointStart !== undefined ? d.pointStart : caret;
     const end = replace && d?.pointEnd !== undefined ? d.pointEnd : caret;
@@ -440,6 +449,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
   const onDoubleClick = (e: React.MouseEvent) => {
     const { x, y } = relPoint(e);
     if (onScrollbar(x, y)) return;
+    if (doc.arrowSegs.length && doc.followArrow(x, y)) return;
     const hit = hitTest(layout, viewport, x, y);
     if (hit.kind === 'cell') {
       doc.beginEdit({ mode: 'edit' });
@@ -670,6 +680,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       <ObjectLayer doc={doc} layout={layout} viewport={viewport} zoom={zoom} />
       <NoteLayer doc={doc} layout={layout} viewport={viewport} hover={hoverCell} />
       <ValidationHint doc={doc} layout={layout} viewport={viewport} />
+      <ErrorTag doc={doc} layout={layout} viewport={viewport} />
       {children}
       {edit && editRect && <CellEditor doc={doc} edit={edit} rect={editRect} zoom={zoom} dark={dark} maxW={size.w - editRect.x} maxH={size.h - editRect.y} />}
     </div>

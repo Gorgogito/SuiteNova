@@ -940,6 +940,23 @@ Diferencias que quedan:
 - Orientación: el texto con ajuste y ángulo se dibuja sin ajustar; la altura automática de la fila se calcula por estimación del ancho del texto, y al imprimir los ángulos intermedios se aproximan con una rotación CSS.
 - Series: sin «Tendencia» (regresión sobre varias celdas). Justificar necesita sitio libre debajo del rango (Excel pregunta antes de sobrescribir).
 
+### Fórmulas de Calc (tercera ronda, fase 4)
+
+Hecho: **Opciones de cálculo** (automático, manual con F9 y aviso «Calcular» en la barra de estado, automático excepto tablas de datos que se guarda pero se trata como automático), **cálculo iterativo** (máximo de iteraciones y cambio máximo; una referencia circular sin iterar muestra 0 y «Circular: celda» en la barra, como Excel) y **estilo de referencia F1C1/R1C1** (se guardan en `calcPr` del .xlsx); **auditoría** (Rastrear precedentes y dependientes por niveles, flechas rojas con errores, Rastrear error, Quitar flechas), **Comprobación de errores** (triángulo verde y recorrido con cinco reglas: error de fórmula, número como texto, fórmula incoherente, omite celdas adyacentes, fórmula desbloqueada; coinciden con `Range.Errors` de Excel en los casos medidos), **Evaluar fórmula** paso a paso, **Ventana Inspección**, **ayuda de argumentos** al escribir una función, **colores de referencias** en el texto de la celda y **bibliotecas de funciones** (Financieras, Lógicas, Texto, Fecha y hora, Búsqueda y referencia, Matemáticas y trigonometría, Más funciones).
+
+Cerrado después: doble clic en una flecha para ir a su celda (también de otra hoja), rastreo a través de nombres definidos y referencias de tabla, «Entrar en» y «Salir de» en Evaluar fórmula, etiqueta inteligente sobre la celda con problema, opciones de reglas y «Restablecer los errores omitidos», **Calcular hoja** (Mayús+F9), cuadro de nombres y «Ir a» en F1C1, colores de referencias también en la barra de fórmulas, todas las funciones del motor en las bibliotecas (las sin documentar, en «Más funciones»). La **Ventana Inspección** y los **errores omitidos** se guardan en el .xlsx (`cellWatches` e `ignoredErrors`); Excel 16 abre un archivo con ambos, el modo manual, la iteración y F1C1 y los aplica (comprobado).
+
+Diferencias que quedan:
+
+- Las flechas de rastreo no se guardan en el archivo (Excel tampoco las conserva al cerrar). Una referencia a otra hoja se dibuja con un icono de hoja y una línea discontinua.
+- Evaluar fórmula evalúa todas las ramas de una función salvo SI, que elige la rama como Excel; las funciones que necesitan la referencia (FILA, DESREF, SUMAR.SI…) la mantienen como referencia.
+- Comprobación de errores: sin las reglas de año de dos dígitos, fórmula que se refiere a celdas vacías ni datos no válidos; «Ayuda» de la etiqueta inteligente no existe.
+- La Ventana Inspección es un panel lateral, no una ventana flotante; no sigue celdas de otros libros.
+- Cálculo iterativo: el orden en que se recorren varias celdas circulares puede dar resultados intermedios distintos de los de Excel antes de converger.
+- F1C1: la tecla de la fila es F en español y R en inglés; los diálogos de formato condicional, validación y nombres siguen en A1; las referencias solo de fila o de columna (`F[1]`, `C`) no se escriben.
+- Colores de referencias: no se pueden arrastrar los rectángulos de color para cambiar la referencia.
+- Las bibliotecas no separan «Ingeniería», «Cubo» ni «Compatibilidad»: sus funciones están en «Más funciones».
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

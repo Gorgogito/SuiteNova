@@ -34,7 +34,7 @@ import { registry, type Ctx, type EvalHost } from './functions/registry';
 import { parseInput } from './input';
 import { parseFormula } from './parser';
 import { StyleTable, type Style } from './styles';
-import { arr, E, isArray, isLambda, isRange, isRefs, type CalcError, type RangeVal, type Scalar, type Value } from './values';
+import { arr, CalcError, E, isArray, isLambda, isRange, isRefs, type RangeVal, type Scalar, type Value } from './values';
 
 /** An argument of a sheet function called from a macro: a value, an array or a block of cells. */
 export type ArrayLikeValue = Scalar | { kind: 'array'; rows: Scalar[][] } | { sheetId: number; rect: Rect };
@@ -93,6 +93,8 @@ export interface Sheet {
   print: PrintSettings;
   /** Hoja protegida: qué se permite y la contraseña (solo su hash). */
   protection?: SheetProtection;
+  /** Formula auditing: cells in the watch window ("row:col") and errors ignored ("row:col:kind"). */
+  audit?: { ignored: Set<string>; watches: Set<string> };
 }
 
 /** The parts of a sheet that are plain data (copied for undo and for duplicating a sheet). */
@@ -172,6 +174,17 @@ export const resolveThemeRef = (theme: DocTheme, ref: ColorRef): string => {
 export const DEFAULT_COL_WIDTH = 64;
 export const DEFAULT_ROW_HEIGHT = 20;
 
+export interface CalcOptions {
+  /** auto: always; manual: only on F9; autoNoTable: automatic except data tables. */
+  mode: 'auto' | 'manual' | 'autoNoTable';
+  /** Allow circular references: calculate them up to `maxIterations` times or until the change is under `maxChange`. */
+  iterate: boolean;
+  maxIterations: number;
+  maxChange: number;
+  /** Show and type references as R1C1 (workbook setting, stored as calcPr refMode). */
+  r1c1?: boolean;
+}
+
 export interface CellSnap {
   value: Scalar;
   formula?: string;
@@ -240,6 +253,12 @@ export class Workbook implements EvalHost {
   protection?: WorkbookProtection;
   /** Workbook-default font; per-cell fonts are stored only when they differ. */
   defaultFont = { name: 'Calibri', size: 11 };
+  /** Calculation options (Formulas > Calculation Options). */
+  calc: CalcOptions = { mode: 'auto', iterate: false, maxIterations: 100, maxChange: 0.001 };
+  /** In manual mode: formulas that are out of date until the next full calculation. */
+  private stale = new Set<number>();
+  /** Formulas written since the last calculation (manual mode calculates just those). */
+  private written = new Set<number>();
   /** The workbook font is the body font of the theme (Excel's «Normal» style), so it changes with the theme's fonts. */
   defaultFontThemed = true;
   /** The theme of the workbook (`xl/theme/theme1.xml`): the colours that point at it follow it when it changes. */
@@ -646,6 +665,7 @@ export class Workbook implements EvalHost {
       if (cell.formula) {
         this.register(g, sheetId, cell.formula.ast);
         this.dirty.add(g);
+        this.written.add(g);
       }
     }
     this.markDependentsDirty(g);
@@ -1165,9 +1185,48 @@ export class Workbook implements EvalHost {
   // -------------------------------------------------------------------------------- recalculation
   /** Recompute every formula (used after loading and for F9). */
   recalcAll(): void {
+    this.stale.clear();
+    this.written.clear();
+    this.forceCalc = true;
     for (const s of this.sheets) for (const [k, c] of s.cells) if (c.formula) this.dirty.add(s.id * SHEET_STRIDE + k);
-    this.recalc();
+    try {
+      this.recalc();
+    } finally {
+      this.forceCalc = false;
+    }
     this.emit();
+  }
+
+  /** Shift+F9: calculate the formulas of one sheet (and what depends on them). */
+  recalcSheet(sheetId: number): void {
+    const sheet = this.byId.get(sheetId);
+    if (!sheet) return;
+    this.forceCalc = true;
+    try {
+      for (const [k, c] of sheet.cells) {
+        if (!c.formula) continue;
+        const g = sheetId * SHEET_STRIDE + k;
+        this.stale.delete(g);
+        this.dirty.add(g);
+      }
+      this.recalc();
+    } finally {
+      this.forceCalc = false;
+    }
+    this.emit();
+  }
+
+  /** In manual mode: are there formulas that no longer show the right value? */
+  get needsCalculation(): boolean {
+    return this.stale.size > 0;
+  }
+
+  private forceCalc = false;
+  private circular = new Set<number>();
+
+  /** Cells caught in a circular reference that is not being iterated (Excel shows 0 in them and warns). */
+  get circularRefs(): { sheetId: number; row: number; col: number }[] {
+    return [...this.circular].map((g) => ({ sheetId: gSheet(g), row: keyRow(gLocal(g)), col: keyCol(gLocal(g)) }));
   }
 
   /** Register all formulas without evaluating (loader path); cached values stay as loaded. */
@@ -1205,6 +1264,22 @@ export class Workbook implements EvalHost {
 
   private recalc(): void {
     if (this.suspended) return;
+    if (this.calc.mode === 'manual' && !this.forceCalc) {
+      // only what was just typed is calculated; the rest waits for F9
+      const own = [...this.written].filter((g) => this.dirty.has(g));
+      this.written.clear();
+      for (const g of this.dirty) if (!own.includes(g)) this.stale.add(g);
+      this.dirty.clear();
+      const changed: number[] = [];
+      for (const g of own) this.evalCell(g, changed);
+      for (const g of own) {
+        const ds = new Set<number>();
+        this.dependentsOf(g, ds);
+        for (const d of ds) this.stale.add(d);
+      }
+      return;
+    }
+    this.written.clear();
     for (const v of this.volatileCells) this.dirty.add(v);
     let guard = 0;
     while (this.dirty.size > 0 && guard++ < 8) {
@@ -1221,6 +1296,7 @@ export class Workbook implements EvalHost {
     const nodes = new Set<number>();
     const deps = new Map<number, Set<number>>();
     const stack: number[] = [];
+    const selfLoops = new Set<number>();
     for (const r of roots) {
       if (this.formulaAt(r)) {
         nodes.add(r);
@@ -1239,6 +1315,7 @@ export class Workbook implements EvalHost {
         const col = keyCol(gLocal(g));
         for (let i = 0; i < sp.rows; i++) for (let j = 0; j < sp.cols; j++) if (i || j) this.dependentsOf(gkey(sheet.id, row + i, col + j), ds);
       }
+      if (ds.has(g)) selfLoops.add(g);
       ds.delete(g);
       deps.set(g, ds);
       for (const d of ds) {
@@ -1248,6 +1325,7 @@ export class Workbook implements EvalHost {
         }
       }
     }
+    for (const n of nodes) this.circular.delete(n);
     // 2. Kahn topological order restricted to the closure
     const indeg = new Map<number, number>();
     for (const n of nodes) indeg.set(n, 0);
@@ -1262,7 +1340,11 @@ export class Workbook implements EvalHost {
     while (head < queue.length) {
       const g = queue[head++]!;
       done++;
-      this.evalCell(g, changed);
+      // with iteration a cell that refers to itself is only calculated by the iterations
+      if (this.calc.iterate && selfLoops.has(g)) {
+        const c = this.formulaAt(g);
+        if (c && (c.value === null || c.value instanceof CalcError)) c.value = 0;
+      } else this.evalCell(g, changed);
       for (const d of deps.get(g) ?? []) {
         if (!nodes.has(d) || d === g) continue;
         const left = (indeg.get(d) ?? 1) - 1;
@@ -1271,11 +1353,35 @@ export class Workbook implements EvalHost {
       }
     }
     // 3. anything left is on (or downstream of) a cycle
-    if (done < nodes.size) {
+    if ((done < nodes.size || selfLoops.size) && this.calc.iterate) {
+      const left = [...new Set([...[...indeg].filter(([, d]) => d > 0).map(([n]) => n), ...selfLoops])].sort((a, b) => a - b);
+      for (const g of left) {
+        const c = this.formulaAt(g);
+        if (c && c.value instanceof CalcError) c.value = 0;
+      }
+      for (let it = 0; it < Math.max(1, this.calc.maxIterations); it++) {
+        let delta = 0;
+        for (const g of left) {
+          const c = this.formulaAt(g);
+          if (!c) continue;
+          const before = c.value;
+          this.evalCell(g, changed);
+          if (typeof before === 'number' && typeof c.value === 'number') delta = Math.max(delta, Math.abs(c.value - before));
+          else if (before !== c.value) delta = Infinity;
+        }
+        if (delta <= this.calc.maxChange) break;
+      }
+    } else if (done < nodes.size || selfLoops.size) {
+      for (const g of selfLoops) {
+        const c = this.formulaAt(g);
+        if (c) c.value = 0;
+        this.circular.add(g);
+      }
       for (const [n, d] of indeg) {
         if (d > 0) {
           const c = this.formulaAt(n);
-          if (c) c.value = E.CIRC;
+          if (c) c.value = 0;
+          this.circular.add(n);
         }
       }
     }
@@ -1317,6 +1423,22 @@ export class Workbook implements EvalHost {
       this.clearSpillOf(sheet, local, cell);
       cell.value = v ?? 0; // a reference to an empty cell evaluates to 0
     }
+  }
+
+  /** Evaluate a piece of a formula as if it were written in that cell, for «Evaluar fórmula». */
+  evaluateAst(n: Node, sheetId: number, row: number, col: number): Scalar | Scalar[][] {
+    const ctx: Ctx = { host: this, sheetId, row, col, scope: null, volatile: false };
+    let v: Value;
+    try {
+      v = snapRoot(n, evaluate(n, ctx), ctx);
+    } catch {
+      return E.VALUE;
+    }
+    if (isRefs(v)) return E.VALUE;
+    if (isLambda(v)) return E.CALC;
+    if (isRange(v)) return v.r1 === v.r2 && v.c1 === v.c2 ? this.cellValue(v.sheetId, v.r1, v.c1) : this.materialise(v);
+    if (isArray(v)) return v.rows.map((r) => r.map((x) => x ?? 0));
+    return v ?? 0;
   }
 
   private materialise(r: RangeVal): Scalar[][] {

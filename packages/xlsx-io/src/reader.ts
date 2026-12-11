@@ -1,3 +1,4 @@
+import { parseAudit } from './audit-io';
 import { parseSheetProtection, parseWorkbookProtection } from './protect-io';
 import {
   BUILTIN_FORMATS,
@@ -339,6 +340,7 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
     sheet.condFormats.push(...rules);
     if (skipped.length) warnings.push(`La hoja "${sheet.name}" tiene reglas de formato condicional no soportadas (${[...new Set(skipped)].join(', ')}); se omitieron.`);
   }
+  parseAudit(ws, sheet);
   if (ws.sheetProtection !== undefined) {
     const pr = parseSheetProtection(ws.sheetProtection);
     if (pr) sheet.protection = pr;
@@ -749,6 +751,18 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const date1904 = attr(wbDoc.workbook.workbookPr, 'date1904') === '1' || attr(wbDoc.workbook.workbookPr, 'date1904') === 'true';
 
   const wbProt = parseWorkbookProtection(wbDoc.workbook.workbookProtection);
+  const calcPr = wbDoc.workbook.calcPr;
+  if (calcPr !== undefined) {
+    const mode = attr(calcPr, 'calcMode');
+    const iterate = attr(calcPr, 'iterate');
+    wb.calc = {
+      mode: mode === 'manual' ? 'manual' : mode === 'autoNoTable' ? 'autoNoTable' : 'auto',
+      iterate: iterate === '1' || iterate === 'true',
+      maxIterations: Number(attr(calcPr, 'iterateCount') ?? 100) || 100,
+      maxChange: Number(attr(calcPr, 'iterateDelta') ?? 0.001) || 0.001,
+      ...(attr(calcPr, 'refMode') === 'R1C1' ? { r1c1: true } : {}),
+    };
+  }
   if (wbProt) wb.protection = wbProt;
 
   const sheetDefs = asArray(wbDoc.workbook.sheets?.sheet);

@@ -1,4 +1,4 @@
-import { ES_FUNCTIONS, functionRegistry } from '@suitenova/calc-engine';
+import { ES_FUNCTIONS, canonicalFunctionName, functionRegistry } from '@suitenova/calc-engine';
 import { t } from '@suitenova/core-ui';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { autoCorrectField, defaultFieldLang, getAutoCorrectFor } from '../spell';
@@ -6,6 +6,9 @@ import { canPointAt } from './GridView';
 import { cycleReference } from './refcycle';
 import type { CalcDoc, EditState } from './doc';
 import { ENTRY_PENDING } from './doc-objects';
+import { callAtCaret, splitArgs } from './argshelp';
+import { FUNCTION_DOCS } from './functionDocs';
+import { REF_COLORS, refTokens } from './refcolors';
 import { FONT_STACK } from './render';
 
 interface Props {
@@ -67,6 +70,17 @@ export function CellEditor({ doc, edit, rect, zoom, dark, maxW, maxH }: Props) {
   const word = useMemo(() => wordAtCaret(edit.text, caret), [edit.text, caret]);
   const suggestions = useMemo(() => (word ? suggestFunctions(word.word, doc.locale) : []), [word, doc]);
   useEffect(() => setActive(0), [word?.word]);
+
+  // reference colours: the text is painted by a mirror under the (transparent) textarea
+  const tokens = useMemo(() => (doc.r1c1 ? [] : refTokens(edit.text)), [edit.text, doc]);
+  const help = useMemo(() => {
+    const c = callAtCaret(edit.text, caret, doc.locale === 'es' ? ';' : ',');
+    if (!c) return null;
+    const en = canonicalFunctionName(c.name, doc.locale);
+    const info = FUNCTION_DOCS[en];
+    if (!info) return null;
+    return { name: c.name.toUpperCase(), args: splitArgs(info[1]), arg: c.arg, description: info[2] };
+  }, [edit.text, caret, doc]);
 
   const accept = (name: string) => {
     if (!word) return;
@@ -156,6 +170,25 @@ export function CellEditor({ doc, edit, rect, zoom, dark, maxW, maxH }: Props) {
 
   return (
     <>
+      {tokens.length > 0 && (
+        <div
+          aria-hidden="true"
+          className="calc-editor-mirror"
+          style={{ left: rect.x, top: rect.y, width, height, fontSize, fontFamily: `${style.fontName ? `'${style.fontName}', ` : ''}${FONT_STACK}`, fontWeight: style.bold ? 700 : 400, fontStyle: style.italic ? 'italic' : 'normal', color: dark ? '#e8e8e8' : '#000', background: dark ? '#1e1e1e' : '#fff', textAlign: 'left' }}
+        >
+          {(() => {
+            const parts: React.ReactNode[] = [];
+            let at = 0;
+            for (const tk of tokens) {
+              if (tk.start > at) parts.push(edit.text.slice(at, tk.start));
+              parts.push(<span key={tk.start} style={{ color: REF_COLORS[tk.index % REF_COLORS.length] }}>{edit.text.slice(tk.start, tk.end)}</span>);
+              at = tk.end;
+            }
+            parts.push(edit.text.slice(at));
+            return parts;
+          })()}
+        </div>
+      )}
       <textarea
         ref={ref}
         className="calc-editor"
@@ -186,11 +219,18 @@ export function CellEditor({ doc, edit, rect, zoom, dark, maxW, maxH }: Props) {
           fontWeight: style.bold ? 700 : 400,
           fontStyle: style.italic ? 'italic' : 'normal',
           textDecoration: [style.underline ? 'underline' : '', style.strike ? 'line-through' : ''].join(' ').trim() || 'none',
-          color: dark ? '#e8e8e8' : '#000',
-          background: dark ? '#1e1e1e' : '#fff',
+          color: tokens.length ? 'transparent' : dark ? '#e8e8e8' : '#000',
+          caretColor: dark ? '#e8e8e8' : '#000',
+          background: tokens.length ? 'transparent' : dark ? '#1e1e1e' : '#fff',
           textAlign: style.hAlign === 'center' ? 'center' : style.hAlign === 'right' ? 'right' : 'left',
         }}
       />
+      {help && suggestions.length === 0 && (
+        <div className="calc-argshelp" role="tooltip" data-testid="arg-help" style={{ left: rect.x, top: rect.y + height + 4 }}>
+          <b>{help.name}</b>({help.args.length === 0 ? '' : help.args.map((a, i) => <span key={a}>{i > 0 ? (doc.locale === 'es' ? '; ' : ', ') : ''}{i === Math.min(help.arg, help.args.length - 1) ? <b style={{ textDecoration: 'underline' }}>{a}</b> : a}</span>)})
+          <div className="calc-argshelp__d">{t(help.description)}</div>
+        </div>
+      )}
       {suggestions.length > 0 && (
         <ul className="calc-suggest" style={{ left: rect.x, top: rect.y + height + 2 }} role="listbox" aria-label={t('calc.suggest')}>
           {suggestions.map((name, i) => (

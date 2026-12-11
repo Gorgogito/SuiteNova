@@ -369,9 +369,9 @@ describe('workbook recalculation', () => {
   });
   it('detects circular references', () => {
     const b = book({ A1: '=B1', B1: '=A1', C1: '=A1+1' });
-    expect(b.get('A1')).toBe(E.CIRC);
-    expect(b.get('B1')).toBe(E.CIRC);
-    expect(b.get('C1')).toBe(E.CIRC);
+    expect(b.get('A1')).toBe(0); // Excel shows 0 in a circular reference
+    expect(b.get('B1')).toBe(0);
+    expect(b.get('C1')).toBe(0);
     b.set('B1', '5');
     expect(b.get('A1')).toBe(5);
     expect(b.get('C1')).toBe(6);
@@ -489,5 +489,43 @@ describe('undo / redo and structure', () => {
     expect(b.w.getStyle(b.id, 0, 0).bold).toBe(true);
     b.w.clear(b.id, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'all');
     expect(b.w.getCell(b.id, 0, 0)).toBeUndefined();
+  });
+});
+
+describe('calculation options', () => {
+  it('a circular reference is 0 (with a warning) until iteration is on, then it converges', () => {
+    const wb = new Workbook();
+    const id = wb.sheets[0]!.id;
+    wb.setInput(id, 0, 0, '=A2*0.5+1');
+    wb.setInput(id, 1, 0, '=A1*0.5+1');
+    expect(wb.getValue(id, 0, 0)).toBe(0);
+    expect(wb.circularRefs.length).toBe(2);
+    wb.calc = { ...wb.calc, iterate: true };
+    wb.recalcAll();
+    expect(wb.getValue(id, 0, 0)).toBeCloseTo(2, 2);
+    expect(wb.getValue(id, 1, 0)).toBeCloseTo(2, 2);
+  });
+  it('a counter with iteration runs the number of iterations', () => {
+    const wb = new Workbook();
+    wb.calc = { mode: 'auto', iterate: true, maxIterations: 100, maxChange: 0.001 };
+    const id = wb.sheets[0]!.id;
+    wb.setInput(id, 0, 0, '=A1+1');
+    expect(wb.getValue(id, 0, 0)).toBe(100);
+  });
+  it('manual mode calculates what is typed but not its dependents until F9', () => {
+    const wb = new Workbook();
+    const id = wb.sheets[0]!.id;
+    wb.setInput(id, 0, 0, '1');
+    wb.setInput(id, 0, 1, '=A1*10');
+    expect(wb.getValue(id, 0, 1)).toBe(10);
+    wb.calc = { ...wb.calc, mode: 'manual' };
+    wb.setInput(id, 0, 0, '5');
+    expect(wb.getValue(id, 0, 1)).toBe(10);
+    expect(wb.needsCalculation).toBe(true);
+    wb.setInput(id, 0, 2, '=A1+1'); // a new formula is calculated at once
+    expect(wb.getValue(id, 0, 2)).toBe(6);
+    wb.recalcAll();
+    expect(wb.getValue(id, 0, 1)).toBe(50);
+    expect(wb.needsCalculation).toBe(false);
   });
 });

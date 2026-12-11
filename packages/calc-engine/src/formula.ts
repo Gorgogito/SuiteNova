@@ -1,3 +1,4 @@
+import { printR1C1, r1c1Part } from './r1c1';
 import { formatA1, colToName, MAX_COLS, MAX_ROWS, type CellAddr } from './addr';
 import type { Node } from './ast';
 import { E } from './values';
@@ -61,6 +62,8 @@ export interface PrintOptions {
   fn?: (name: string) => string;
   /** Write [[#This Row],[Col]] for table references (the form stored in files) instead of [@Col]. */
   fileTables?: boolean;
+  /** Write references in R1C1 style, relative to this cell. */
+  origin?: { row: number; col: number; letter?: string };
   /** Localised TRUE/FALSE. */
   bool?: [string, string];
 }
@@ -79,8 +82,24 @@ export function printFormula(n: Node, o: PrintOptions = {}): string {
     case 'err':
       return n.v.code;
     case 'ref':
-      return prefix(n.sheet, n.sheetEnd) + printAddr(n.a);
+      return prefix(n.sheet, n.sheetEnd) + (o.origin ? printR1C1(n.a, o.origin) : printAddr(n.a));
     case 'range':
+      if (o.origin) {
+        const pre = prefix(n.sheet, n.sheetEnd);
+        const og = o.origin;
+        const L = og.letter ?? 'R';
+        if (n.whole === 'col') {
+          const l = `C${r1c1Part(n.a.absCol, n.a.col, og.col)}`;
+          const r = `C${r1c1Part(n.b.absCol, n.b.col, og.col)}`;
+          return pre + (l === r ? l : `${l}:${r}`);
+        }
+        if (n.whole === 'row') {
+          const l = `${L}${r1c1Part(n.a.absRow, n.a.row, og.row)}`;
+          const r = `${L}${r1c1Part(n.b.absRow, n.b.row, og.row)}`;
+          return pre + (l === r ? l : `${l}:${r}`);
+        }
+        return `${pre}${printR1C1(n.a, og)}:${printR1C1(n.b, og)}`;
+      }
       if (n.whole === 'col') return `${prefix(n.sheet, n.sheetEnd)}${n.a.absCol ? '$' : ''}${colToName(n.a.col)}:${n.b.absCol ? '$' : ''}${colToName(n.b.col)}`;
       if (n.whole === 'row') return `${prefix(n.sheet, n.sheetEnd)}${n.a.absRow ? '$' : ''}${n.a.row + 1}:${n.b.absRow ? '$' : ''}${n.b.row + 1}`;
       return `${prefix(n.sheet, n.sheetEnd)}${printAddr(n.a)}:${printAddr(n.b)}`;

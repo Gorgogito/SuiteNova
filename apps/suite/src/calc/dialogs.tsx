@@ -26,6 +26,7 @@ import { PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDial
 import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
 import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
+import { CalcOptionsDialog, CheckOptionsDialog, ErrorCheckDialog, EvaluateDialog } from './dlg-formulas';
 import { SlicerDialog, SparklineDialog, TableCreateDialog, TableResizeDialog } from './dlg-table';
 import { VERSION } from '../version';
 
@@ -385,13 +386,7 @@ function FunctionDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
   const picked = filtered.find((f) => f.name === sel) ?? filtered[0];
   const insert = () => {
     if (!picked) return;
-    const text = `${picked.local}(`;
-    if (d.edit) {
-      const e = d.edit;
-      const caret = e.caret ?? e.text.length;
-      const base = e.text.startsWith('=') ? e.text : `=${e.text}`;
-      d.setEditText(base.slice(0, caret + (e.text.startsWith('=') ? 0 : 1)) + text + base.slice(caret + (e.text.startsWith('=') ? 0 : 1)), caret + text.length + (e.text.startsWith('=') ? 0 : 1));
-    } else d.beginEdit({ text: `=${text}`, mode: 'edit' });
+    d.insertFunction(picked.local);
     onClose();
     focusGridSoon();
   };
@@ -579,6 +574,14 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <FindDialog ui={ui} replace={false} onClose={close} />;
     case 'replace':
       return <FindDialog ui={ui} replace onClose={close} />;
+    case 'evaluate':
+      return <EvaluateDialog ui={ui} onClose={close} />;
+    case 'errorOptions':
+      return <CheckOptionsDialog ui={ui} onClose={close} />;
+    case 'errorCheck':
+      return <ErrorCheckDialog ui={ui} onClose={close} onEvaluate={() => ui.openDialog('evaluate')} />;
+    case 'calcOptions':
+      return <CalcOptionsDialog ui={ui} onClose={close} />;
     case 'series':
       return <SeriesDialog ui={ui} onClose={close} />;
     case 'gotoSpecial':

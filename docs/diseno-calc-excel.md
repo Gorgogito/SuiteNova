@@ -159,3 +159,17 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Estilos de celda: `cellstyles.ts` (36 estilos); Dar formato como tabla reutiliza el diálogo de crear tabla.
 - Cinta: Copiar formato en Portapapeles; Orientación (icono) en Alineación; Dar formato como tabla y Estilos de celda en Estilos; Series, Hacia arriba, A la izquierda y Justificar en Rellenar; Ir a especial en Buscar.
 - Verificado: apps/suite 794 pruebas, calc-engine 311, xlsx-io 100; tipos limpios; e2e de Calc, uso diario, edición (7 comprobaciones nuevas con capturas), objetos, comentarios y protección en verde.
+
+### Fase 4 — Fórmulas (hecha, sin commit)
+
+- Motor: `Workbook.calc` (`CalcOptions`: modo, iteración, F1C1), modo manual con `stale`/`written`, iteración sobre los ciclos y las celdas que se refieren a sí mismas, `circularRefs`, `needsCalculation`; `evaluateAst`; módulos `evalsteps.ts` y `r1c1.ts`; `PrintOptions.origin`.
+- Excel medido: iteración (contador a 100, convergencia de dos celdas, tope de 10 iteraciones con `C1*2+1` → 1023, cambio máximo 1000 → una sola iteración), manual (la celda nueva se calcula, las demás esperan), ciclo sin iterar → 0, `Range.Errors` (reglas 1, 3, 4, 5 y 6) y `FormulaR1C1` en ambos sentidos.
+- xlsx: `calcPr calcMode iterate iterateCount iterateDelta refMode` (lectura y escritura).
+- Interfaz: `audit.ts` (flechas), `errcheck.ts` (reglas), `dlg-formulas.tsx` (opciones, evaluar, comprobación, inspección), `commands-formulas.ts`, `FunctionLibrary.tsx`, `argshelp.ts`, `refcolors.ts`; el editor pinta los colores con un espejo bajo el textarea transparente.
+- Verificado: apps/suite 808 pruebas, calc-engine 321, xlsx-io 102; tipos limpios; e2e de Calc, uso diario, edición, fórmulas (10 comprobaciones con capturas), objetos, comentarios y protección en verde.
+
+### Fase 4 — cierre de diferencias (sin commit)
+
+- Flechas: `arrowSegs` y `followArrow` (doble clic), nombres definidos y `tref` en `precedentsOf`. Evaluar: `evalStepInto`. Cálculo: `recalcSheet`. F1C1: cuadro de nombres y `goTo`. Bibliotecas: todas las funciones del registro.
+- Errores: `ErrorTag.tsx` (etiqueta), `CheckOptionsDialog`, `Sheet.audit` con `audit-io.ts` (`cellWatches`, `ignoredErrors`). Excel 16 abre el archivo de prueba y aplica modo manual, iteración, F1C1, 2 inspecciones y 2 errores omitidos.
+- Verificado: apps/suite 809 pruebas, calc-engine 322, xlsx-io 103; e2e de Calc, uso diario, edición, fórmulas (14 comprobaciones), objetos, comentarios y protección en verde.

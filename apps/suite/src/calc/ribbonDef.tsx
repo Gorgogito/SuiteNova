@@ -8,6 +8,7 @@ import type { ColorRef } from '@suitenova/theme-core';
 import { CELL_STYLES } from './cellstyles';
 import { TABLE_STYLE_NAMES } from '@suitenova/calc-engine';
 import { FONT_NAMES, FONT_SIZES, formatLabel, numberFormats, type CalcUI } from './commands';
+import { FunctionLibrary } from './FunctionLibrary';
 import { chartFormatRibbon } from '../chart/commands';
 import { chartEntries, contextualTabs, developerTab, insertGroups, pageTab, reviewTab, type ContextFlags } from './ribbonObjects';
 
@@ -539,6 +540,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
               { kind: 'command', command: 'calc.min' },
             ],
           },
+          { kind: 'custom', id: 'fnLibrary', label: 'Biblioteca de funciones', keytip: 'L', render: () => <FunctionLibrary ui={ui} /> },
         ],
       },
       {
@@ -554,13 +556,25 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
         id: 'audit',
         label: 'Auditoría de fórmulas',
         icon: 'fx',
-        items: [{ kind: 'button', command: 'calc.showFormulas', size: 'large', keytip: 'S' }],
+        items: [
+          { kind: 'button', command: 'calc.tracePrecedents', size: 'small', keytip: 'TP' },
+          { kind: 'button', command: 'calc.traceDependents', size: 'small', keytip: 'TD' },
+          { kind: 'button', command: 'calc.removeArrows', size: 'small', keytip: 'QF' },
+          { kind: 'button', command: 'calc.showFormulas', size: 'small', keytip: 'S' },
+          { kind: 'dropdown', id: 'errorMenu', label: 'Comprobación de errores', icon: 'check', size: 'small', keytip: 'K', entries: ['calc.errorCheck', 'calc.traceError', 'calc.errorCheckBackground', 'calc.errorOptions'].map((c) => ({ kind: 'command' as const, command: c })) },
+          { kind: 'button', command: 'calc.evaluate', size: 'small', keytip: 'EF' },
+          { kind: 'button', command: 'calc.watchWindow', size: 'small', keytip: 'VI' },
+        ],
       },
       {
         id: 'calculation',
         label: 'Cálculo',
         icon: 'calculator',
-        items: [{ kind: 'button', command: 'calc.recalc', size: 'large', keytip: 'C' }],
+        items: [
+          { kind: 'button', command: 'calc.recalc', size: 'large', keytip: 'C' },
+          { kind: 'button', command: 'calc.calcSheet', size: 'small', keytip: 'H' },
+          { kind: 'dropdown', id: 'calcOptionsMenu', label: 'Opciones de cálculo', icon: 'calculator', size: 'large', keytip: 'O', entries: ['calc.calcAuto', 'calc.calcManual', 'calc.calcOptions'].map((c) => ({ kind: 'command' as const, command: c })) },
+        ],
       },
     ],
   };

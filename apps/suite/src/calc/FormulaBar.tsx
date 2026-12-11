@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CalcDoc } from './doc';
 import { ENTRY_PENDING } from './doc-objects';
+import { REF_COLORS, refTokens } from './refcolors';
 
 export function FormulaBar({ doc }: { doc: CalcDoc }) {
   useSyncExternalStore(doc.subscribe, doc.getVersion);
@@ -14,6 +15,9 @@ export function FormulaBar({ doc }: { doc: CalcDoc }) {
   const plain = doc.edit ? doc.edit.text : doc.editText(doc.activeSheetId, doc.sel.active.row, doc.sel.active.col);
   // a formula entered with Ctrl+Shift+Enter shows its braces while it is not being edited
   const text = !doc.edit && plain.startsWith('=') && doc.isLegacyArray(doc.activeSheetId, doc.sel.active.row, doc.sel.active.col) ? `{${plain}}` : plain;
+
+  const tokens = doc.r1c1 || !doc.edit ? [] : refTokens(text);
+  const mirrorRef = useRef<HTMLDivElement>(null);
 
   // keep the bar's caret in step with the editor when typing happens in the cell
   useEffect(() => {
@@ -68,8 +72,26 @@ export function FormulaBar({ doc }: { doc: CalcDoc }) {
           ƒx
         </button>
       </div>
+      <div className="calc-fbar__wrap">
+        {tokens.length > 0 && (
+          <div ref={mirrorRef} aria-hidden="true" className={`calc-fbar__mirror ${expanded ? 'is-expanded' : ''}`}>
+            {(() => {
+              const parts: React.ReactNode[] = [];
+              let at = 0;
+              for (const tk of tokens) {
+                if (tk.start > at) parts.push(text.slice(at, tk.start));
+                parts.push(<span key={tk.start} style={{ color: REF_COLORS[tk.index % REF_COLORS.length] }}>{text.slice(tk.start, tk.end)}</span>);
+                at = tk.end;
+              }
+              parts.push(text.slice(at));
+              return parts;
+            })()}
+          </div>
+        )}
       <textarea
         ref={inputRef}
+        style={tokens.length ? { position: 'relative', zIndex: 1, color: 'transparent', caretColor: 'var(--colorNeutralForeground1)', background: 'transparent' } : undefined}
+        onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop; }}
         className={`calc-fbar__input ${expanded ? 'is-expanded' : ''}`}
         rows={1}
         spellCheck={false}
@@ -100,6 +122,7 @@ export function FormulaBar({ doc }: { doc: CalcDoc }) {
           }
         }}
       />
+      </div>
       <button type="button" className="calc-fbar__expand" title={expanded ? t('Contraer barra de fórmulas') : t('Expandir barra de fórmulas')} aria-label={expanded ? t('Contraer barra de fórmulas') : t('Expandir barra de fórmulas')} onClick={() => setExpanded((v) => !v)}>
         {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>

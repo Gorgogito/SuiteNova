@@ -1,4 +1,6 @@
 import type { DocTheme } from '@suitenova/theme-core';
+import { checkCell, CHECK_KINDS, type CheckKind } from './errcheck';
+import { errorPrecedents, traceArrows, type Arrow, type TraceRoot } from './audit';
 import { findSpecial, type SpecialOptions } from './gotospecial';
 import type { HtmlGrid } from './htmlclip';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
@@ -31,6 +33,8 @@ import {
   keyCol,
   keyRow,
   localizeFormula,
+  printR1C1,
+  r1c1ToA1,
   mapNode,
   normRect,
   parseA1,
@@ -244,6 +248,133 @@ export class CalcDoc {
   notice: string | null = null;
   /** Format Painter: the styles of the copied block, waiting for the next selection (sticky = until Esc). */
   painter: { styles: number[][]; sticky: boolean } | null = null;
+  /** Green triangles in the corner of the cells that break a rule (File > Options > Formulas > Error checking). */
+  errorChecking = true;
+  checkRules = new Set<CheckKind>(CHECK_KINDS);
+  /** Errors the user chose to ignore (kept in the sheets, so the file keeps them): `sheet:row:col:kind`. */
+  get ignoredChecks(): Set<string> {
+    const out = new Set<string>();
+    for (const s of this.wb.sheets) for (const k of s.audit?.ignored ?? []) out.add(`${s.id}:${k}`);
+    return out;
+  }
+
+  resetIgnored(): void {
+    for (const s of this.wb.sheets) s.audit?.ignored.clear();
+    this.dirty = true;
+    this.touch();
+  }
+
+  ignoreCheck(sheetId: number, row: number, col: number, kind: string): void {
+    const s = this.wb.sheets.find((x) => x.id === sheetId);
+    if (!s) return;
+    (s.audit ??= { ignored: new Set(), watches: new Set() }).ignored.add(`${row}:${col}:${kind}`);
+    this.dirty = true;
+    this.touch();
+  }
+  private checkMemo: { version: number; sheetId: number; map: Map<number, CheckKind | null> } | null = null;
+
+  /** The rule a cell breaks, for the green triangle (null when it breaks none or the check is off). */
+  checkOf(row: number, col: number): CheckKind | null {
+    if (!this.errorChecking) return null;
+    let m = this.checkMemo;
+    if (!m || m.version !== this.version || m.sheetId !== this.activeSheetId) {
+      m = { version: this.version, sheetId: this.activeSheetId, map: new Map() };
+      this.checkMemo = m;
+    }
+    const k = cellKey(row, col);
+    if (m.map.has(k)) return m.map.get(k)!;
+    let kind = checkCell(this.wb, this.sheet, row, col, this.checkRules);
+    if (kind && this.sheet.audit?.ignored.has(`${row}:${col}:${kind}`)) kind = null;
+    m.map.set(k, kind);
+    return kind;
+  }
+
+  /** Watch window: cells followed from any sheet. */
+  get watches(): { sheetId: number; row: number; col: number }[] {
+    return this.wb.sheets.flatMap((s) => [...(s.audit?.watches ?? [])].map((k) => ({ sheetId: s.id, row: Number(k.split(':')[0]), col: Number(k.split(':')[1]) })));
+  }
+  watchOpen = false;
+
+  addWatch(): void {
+    const a = this.sel.active;
+    if (this.watches.some((w) => w.sheetId === this.activeSheetId && w.row === a.row && w.col === a.col)) return;
+    (this.sheet.audit ??= { ignored: new Set(), watches: new Set() }).watches.add(`${a.row}:${a.col}`);
+    this.watchOpen = true;
+    this.dirty = true;
+    this.touch();
+  }
+
+  removeWatch(i: number): void {
+    const w = this.watches[i];
+    if (w) this.wb.sheets.find((x) => x.id === w.sheetId)?.audit?.watches.delete(`${w.row}:${w.col}`);
+    this.dirty = true;
+    this.touch();
+  }
+
+  /** Cells whose auditing arrows are shown (Formulas > Trace Precedents / Dependents). */
+  traceRoots: TraceRoot[] = [];
+  /** Where the arrows were painted (screen pixels), to follow one with a double click. */
+  arrowSegs: { x1: number; y1: number; x2: number; y2: number; go: { sheetId: number; row: number; col: number } }[] = [];
+
+  /** Double click on an arrow: go to the cell it comes from (a precedent) or reaches (a dependent). */
+  followArrow(x: number, y: number): boolean {
+    for (const s of this.arrowSegs) {
+      const dx = s.x2 - s.x1;
+      const dy = s.y2 - s.y1;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - s.x1) * dx + (y - s.y1) * dy) / len2));
+      if (Math.hypot(x - (s.x1 + t * dx), y - (s.y1 + t * dy)) > 5) continue;
+      this.activateSheet(s.go.sheetId);
+      this.selectCell(s.go.row, s.go.col);
+      return true;
+    }
+    return false;
+  }
+  private arrowCache: { version: number; sheetId: number; roots: TraceRoot[]; arrows: Arrow[] } | null = null;
+
+  /** The arrows to paint on the active sheet. */
+  get arrows(): Arrow[] {
+    if (!this.traceRoots.length) return [];
+    const c = this.arrowCache;
+    if (c && c.version === this.version && c.roots === this.traceRoots) return c.arrows;
+    const arrows = traceArrows(this.wb, this.traceRoots);
+    this.arrowCache = { version: this.version, sheetId: this.activeSheetId, roots: this.traceRoots, arrows };
+    return arrows;
+  }
+
+  /** One more level of precedents (or dependents) of the active cell. Returns a message when there is nothing to trace. */
+  trace(kind: 'prec' | 'dep'): string | null {
+    const a = this.sel.active;
+    const me = { sheetId: this.activeSheetId, row: a.row, col: a.col };
+    const found = this.traceRoots.find((r) => r.sheetId === me.sheetId && r.row === me.row && r.col === me.col);
+    const root: TraceRoot = found ? { ...found } : { ...me, prec: 0, dep: 0 };
+    root[kind] += 1;
+    const next = [...this.traceRoots.filter((r) => r !== found), root];
+    const before = traceArrows(this.wb, this.traceRoots).length;
+    const after = traceArrows(this.wb, next).length;
+    if (after === before) return kind === 'prec' ? (this.sheet.cells.get(cellKey(a.row, a.col))?.formula ? 'Esta celda no tiene más precedentes.' : 'La celda activa no contiene una fórmula con referencias.') : 'Esta celda no tiene más dependientes.';
+    this.traceRoots = next;
+    this.touch();
+    return null;
+  }
+
+  /** Arrows to the cells that make the active cell an error. */
+  traceError(): string | null {
+    const a = this.sel.active;
+    const me = { sheetId: this.activeSheetId, row: a.row, col: a.col };
+    const sources = errorPrecedents(this.wb, me);
+    const v = this.sheet.cells.get(cellKey(a.row, a.col))?.value;
+    if (!(typeof v === 'object' && v !== null && 'code' in (v as object))) return 'La celda activa no contiene un error.';
+    this.traceRoots = [...this.traceRoots, { ...me, prec: 1, dep: 0 }, ...sources.map((s) => ({ ...s, prec: 1, dep: 0 }))];
+    this.touch();
+    return null;
+  }
+
+  removeArrows(): void {
+    if (!this.traceRoots.length) return;
+    this.traceRoots = [];
+    this.touch();
+  }
   /** The table whose filter menu is open (the sheet's own filter when null). */
   filterTable: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -427,12 +558,44 @@ export class CalcDoc {
     this.touch();
   }
 
+  /** Writes `NAME(` at the caret (starting a formula when nothing is being edited): what the Function Library menus and the dialog do. */
+  insertFunction(local: string): void {
+    const text = `${local}(`;
+    if (this.edit) {
+      const e = this.edit;
+      const isF = e.text.startsWith('=');
+      const caret = e.caret ?? e.text.length;
+      const base = isF ? e.text : `=${e.text}`;
+      const at = caret + (isF ? 0 : 1);
+      this.setEditText(base.slice(0, at) + text + base.slice(at), at + text.length);
+    } else this.beginEdit({ text: `=${text}`, mode: 'edit' });
+  }
+
   // ---------------------------------------------------------------------------------- display text
+  /** Reference style R1C1 (F1C1 in Spanish) instead of A1. */
+  get r1c1(): boolean {
+    return !!this.wb.calc.r1c1;
+  }
+
+  private get refLetter(): string {
+    return this.locale === 'es' ? 'F' : 'R';
+  }
+
+  /** Stored formula (canonical, A1) as it is shown: localised and, in R1C1 style, relative to its cell. */
+  formulaText(canonical: string, row: number, col: number): string {
+    return localizeFormula(canonical, this.locale, this.r1c1 ? { row, col, letter: this.refLetter } : undefined);
+  }
+
+  /** Typed formula text (no "=") in the display style → A1 style, ready for the locale conversion. */
+  toA1Text(text: string, row: number, col: number): string {
+    return this.r1c1 ? r1c1ToA1(text, row, col, this.refLetter) : text;
+  }
+
   display(sheetId: number, row: number, col: number, numFmt?: string): { text: string; color?: string; value: Scalar; style: Style } {
     const c = this.wb.getCell(sheetId, row, col);
     const style = this.wb.styles.get(c?.style ?? 0);
     const value = c?.value ?? null;
-    if (this.showFormulas && c?.formula) return { text: `=${localizeFormula(c.formula.text, this.locale)}`, value, style };
+    if (this.showFormulas && c?.formula) return { text: `=${this.formulaText(c.formula.text, row, col)}`, value, style };
     const f = formatValue(value, numFmt ?? style.numFmt, this.locale);
     // General shows as many digits as the column has room for
     if (typeof value === 'number' && !(numFmt ?? style.numFmt) && f.text.length > 4) {
@@ -460,7 +623,7 @@ export class CalcDoc {
     // every cell of a legacy array formula shows the formula of the range
     if (c?.spillOf !== undefined && this.isLegacyArray(sheetId, row, col)) c = this.wb.getCell(sheetId, keyRow(c.spillOf), keyCol(c.spillOf));
     if (!c) return '';
-    if (c.formula) return `=${localizeFormula(c.formula.text, this.locale)}`;
+    if (c.formula) return `=${this.formulaText(c.formula.text, row, col)}`;
     const v = c.value;
     if (typeof v === 'number') {
       const fmt = this.wb.styles.get(c.style).numFmt;
@@ -737,8 +900,8 @@ export class CalcDoc {
   }
 
   /** Convert what the user typed into the canonical text stored by the engine. */
-  private canonicalInput(text: string): { kind: 'formula'; text: string } | { kind: 'value'; value: Scalar; numFmt?: string } {
-    if (text.startsWith('=') && text.length > 1) return { kind: 'formula', text: canonicalFormula(text.slice(1), this.locale) };
+  private canonicalInput(text: string, row: number, col: number): { kind: 'formula'; text: string } | { kind: 'value'; value: Scalar; numFmt?: string } {
+    if (text.startsWith('=') && text.length > 1) return { kind: 'formula', text: canonicalFormula(this.toA1Text(text.slice(1), row, col), this.locale) };
     const p = parseInput(text, { decimalComma: this.decimalComma, dateOrder: this.locale === 'es' ? 'dmy' : 'mdy' });
     return { kind: 'value', value: p.value, numFmt: p.numFmt };
   }
@@ -775,7 +938,7 @@ export class CalcDoc {
 
   private writeTyped(sheetId: number, row: number, col: number, text: string, array = false): Patch {
     if (text === '') return this.wb.setInput(sheetId, row, col, '');
-    const c = this.canonicalInput(text);
+    const c = this.canonicalInput(text, row, col);
     if (c.kind === 'formula') return array ? this.wb.setArrayInput(sheetId, row, col, `=${c.text}`) : this.wb.setInput(sheetId, row, col, `=${c.text}`);
     // typed text that looks like a number must not be reinterpreted by the engine's own parser
     const old = this.wb.getCell(sheetId, row, col);
@@ -804,7 +967,7 @@ export class CalcDoc {
       if (e.text === '') value = null;
       else {
         try {
-          const c = this.canonicalInput(e.text);
+          const c = this.canonicalInput(e.text, e.row, e.col);
           if (c.kind === 'value') value = c.value;
         } catch {
           value = undefined;
@@ -2607,13 +2770,23 @@ export class CalcDoc {
         if (a.row === rect.r1 && a.col === rect.c1 && b.row === rect.r2 && b.col === rect.c2) return def.name;
       }
     }
+    if (this.r1c1) {
+      const abs = (r: number, c: number) => printR1C1({ row: r, col: c, absRow: true, absCol: true }, { row: 0, col: 0, letter: this.refLetter });
+      if (rect.r1 === rect.r2 && rect.c1 === rect.c2) return abs(this.sel.active.row, this.sel.active.col);
+      return `${abs(rect.r1, rect.c1)}:${abs(rect.r2, rect.c2)}`;
+    }
     if (rect.r1 === rect.r2 && rect.c1 === rect.c2) return formatA1(this.sel.active.row, this.sel.active.col);
     return formatRect(rect);
   }
 
   /** Go to an address, range or defined name typed in the Name Box. */
   goTo(text: string): boolean {
-    const t = text.trim();
+    let t = text.trim();
+    // in R1C1 style the box takes R2C3 (or R2C3:R4C5)
+    if (this.r1c1 && /^[A-Za-z]+\d*[A-Za-z]*\d*(:[A-Za-z0-9]+)?$/.test(t) && !this.wb.definedName(t, this.activeSheetId)) {
+      const conv = r1c1ToA1(t, this.sel.active.row, this.sel.active.col, this.refLetter);
+      if (!conv.includes('#')) t = conv;
+    }
     const nameAst = this.wb.definedName(t, this.activeSheetId);
     if (nameAst && (nameAst.t === 'ref' || nameAst.t === 'range')) {
       const sheet = nameAst.sheet ? this.wb.sheetByName(nameAst.sheet) : this.sheet;

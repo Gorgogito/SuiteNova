@@ -1,5 +1,5 @@
 import type { ThemeMode } from '@suitenova/core-ui';
-import { CFEvaluator, MAX_COLS, MAX_ROWS, colToName, hasActiveFilter, normRect, rectContains, type CFResult, type Rect, type Style } from '@suitenova/calc-engine';
+import { CFEvaluator, cellKey, MAX_COLS, MAX_ROWS, colToName, hasActiveFilter, normRect, rectContains, type CFResult, type Rect, type Style } from '@suitenova/calc-engine';
 import { t } from '@suitenova/core-ui';
 import { Axis } from './axis';
 import type { CalcDoc } from './doc';
@@ -521,6 +521,7 @@ export function drawGrid(o: DrawOptions): void {
   const { ctx, layout: l, viewport: v, palette: p, doc, dpr } = o;
   const sheet = doc.sheet;
   ctx.save();
+  doc.arrowSegs = [];
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, v.width, v.height);
   ctx.fillStyle = p.bg;
@@ -912,6 +913,24 @@ function drawPane(o: DrawOptions, g: PaneGeometry, mergeOf: Map<number, Rect>, m
     drawCommentMarker(ctx, px(c.col + 1), py(c.row), z, c.resolved ? '#8a8a8a' : '#7a3fc4');
   }
 
+  // green triangle: the cell breaks an error-checking rule
+  if (doc.errorChecking) {
+    ctx.fillStyle = '#1e9e3a';
+    for (let r = g.r1; r <= g.r2; r++) {
+      for (let c = g.c1; c <= g.c2; c++) {
+        if (!sheet.cells.has(cellKey(r, c)) || !doc.checkOf(r, c)) continue;
+        const x = px(c);
+        const y = py(r);
+        ctx.beginPath();
+        ctx.moveTo(x + 1, y + 1);
+        ctx.lineTo(x + 1 + 6 * z, y + 1);
+        ctx.lineTo(x + 1, y + 1 + 6 * z);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
   // values that break their validation rule
   if (doc.x.circleInvalid) {
     for (const cell of invalidCached(doc)) {
@@ -990,6 +1009,8 @@ function drawOverlays(o: DrawOptions, g: PaneGeometry, px: (c: number) => number
     ctx.fillStyle = h.color + '22';
     ctx.fillRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2);
   }
+
+  drawTraceArrows(o, rectOf, visible);
 
   // selection
   const sel = doc.sel;
@@ -1087,7 +1108,7 @@ function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
         ctx.fillRect(x, l.headerH - 2, w, 2);
         if (wholeCol(c)) ctx.fillStyle = '#ffffff';
       } else ctx.fillStyle = p.headerText;
-      ctx.fillText(colToName(c), x + w / 2, l.headerH / 2 + 1);
+      ctx.fillText(doc.r1c1 ? String(c + 1) : colToName(c), x + w / 2, l.headerH / 2 + 1);
       ctx.strokeStyle = p.headerBorder;
       ctx.beginPath();
       ctx.moveTo(Math.round(x + w) - 0.5, 0);
@@ -1142,5 +1163,76 @@ function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
   ctx.lineTo(l.headerW - 12 * l.zoom, l.headerH - 4);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+}
+
+/** Auditing arrows: a dot on the source, a line and a head on the formula. Red when an error travels along it; dashed to another sheet. */
+function drawTraceArrows(o: DrawOptions, rectOf: (r: Rect) => { x: number; y: number; w: number; h: number }, visible: (r: Rect) => boolean): void {
+  const { ctx, doc } = o;
+  const arrows = doc.arrows;
+  if (!arrows.length) return;
+  const here = doc.activeSheetId;
+  const mid = (rc: { x: number; y: number; w: number; h: number }) => ({ x: rc.x + rc.w / 2, y: rc.y + rc.h / 2 });
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  for (const a of arrows) {
+    const colour = a.error ? '#c42b1c' : '#1f4fbf';
+    const toRect: Rect = { r1: a.to.row, c1: a.to.col, r2: a.to.row, c2: a.to.col };
+    const fromHere = a.from.sheetId === here;
+    const toHere = a.to.sheetId === here;
+    if (!fromHere && !toHere) continue;
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.setLineDash([]);
+    let p0: { x: number; y: number };
+    let p1: { x: number; y: number };
+    if (fromHere && toHere) {
+      const src = a.from.rect;
+      if ((src.r1 !== src.r2 || src.c1 !== src.c2) && visible(src)) {
+        const rr = rectOf(src);
+        ctx.strokeRect(rr.x + 1, rr.y + 1, rr.w - 2, rr.h - 2);
+      }
+      p0 = mid(rectOf({ r1: src.r1, c1: src.c1, r2: src.r1, c2: src.c1 }));
+      p1 = mid(rectOf(toRect));
+    } else if (toHere) {
+      // the source is on another sheet: a small sheet mark to the left of the cell, joined by a dashed line
+      const rc = rectOf(toRect);
+      p1 = mid(rc);
+      p0 = { x: rc.x - 26, y: rc.y + rc.h / 2 - 14 };
+      ctx.strokeStyle = '#222';
+      ctx.fillStyle = '#222';
+      ctx.strokeRect(p0.x - 6, p0.y - 5, 12, 10);
+      ctx.fillRect(p0.x - 6, p0.y - 5, 12, 3);
+      ctx.setLineDash([4, 3]);
+    } else {
+      const rc = rectOf({ r1: a.from.rect.r1, c1: a.from.rect.c1, r2: a.from.rect.r1, c2: a.from.rect.c1 });
+      p0 = mid(rc);
+      p1 = { x: rc.x + rc.w + 26, y: rc.y + rc.h / 2 + 14 };
+      ctx.strokeStyle = '#222';
+      ctx.fillStyle = '#222';
+      ctx.setLineDash([4, 3]);
+    }
+    const go = a.kind === 'prec' ? { sheetId: a.from.sheetId, row: a.from.rect.r1, col: a.from.rect.c1 } : { sheetId: a.to.sheetId, row: a.to.row, col: a.to.col };
+    doc.arrowSegs.push({ x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y, go });
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const end = { x: p1.x - (dx / len) * 6, y: p1.y - (dy / len) * 6 };
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+    const ang = Math.atan2(dy, dx);
+    ctx.beginPath();
+    ctx.moveTo(end.x + Math.cos(ang) * 6, end.y + Math.sin(ang) * 6);
+    ctx.lineTo(end.x + Math.cos(ang + 2.6) * 7, end.y + Math.sin(ang + 2.6) * 7);
+    ctx.lineTo(end.x + Math.cos(ang - 2.6) * 7, end.y + Math.sin(ang - 2.6) * 7);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }

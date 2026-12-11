@@ -3,7 +3,7 @@ import { svgFromUri } from '@suitenova/icon-core';
 import { uriBytes } from '../icons/raster';
 import { useImageSources } from '../images/useSources';
 import { ReadAloudBar } from '../voice/ReadAloudBar';
-import { Workbook, filterCounts, formatRect, parseA1, type Scalar } from '@suitenova/calc-engine';
+import { Workbook, filterCounts, formatA1, formatRect, parseA1, type Scalar } from '@suitenova/calc-engine';
 import { readXlsx, writeXlsx } from '@suitenova/xlsx-io';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { helpTab, zoomCommands } from '../common';
@@ -31,6 +31,7 @@ import './messages-cf2';
 import './messages-filter2';
 import './messages-stat';
 import './messages-edit';
+import './messages-formulas';
 import './messages-shape';
 import '../wordart/messages';
 import '../math/messages';
@@ -39,6 +40,7 @@ import { SheetTabs } from './SheetTabs';
 import { ListMenu } from './ObjectLayer';
 import { PivotPane } from './dlg-pivot';
 import { CommentsPanel } from './CommentsPanel';
+import { WatchPanel } from './dlg-formulas';
 import { imageSize, pickImage, readImageFile } from './imagePick';
 import './calc.css';
 import './calc-objects.css';
@@ -120,6 +122,8 @@ function Status({ doc }: { doc: CalcDoc }) {
     <>
       {doc.recording && <RecordingStatus name={doc.recording.name} paused={doc.recording.paused} onPause={() => doc.pauseRecording()} onStop={() => doc.stopRecording()} />}
       <span>{doc.notice ?? (doc.edit ? (doc.edit.mode === 'edit' ? t('Modificar') : t('Introducir')) : counts ? t('{shown} de {total} registros encontrados', counts) : t('Listo'))}</span>
+      {doc.wb.needsCalculation && <span>{t('Calcular')}</span>}
+      {doc.wb.circularRefs.length > 0 && !doc.wb.calc.iterate && <span>{t('Circular')}: {formatA1(doc.wb.circularRefs[0]!.row, doc.wb.circularRefs[0]!.col)}</span>}
       {stats && (
         <>
           {stats.numeric > 0 && <span>{t('Promedio')}: {fmt(stats.avg)}</span>}
@@ -345,8 +349,13 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
   // global events from child widgets
   useEffect(() => {
     const openFn = () => setDialog('function');
+    const openKind = (e: Event) => setDialog((e as CustomEvent<DialogKind>).detail);
     window.addEventListener('nova:insert-function', openFn);
-    return () => window.removeEventListener('nova:insert-function', openFn);
+    window.addEventListener('nova:calc-dialog', openKind);
+    return () => {
+      window.removeEventListener('nova:insert-function', openFn);
+      window.removeEventListener('nova:calc-dialog', openKind);
+    };
   }, []);
 
   // warn about unsaved changes when the window is closed
@@ -443,6 +452,7 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
           </div>
           {doc.x.pivotPane && <PivotPane ui={ui} onDialog={(kind, arg) => ui.openDialog(kind, arg)} />}
           {doc.x.commentsPane && <CommentsPanel ui={ui} />}
+          {doc.watchOpen && <WatchPanel ui={ui} />}
         </div>
         <SheetTabs doc={doc} />
       </div>
