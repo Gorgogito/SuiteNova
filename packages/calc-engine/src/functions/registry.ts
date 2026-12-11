@@ -11,6 +11,8 @@ export interface EvalHost {
   cellValue(sheetId: number, row: number, col: number): Scalar;
   /** Is the row hidden (by the user, or only by a filter when `filteredOnly`)? */
   rowHidden(sheetId: number, row: number, filteredOnly?: boolean): boolean;
+  /** Does the cell hold a SUBTOTAL or AGGREGATE formula? Those are left out of other subtotals. */
+  isSubtotal(sheetId: number, row: number, col: number): boolean;
   /** Raw cell map of a sheet (key = row * MAX_COLS + col) for tight loops. */
   cellsOf(sheetId: number): ReadonlyMap<number, { value: Scalar }> | undefined;
   /** Shrink a (possibly whole-column/row) range to the used area of its sheet. */

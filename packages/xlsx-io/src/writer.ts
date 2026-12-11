@@ -1,3 +1,5 @@
+import { cellKey, levelOf, maxLevel, outlineGroups } from '@suitenova/calc-engine';
+import { dataTableFormula, scenariosXml } from './whatif-io';
 import { auditXml } from './audit-io';
 import {
   BUILTIN_FORMATS,
@@ -244,7 +246,10 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
   const keys = [...sheet.cells.keys()].sort((a, b) => a - b);
   const rows: string[] = [];
   // rows that only carry a height or hidden flag still need a <row> element
-  const layoutRows = new Set<number>([...sheet.rowHeights.keys(), ...sheet.hiddenRows, ...sheet.filterHidden]);
+  const layoutRows = new Set<number>([...sheet.rowHeights.keys(), ...sheet.hiddenRows, ...sheet.filterHidden, ...(sheet.outline?.rows.keys() ?? [])]);
+  const collapsedRows = new Set(outlineGroups(sheet, 'row').filter((g) => g.collapsed && g.summary >= 0).map((g) => g.summary));
+  const collapsedCols = new Set(outlineGroups(sheet, 'col').filter((g) => g.collapsed && g.summary >= 0).map((g) => g.summary));
+  const dataTableAt = new Map<number, NonNullable<Sheet['dataTables']>[number]>((sheet.dataTables ?? []).map((d) => [cellKey(d.ref.r1, d.ref.c1), d]));
   const byRow = new Map<number, string[]>();
   let maxR = 0;
   let maxC = 0;
@@ -293,6 +298,8 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
       } else {
         cells.push(`<c r="${ref}"${sAttr}${t}><f>${text}</f>${vXml}</c>`);
       }
+    } else if (dataTableAt.has(k)) {
+      cells.push(`<c r="${ref}"${sAttr}${t}>${dataTableFormula(dataTableAt.get(k)!)}${vXml}</c>`);
     } else if (vXml || s) {
       cells.push(`<c r="${ref}"${sAttr}${t}>${vXml}</c>`);
     }
@@ -301,20 +308,21 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
   for (const r of [...byRow.keys()].sort((a, b) => a - b)) {
     const h = sheet.rowHeights.get(r);
     const hidden = sheet.hiddenRows.has(r) || sheet.filterHidden.has(r);
-    rows.push(`<row r="${r + 1}"${h ? ` ht="${pxToPt(h)}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}>${byRow.get(r)!.join('')}</row>`);
+    const lvl = levelOf(sheet, 'row', r);
+    rows.push(`<row r="${r + 1}"${h ? ` ht="${pxToPt(h)}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${collapsedRows.has(r) ? ' collapsed="1"' : ''}>${byRow.get(r)!.join('')}</row>`);
   }
 
   // column widths, grouping equal neighbours
   const cols: string[] = [];
-  const colKeys = new Set<number>([...sheet.colWidths.keys(), ...sheet.hiddenCols]);
+  const colKeys = new Set<number>([...sheet.colWidths.keys(), ...sheet.hiddenCols, ...(sheet.outline?.cols.keys() ?? []), ...collapsedCols]);
   const sorted = [...colKeys].sort((a, b) => a - b);
   for (let i = 0; i < sorted.length; ) {
     const c0 = sorted[i]!;
     const w = sheet.colWidths.get(c0);
     const hid = sheet.hiddenCols.has(c0);
     let j = i;
-    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j]! + 1 && sheet.colWidths.get(sorted[j + 1]!) === w && sheet.hiddenCols.has(sorted[j + 1]!) === hid) j++;
-    cols.push(`<col min="${c0 + 1}" max="${sorted[j]! + 1}" width="${w !== undefined ? colWidthFromPx(w) : 8.43}"${w !== undefined ? ' customWidth="1"' : ''}${hid ? ' hidden="1"' : ''}/>`);
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j]! + 1 && sheet.colWidths.get(sorted[j + 1]!) === w && sheet.hiddenCols.has(sorted[j + 1]!) === hid && levelOf(sheet, 'col', sorted[j + 1]!) === levelOf(sheet, 'col', c0) && collapsedCols.has(sorted[j + 1]!) === collapsedCols.has(c0)) j++;
+    cols.push(`<col min="${c0 + 1}" max="${sorted[j]! + 1}" width="${w !== undefined ? colWidthFromPx(w) : 8.43}"${w !== undefined ? ' customWidth="1"' : ''}${hid ? ' hidden="1"' : ''}${levelOf(sheet, 'col', c0) ? ` outlineLevel="${levelOf(sheet, 'col', c0)}"` : ''}${collapsedCols.has(c0) ? ' collapsed="1"' : ''}/>`);
     i = j + 1;
   }
 
@@ -333,19 +341,21 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
   const merges = sheet.merges.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${formatRect(m)}"/>`).join('')}</mergeCells>` : '';
   const dim = keys.length ? `<dimension ref="A1:${formatA1(maxR, Math.min(maxC, MAX_COLS - 1))}"/>` : '<dimension ref="A1"/>';
   const page = pageXml(sheet);
+  const outlinePr = sheet.outline && (!sheet.outline.summaryBelow || !sheet.outline.summaryRight) ? `<outlinePr${sheet.outline.summaryBelow ? '' : ' summaryBelow="0"'}${sheet.outline.summaryRight ? '' : ' summaryRight="0"'}/>` : '';
   const sparkExt = sparklinesExtXml(sheet);
   const ext = sparkExt + cfExtXml(sheet.condFormats) + parts.extra;
 
   return (
     XML_HEAD +
     `<worksheet xmlns="${NS_MAIN}" xmlns:r="${NS_REL}">` +
-    (sheet.tabColor || page.sheetPr ? `<sheetPr>${sheet.tabColor ? `<tabColor rgb="${hex(sheet.tabColor)}"/>` : ''}${page.sheetPr}</sheetPr>` : '') +
+    (sheet.tabColor || page.sheetPr || outlinePr ? `<sheetPr>${sheet.tabColor ? `<tabColor rgb="${hex(sheet.tabColor)}"/>` : ''}${outlinePr}${page.sheetPr}</sheetPr>` : '') +
     dim +
     `<sheetViews><sheetView${sheet.showGrid ? '' : ' showGridLines="0"'} workbookViewId="0">${pane}</sheetView></sheetViews>` +
-    '<sheetFormatPr defaultRowHeight="15"/>' +
+    `<sheetFormatPr defaultRowHeight="15"${maxLevel(sheet, 'row') ? ` outlineLevelRow="${maxLevel(sheet, 'row')}"` : ''}${maxLevel(sheet, 'col') ? ` outlineLevelCol="${maxLevel(sheet, 'col')}"` : ''}/>` +
     (cols.length ? `<cols>${cols.join('')}</cols>` : '') +
     `<sheetData>${rows.join('')}</sheetData>` +
     sheetProtectionXml(sheet.protection) +
+    scenariosXml(sheet) +
     autoFilter +
     merges +
     condFormats +

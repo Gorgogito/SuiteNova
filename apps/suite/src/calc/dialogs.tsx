@@ -26,6 +26,9 @@ import { PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDial
 import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
 import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
+import { SplitDialog } from './dlg-split';
+import { ConsolidateDialog, DataTableDialog, ForecastDialog, GoalSeekDialog, ScenarioDialog } from './dlg-whatif';
+import { AdvancedFilterDialog, GroupAxisDialog, SubtotalDialog } from './dlg-outline';
 import { CalcOptionsDialog, CheckOptionsDialog, ErrorCheckDialog, EvaluateDialog } from './dlg-formulas';
 import { SlicerDialog, SparklineDialog, TableCreateDialog, TableResizeDialog } from './dlg-table';
 import { VERSION } from '../version';
@@ -574,6 +577,28 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <FindDialog ui={ui} replace={false} onClose={close} />;
     case 'replace':
       return <FindDialog ui={ui} replace onClose={close} />;
+    case 'textToColumns':
+      return <SplitDialog ui={ui} mode="columns" onClose={close} />;
+    case 'importText':
+      return <SplitDialog ui={ui} mode="import" onClose={close} />;
+    case 'dataTable':
+      return <DataTableDialog ui={ui} onClose={close} />;
+    case 'scenarios':
+      return <ScenarioDialog ui={ui} onClose={close} />;
+    case 'goalSeek':
+      return <GoalSeekDialog ui={ui} onClose={close} />;
+    case 'consolidate':
+      return <ConsolidateDialog ui={ui} onClose={close} />;
+    case 'forecast':
+      return <ForecastDialog ui={ui} onClose={close} />;
+    case 'subtotal':
+      return <SubtotalDialog ui={ui} onClose={close} />;
+    case 'advancedFilter':
+      return <AdvancedFilterDialog ui={ui} onClose={close} />;
+    case 'group':
+      return <GroupAxisDialog ui={ui} group onClose={close} />;
+    case 'ungroup':
+      return <GroupAxisDialog ui={ui} group={false} onClose={close} />;
     case 'evaluate':
       return <EvaluateDialog ui={ui} onClose={close} />;
     case 'errorOptions':

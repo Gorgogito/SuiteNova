@@ -1,4 +1,6 @@
+import { newOutline } from '@suitenova/calc-engine';
 import { parseAudit } from './audit-io';
+import { parseDataTable, parseScenarios } from './whatif-io';
 import { parseSheetProtection, parseWorkbookProtection } from './protect-io';
 import {
   BUILTIN_FORMATS,
@@ -214,7 +216,14 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
     for (let c = min; c <= max; c++) {
       if (width !== undefined) sheet.colWidths.set(c, colWidthToPx(Number(width)));
       if (hidden) sheet.hiddenCols.add(c);
+      const lvl = Number(attr(col, 'outlineLevel') ?? 0) | 0;
+      if (lvl > 0) (sheet.outline ??= newOutline()).cols.set(c, Math.min(lvl, 7));
     }
+  }
+  if (ws.sheetPr?.outlinePr !== undefined) {
+    const o = (sheet.outline ??= newOutline());
+    if (attr(ws.sheetPr.outlinePr, 'summaryBelow') === '0') o.summaryBelow = false;
+    if (attr(ws.sheetPr.outlinePr, 'summaryRight') === '0') o.summaryRight = false;
   }
 
   const shared = new Map<string, SharedFormula>();
@@ -227,6 +236,8 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
     const ht = attr(row, 'ht');
     if (ht !== undefined && (attr(row, 'customHeight') === '1' || attr(row, 'customHeight') === 'true')) sheet.rowHeights.set(rowIdx, ptToPx(Number(ht)));
     if (attr(row, 'hidden') === '1' || attr(row, 'hidden') === 'true') sheet.hiddenRows.add(rowIdx);
+    const rowLvl = Number(attr(row, 'outlineLevel') ?? 0) | 0;
+    if (rowLvl > 0) (sheet.outline ??= newOutline()).rows.set(rowIdx, Math.min(rowLvl, 7));
 
     let colIdx = -1;
     for (const c of asArray(row.c)) {
@@ -281,7 +292,10 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
         const ftype = attr(f, 't');
         const text = stripXlfn(textOf(f));
         try {
-          if (ftype === 'shared') {
+          if (ftype === 'dataTable') {
+            const rect = parseRef(attr(f, 'ref') ?? '');
+            if (rect) (sheet.dataTables ??= []).push(parseDataTable(f, rect));
+          } else if (ftype === 'shared') {
             const si = attr(f, 'si') ?? '';
             if (text !== '') {
               shared.set(si, { row: r, col, ast: parseFormula(text) });
@@ -333,6 +347,11 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
   for (const mc of asArray(ws.mergeCells?.mergeCell)) {
     const rect = parseRef(attr(mc, 'ref') ?? '');
     if (rect) sheet.merges.push(rect);
+  }
+
+  if (ws.scenarios !== undefined) {
+    const sc = parseScenarios(ws.scenarios);
+    if (sc.length) sheet.scenarios = sc;
   }
 
   if (ws.conditionalFormatting !== undefined) {

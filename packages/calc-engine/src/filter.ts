@@ -1,3 +1,4 @@
+import { applyAdvancedFilter } from './advfilter';
 import { normRect, type Rect } from './addr';
 import { compareScalars, textToNumber } from './coerce';
 import { formatValue } from './format';
@@ -189,6 +190,7 @@ export function applyAutoFilter(wb: Workbook, sheet: Sheet): void {
     const cache = new Map<number, ColStats>();
     for (let row = r.r1 + 1; row <= r.r2; row++) if (!rowPasses(wb, sheet, af, row, cache)) sheet.filterHidden.add(row);
   }
+  if (sheet.advanced) applyAdvancedFilter(sheet, sheet.advanced);
 }
 
 export const hasActiveFilter = (af: AutoFilter | undefined): boolean => !!af && Object.keys(af.columns).length > 0;

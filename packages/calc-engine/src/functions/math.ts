@@ -199,7 +199,7 @@ rawFn('SUBTOTAL', 2, 255, (args, ctx) => {
     for (let r = c.r1; r <= c.r2; r++) {
       if (ctx.host.rowHidden(a.sheetId, r, filteredOnly)) continue;
       const line: Scalar[] = [];
-      for (let col = c.c1; col <= c.c2; col++) line.push(ctx.host.cellValue(a.sheetId, r, col));
+      for (let col = c.c1; col <= c.c2; col++) line.push(ctx.host.isSubtotal(a.sheetId, r, col) ? null : ctx.host.cellValue(a.sheetId, r, col));
       rows.push(line);
     }
     return rows.length ? arr(rows) : arr([[null]]);

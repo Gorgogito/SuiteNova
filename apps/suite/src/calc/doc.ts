@@ -56,7 +56,22 @@ import {
   type Scalar,
   type Sheet,
   type Style,
+  type AdvancedFilter,
+  type DataTableDef,
+  type Scenario,
+  type OutlineGroup,
+  advancedCopy,
+  advancedMatches,
+  clearOutline,
+  groupLines,
+  newOutline,
+  outlineGroups,
+  showLevels,
+  toggleGroup,
+  ungroupLines,
 } from '@suitenova/calc-engine';
+import { planSubtotals, type SubtotalOptions } from './subtotal';
+import { consolidateByLabels, consolidateByPosition, flashFill, goalSeek, type ConsolidateFn } from './whatif';
 import { parseRef, standaloneChart, type ChartClip } from '@suitenova/chart-core';
 import { chartData } from './chartOption';
 import { applyPreset, presetById } from '../chart/presets';
@@ -558,6 +573,29 @@ export class CalcDoc {
     this.touch();
   }
 
+  /** Writes typed pieces (Text to Columns, text import) from a cell on, as one step of undo. */
+  writeGrid(row: number, col: number, grid: { value: Scalar; numFmt?: string }[][], label: string): void {
+    const id = this.activeSheetId;
+    this.run(label, () =>
+      this.wb.transact(() => {
+        grid.forEach((line, i) => {
+          line.forEach((v, j) => {
+            const r = row + i;
+            const c = col + j;
+            if (r >= MAX_ROWS || c >= MAX_COLS) return;
+            if (v.value === null) {
+              this.wb.setInput(id, r, c, '');
+              return;
+            }
+            let style = this.wb.getCell(id, r, c)?.style ?? 0;
+            if (v.numFmt && !this.wb.styles.get(style).numFmt) style = this.wb.styles.derive(style, { numFmt: v.numFmt });
+            this.wb.setCell(id, r, c, { value: v.value, style });
+          });
+        });
+      }),
+    );
+  }
+
   /** Writes `NAME(` at the caret (starting a formula when nothing is being edited): what the Function Library menus and the dialog do. */
   insertFunction(local: string): void {
     const text = `${local}(`;
@@ -790,6 +828,8 @@ export class CalcDoc {
     const before = { sheetId: this.activeSheetId, sel: cloneSel(this.sel) };
     const result = fn();
     const list: Patch[] = result === undefined ? [] : result.length > 0 && Array.isArray(result[0]) ? (result as Patch[]) : [result as Patch];
+    // the results of the data tables follow the cells they depend on (one step of undo with the change)
+    if (list.some((p) => p.length > 0) && this.wb.calc.mode === 'auto' && this.wb.sheets.some((x) => x.dataTables?.length)) list.push(this.wb.refreshDataTables());
     const patches = list.filter((p) => p.length > 0);
     if (!patches.length) return;
     this.undoStack.push({ label, patches, viewBefore: before, viewAfter: { sheetId: this.activeSheetId, sel: cloneSel(this.sel) } });
@@ -2175,6 +2215,511 @@ export class CalcDoc {
       return patches;
     });
     return removed;
+  }
+
+  // ---------------------------------------------------------------------------------------------- outline and subtotals
+  /** What the selection says about grouping: whole rows, whole columns, or unclear (Excel then asks). */
+  get outlineAxis(): 'row' | 'col' | null {
+    const r = this.activeRange;
+    if (r.c1 === 0 && r.c2 === MAX_COLS - 1) return 'row';
+    if (r.r1 === 0 && r.r2 === MAX_ROWS - 1) return 'col';
+    return null;
+  }
+
+  groupLines(axis: 'row' | 'col'): void {
+    this.commitIfEditing();
+    if (!this.prot.allowed(axis === 'row' ? 'formatRows' : 'formatColumns')) return;
+    const r = this.activeRange;
+    const [a, b] = axis === 'row' ? [r.r1, r.r2] : [r.c1, r.c2];
+    let ok = true;
+    this.run('Agrupar', () => this.wb.editLayout(this.activeSheetId, (sh) => void (ok = groupLines(sh, axis, a, b))));
+    if (!ok) this.setNotice(t('Un esquema admite como máximo 8 niveles.'));
+  }
+
+  ungroupLines(axis: 'row' | 'col'): void {
+    this.commitIfEditing();
+    if (!this.prot.allowed(axis === 'row' ? 'formatRows' : 'formatColumns')) return;
+    const r = this.activeRange;
+    const [a, b] = axis === 'row' ? [r.r1, r.r2] : [r.c1, r.c2];
+    this.run('Desagrupar', () => this.wb.editLayout(this.activeSheetId, (sh) => ungroupLines(sh, axis, a, b)));
+  }
+
+  /** Data > Clear Outline: every level of the sheet goes, the lines that were hidden by a collapsed group are shown. */
+  clearOutlineAll(): void {
+    if (!this.sheet.outline) return;
+    this.run('Borrar esquema', () =>
+      this.wb.editLayout(this.activeSheetId, (sh) => {
+        clearOutline(sh, 'row');
+        clearOutline(sh, 'col');
+      }),
+    );
+  }
+
+  showOutlineLevel(axis: 'row' | 'col', n: number): void {
+    this.run('Mostrar nivel', () => this.wb.editLayout(this.activeSheetId, (sh) => showLevels(sh, axis, n)));
+  }
+
+  toggleOutline(axis: 'row' | 'col', g: OutlineGroup): void {
+    this.run(g.collapsed ? 'Expandir grupo' : 'Contraer grupo', () => this.wb.editLayout(this.activeSheetId, (sh) => toggleGroup(sh, axis, g)));
+  }
+
+  /** Expand or collapse every group at the cursor (Show Detail / Hide Detail). */
+  showDetail(show: boolean): void {
+    const r = this.activeRange;
+    const rowG = outlineGroups(this.sheet, 'row').filter((g) => g.collapsed === show && g.from <= r.r2 && g.to >= r.r1);
+    const row = this.sel.active.row;
+    const pick = rowG.filter((g) => g.summary === row || (g.from <= row && g.to >= row)).sort((a, b) => b.level - a.level)[0];
+    if (pick) this.toggleOutline('row', pick);
+    else {
+      const col = this.sel.active.col;
+      const cg = outlineGroups(this.sheet, 'col').filter((g) => g.collapsed === show && (g.summary === col || (g.from <= col && g.to >= col))).sort((a, b) => b.level - a.level)[0];
+      if (cg) this.toggleOutline('col', cg);
+    }
+  }
+
+  /** The rows of a region that already are subtotals (a SUBTOTAL formula in any cell). */
+  subtotalRowsIn(r: Rect): number[] {
+    const id = this.activeSheetId;
+    const rows: number[] = [];
+    for (let row = r.r1 + 1; row <= r.r2; row++) {
+      for (let col = r.c1; col <= r.c2; col++) {
+        const f = this.wb.getCell(id, row, col)?.formula?.text;
+        if (f && /^=?\s*SUBTOTAL\(/i.test(f)) {
+          rows.push(row);
+          break;
+        }
+      }
+    }
+    return rows;
+  }
+
+  /** Data > Subtotal. The first row of the region is the header and the rows must be sorted by the grouping column. */
+  applySubtotals(rect: Rect, o: SubtotalOptions & { replace: boolean }): string | null {
+    this.commitIfEditing();
+    const r0 = normRect(rect);
+    if (!this.prot.canEdit([r0])) return t('La hoja está protegida.');
+    if (r0.r2 - r0.r1 < 1) return t('Necesitas una fila de encabezado y al menos una fila de datos.');
+    const id = this.activeSheetId;
+    let error: string | null = null;
+    this.run('Subtotal', () =>
+      this.wb.transact(() => {
+        let r = r0;
+        if (o.replace) {
+          const old = this.subtotalRowsIn(r).sort((a, b) => b - a);
+          for (const row of old) this.wb.shiftStructure(id, 'row', row, -1);
+          r = { ...r, r2: r.r2 - old.length };
+        }
+        const existing = new Set(this.subtotalRowsIn(r));
+        const dataRows: number[] = [];
+        for (let row = r.r1 + 1; row <= r.r2; row++) dataRows.push(row);
+        const groups = dataRows.map((row) => this.wb.getValue(id, row, r.c1 + o.groupCol) as Scalar);
+        const plan = planSubtotals(groups, dataRows.map((row) => existing.has(row)), o, t);
+        // new rows go in from the bottom up so the rows above keep their numbers
+        const inserts = new Map<number, number>();
+        let seen = 0;
+        for (const e of plan) {
+          if (e.kind === 'data') seen++;
+          else inserts.set(seen, (inserts.get(seen) ?? 0) + 1);
+        }
+        for (const at of [...inserts.keys()].sort((a, b) => b - a)) this.wb.shiftStructure(id, 'row', r.r1 + 1 + at, inserts.get(at)!);
+        const lastRow = r.r1 + plan.length;
+        const levels = new Map<number, number>();
+        plan.forEach((e, k) => {
+          const row = r.r1 + 1 + k;
+          if (e.kind === 'data') {
+            levels.set(row, 2);
+            return;
+          }
+          levels.set(row, e.kind === 'sub' ? 1 : 0);
+          this.wb.setInput(id, row, r.c1 + o.groupCol, e.label);
+          for (const c of o.totalCols) {
+            const col = r.c1 + c;
+            const range = formatRect({ r1: r.r1 + 1 + e.from, c1: col, r2: r.r1 + 1 + e.to, c2: col });
+            this.wb.setInput(id, row, col, `=SUBTOTAL(${o.fn},${range})`);
+          }
+          this.wb.formatRange(id, { r1: row, r2: row, c1: r.c1, c2: r.c2 }, { bold: true });
+        });
+        this.wb.editLayout(id, (sh) => {
+          const out = (sh.outline ??= newOutline());
+          out.summaryBelow = o.below;
+          for (let row = r.r1 + 1; row <= lastRow; row++) {
+            const lv = levels.get(row) ?? 0;
+            if (lv > 0) out.rows.set(row, lv);
+            else out.rows.delete(row);
+            sh.hiddenRows.delete(row);
+          }
+        });
+        this.selectRange({ ...r, r2: lastRow });
+      }),
+    );
+    return error;
+  }
+
+  /** Data > Subtotal > Remove All. */
+  removeSubtotals(rect: Rect): number {
+    this.commitIfEditing();
+    const r = normRect(rect);
+    const rows = this.subtotalRowsIn(r).sort((a, b) => b - a);
+    if (!rows.length || !this.prot.canEdit([r])) return 0;
+    const id = this.activeSheetId;
+    this.run('Quitar subtotales', () =>
+      this.wb.transact(() => {
+        for (const row of rows) this.wb.shiftStructure(id, 'row', row, -1);
+        this.wb.editLayout(id, (sh) => {
+          for (let row = r.r1; row <= r.r2; row++) {
+            sh.outline?.rows.delete(row);
+            sh.hiddenRows.delete(row);
+          }
+        });
+      }),
+    );
+    return rows.length;
+  }
+
+  /** Data > Advanced Filter. `copyTo` is the top-left cell of the destination, or null to filter in place. */
+  applyAdvancedFilter(f: AdvancedFilter, copyTo: { row: number; col: number } | null): string | null {
+    this.commitIfEditing();
+    const id = this.activeSheetId;
+    if (!copyTo) {
+      if (!this.prot.allowed('autoFilter')) return t('La hoja está protegida.');
+      let shown = 0;
+      this.run('Filtro avanzado', () =>
+        this.wb.editLayout(id, (sh) => {
+          sh.advanced = f;
+          sh.filterHidden = new Set();
+          applyAutoFilter(this.wb, sh);
+          shown = advancedMatches(sh, f).length;
+        }),
+      );
+      this.setNotice(t('{n} registros de {total}', { n: shown, total: normRect(f.list).r2 - normRect(f.list).r1 }));
+      return null;
+    }
+    const grid = advancedCopy(this.wb, this.sheet, f, null);
+    const dest = { r1: copyTo.row, c1: copyTo.col, r2: copyTo.row + grid.length - 1, c2: copyTo.col + (grid[0]?.length ?? 1) - 1 };
+    if (!this.prot.canEdit([dest])) return t('La hoja está protegida.');
+    this.run('Filtro avanzado', () =>
+      this.wb.transact(() => {
+        grid.forEach((line, i) => line.forEach((v, j) => this.wb.setInput(id, copyTo.row + i, copyTo.col + j, v === null ? '' : typeof v === 'string' ? (v.startsWith('=') ? "'" + v : v) : String(v))));
+      }),
+    );
+    return null;
+  }
+
+  /** A reference typed by the user: `B2:C9`, `Hoja2!B2:C9` or `'Mis datos'!B2:C9`. */
+  resolveRange(text: string): { sheetId: number; rect: Rect } | null {
+    const m = /^(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?(.+)$/.exec(text.trim());
+    if (!m) return null;
+    const name = (m[1] ?? m[2])?.replace(/''/g, "'");
+    const sheet = name ? this.wb.sheets.find((x) => x.name.toLowerCase() === name.toLowerCase()) : this.sheet;
+    if (!sheet) return null;
+    const [a, b] = m[3]!.replace(/\$/g, '').toUpperCase().split(':');
+    const p = a ? parseA1(a) : null;
+    const q = b ? parseA1(b) : p;
+    if (!p || !q) return null;
+    return { sheetId: sheet.id, rect: normRect({ r1: p.row, c1: p.col, r2: q.row, c2: q.col }) };
+  }
+
+  /** Data > Flash Fill (Ctrl+E): learns the pattern from the filled cells of the column and fills the empty ones below. */
+  flashFill(): string | null {
+    this.commitIfEditing();
+    const id = this.activeSheetId;
+    const col = this.sel.active.col;
+    const at = this.sel.active.row;
+    if (col === 0) return t('Relleno rápido necesita datos en las columnas a la izquierda.');
+    const text = (r: number, c: number): string => {
+      const v = this.wb.getValue(id, r, c);
+      return v === null || v === undefined ? '' : this.display(id, r, c).text;
+    };
+    // the columns on the left that carry data on the cursor row (up to 6, contiguous)
+    const srcCols: number[] = [];
+    for (let c = col - 1; c >= 0 && srcCols.length < 6; c--) {
+      let any = false;
+      for (let r = Math.max(0, at - 3); r <= at + 3 && !any; r++) if (text(r, c) !== '') any = true;
+      if (!any) break;
+      srcCols.unshift(c);
+    }
+    if (!srcCols.length) return t('Relleno rápido necesita datos en las columnas a la izquierda.');
+    const rowText = (r: number) => srcCols.map((c) => text(r, c));
+    const hasSrc = (r: number) => rowText(r).some((x) => x !== '');
+    // region: up from the cursor while the column has examples, down while the sources have data
+    let top = at;
+    while (top > 0 && (text(top - 1, col) !== '' || (hasSrc(top - 1) && top - 1 >= at - 1))) top--;
+    let bottom = at;
+    while (hasSrc(bottom + 1)) bottom++;
+    const examples: { row: string[]; out: string }[] = [];
+    const targets: number[] = [];
+    for (let r = top; r <= bottom; r++) {
+      if (!hasSrc(r)) continue;
+      if (text(r, col) !== '') examples.push({ row: rowText(r), out: text(r, col) });
+      else targets.push(r);
+    }
+    if (!examples.length) return t('Escribe primero un ejemplo del resultado en la columna.');
+    if (!targets.length) return t('No hay celdas vacías que rellenar.');
+    const out = flashFill(examples, targets.map((r) => rowText(r)));
+    if (out.every((x) => x === null)) return t('No se detectó ningún patrón.');
+    if (!this.prot.canEdit([{ r1: targets[0]!, r2: targets.at(-1)!, c1: col, c2: col }])) return t('La hoja está protegida.');
+    this.run('Relleno rápido', () =>
+      this.wb.transact(() => {
+        targets.forEach((r, i) => {
+          const v = out[i];
+          if (v !== null && v !== undefined) this.wb.setCell(id, r, col, { value: v, style: this.wb.getCell(id, r, col)?.style ?? 0 });
+        });
+      }),
+    );
+    return null;
+  }
+
+  /** Data > What-If > Goal Seek. Nothing is changed unless a solution is found (or `apply` is false: only report). */
+  goalSeek(setCell: string, goal: number, changeCell: string, apply = true): { ok: boolean; message: string; x?: number; fx?: number } {
+    this.commitIfEditing();
+    const s = this.resolveRange(setCell);
+    const c = this.resolveRange(changeCell);
+    if (!s || s.rect.r1 !== s.rect.r2 || s.rect.c1 !== s.rect.c2) return { ok: false, message: t('La celda que se define debe ser una sola celda.') };
+    if (!c || c.rect.r1 !== c.rect.r2 || c.rect.c1 !== c.rect.c2) return { ok: false, message: t('La celda que cambia debe ser una sola celda.') };
+    if (s.sheetId !== c.sheetId) return { ok: false, message: t('Las dos celdas deben estar en la misma hoja.') };
+    const id = s.sheetId;
+    if (!this.wb.getCell(id, s.rect.r1, s.rect.c1)?.formula) return { ok: false, message: t('La celda que se define debe contener una fórmula.') };
+    const start = this.wb.getCell(id, c.rect.r1, c.rect.c1);
+    if (start?.formula) return { ok: false, message: t('La celda que cambia debe contener un valor, no una fórmula.') };
+    const x0 = typeof start?.value === 'number' ? start.value : 0;
+    const undo: Patch[] = [];
+    const f = (x: number): number | null => {
+      undo.push(this.wb.setInput(id, c.rect.r1, c.rect.c1, String(x)));
+      const v = this.wb.getValue(id, s.rect.r1, s.rect.c1);
+      return typeof v === 'number' ? v : null;
+    };
+    const res = goalSeek(f, goal, x0);
+    for (const p of undo.reverse()) this.wb.applyPatch(p, true);
+    if (!res.found) return { ok: false, message: t('Buscar objetivo no encontró una solución.'), x: res.x, fx: res.fx };
+    if (apply) {
+      if (!this.prot.canEdit([c.rect])) return { ok: false, message: t('La hoja está protegida.') };
+      this.run('Buscar objetivo', () => this.wb.setInput(id, c.rect.r1, c.rect.c1, String(res.x)));
+    }
+    return { ok: true, message: t('Buscar objetivo encontró una solución.'), x: res.x, fx: res.fx };
+  }
+
+  /** Data > Consolidate. The result goes in a destination cell of the active sheet (values, not links). */
+  consolidate(sources: string[], fn: ConsolidateFn, byLabels: { top: boolean; left: boolean } | null, dest: string): string | null {
+    this.commitIfEditing();
+    const at = parseA1(dest.trim().toUpperCase());
+    if (!at) return t('El destino debe ser una celda, por ejemplo B2.');
+    const mats: Scalar[][][] = [];
+    for (const text of sources) {
+      const r = this.resolveRange(text);
+      if (!r) return t('La referencia «{ref}» no es válida.', { ref: text });
+      const m: Scalar[][] = [];
+      for (let row = r.rect.r1; row <= r.rect.r2; row++) m.push(Array.from({ length: r.rect.c2 - r.rect.c1 + 1 }, (_x, j) => (this.wb.getValue(r.sheetId, row, r.rect.c1 + j) ?? null) as Scalar));
+      mats.push(m);
+    }
+    if (!mats.length) return t('Agrega al menos una referencia.');
+    const out = byLabels && (byLabels.top || byLabels.left) ? consolidateByLabels(mats, fn, byLabels.top, byLabels.left) : consolidateByPosition(mats, fn);
+    const dr = { r1: at.row, c1: at.col, r2: at.row + out.length - 1, c2: at.col + Math.max(...out.map((l) => l.length)) - 1 };
+    if (!this.prot.canEdit([dr])) return t('La hoja está protegida.');
+    this.writeGrid(at.row, at.col, out.map((l) => l.map((v) => ({ value: v }))), 'Consolidar');
+    this.selectRange(dr);
+    return null;
+  }
+
+  /** Data > Forecast Sheet (linear): a new sheet with the history, the forecast and its confidence limits as formulas. */
+  forecastSheet(valuesRef: string, timesRef: string, periods: number, confidence: number): string | null {
+    this.commitIfEditing();
+    const v = this.resolveRange(valuesRef);
+    if (!v || v.rect.c1 !== v.rect.c2) return t('Los valores deben estar en una sola columna.');
+    const tm = timesRef.trim() ? this.resolveRange(timesRef) : null;
+    if (timesRef.trim() && (!tm || tm.rect.c1 !== tm.rect.c2 || tm.rect.r2 - tm.rect.r1 !== v.rect.r2 - v.rect.r1)) return t('La escala de tiempo debe ser una columna del mismo tamaño que los valores.');
+    if (!this.prot.structureOpen()) return MSG_BOOK;
+    const n = v.rect.r2 - v.rect.r1 + 1;
+    const ys: number[] = [];
+    const xs: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const y = this.wb.getValue(v.sheetId, v.rect.r1 + i, v.rect.c1);
+      const x = tm ? this.wb.getValue(tm.sheetId, tm.rect.r1 + i, tm.rect.c1) : i + 1;
+      if (typeof y !== 'number' || typeof x !== 'number') return t('Los valores y la escala de tiempo deben ser números o fechas.');
+      ys.push(y);
+      xs.push(x);
+    }
+    if (n < 3) return t('Hacen falta al menos 3 puntos.');
+    if (!Number.isInteger(periods) || periods < 1 || periods > 1000) return t('Los periodos a prever deben ser un entero de 1 a 1000.');
+    if (!(confidence > 0 && confidence < 1)) return t('El nivel de confianza debe estar entre 0 y 1.');
+    const diffs = xs.slice(1).map((x, i) => x - xs[i]!);
+    const step = [...diffs].sort((a, b) => a - b)[Math.floor(diffs.length / 2)]!;
+    if (!(step > 0)) return t('La escala de tiempo debe crecer.');
+    const qual = (sheetId: number) => {
+      const nm = this.wb.sheet(sheetId).name;
+      return /^[A-Za-z_][\w.]*$/.test(nm) ? nm : `'${nm.replace(/'/g, "''")}'`;
+    };
+    const yRef = `${qual(v.sheetId)}!${formatRect(v.rect)}`;
+    const xRef = tm ? `${qual(tm.sheetId)}!${formatRect(tm.rect)}` : null;
+    const sh = this.wb.addSheet();
+    const id = sh.id;
+    this.activeSheetId = id;
+    // when there is no time column the history is numbered 1..n on the new sheet itself
+    const total = n + periods;
+    const xs0 = xRef ?? `$A$2:$A$${n + 1}`;
+    this.run('Hoja de previsión', () =>
+      this.wb.transact(() => {
+        ['Tiempo', 'Valor histórico', 'Previsión', 'Límite de confianza inferior', 'Límite de confianza superior'].forEach((h, j) => this.wb.setInput(id, 0, j, t(h)));
+        for (let i = 0; i < total; i++) {
+          const row = i + 1;
+          const r1 = row + 1;
+          if (i < n) {
+            this.wb.setInput(id, row, 0, xRef ? `=${qual(tm!.sheetId)}!${formatA1(tm!.rect.r1 + i, tm!.rect.c1)}` : String(i + 1));
+            this.wb.setInput(id, row, 1, `=${qual(v.sheetId)}!${formatA1(v.rect.r1 + i, v.rect.c1)}`);
+          } else {
+            this.wb.setInput(id, row, 0, `=A${r1 - 1}+${step}`);
+          }
+          if (i >= n - 1) {
+            this.wb.setInput(id, row, 2, i === n - 1 ? `=B${r1}` : `=FORECAST.LINEAR(A${r1},${yRef},${xs0})`);
+            if (i >= n) {
+              const half = `T.INV.2T(${1 - confidence},${n - 2})*STEYX(${yRef},${xs0})*SQRT(1+1/${n}+(A${r1}-AVERAGE(${xs0}))^2/DEVSQ(${xs0}))`;
+              this.wb.setInput(id, row, 3, `=C${r1}-${half}`);
+              this.wb.setInput(id, row, 4, `=C${r1}+${half}`);
+            } else {
+              this.wb.setInput(id, row, 3, `=C${r1}`);
+              this.wb.setInput(id, row, 4, `=C${r1}`);
+            }
+          }
+        }
+        this.wb.formatRange(id, { r1: 0, r2: 0, c1: 0, c2: 4 }, { bold: true });
+      }),
+    );
+    this.wb.editLayout(id, (x) => [0, 1, 2, 3, 4].forEach((c) => x.colWidths.set(c, c === 0 ? 90 : 170)));
+    this.selectCell(0, 0);
+    this.dirty = true;
+    this.touch();
+    return null;
+  }
+
+  /** Data > What-If > Data Table. `block` includes the headers (the row of values above and the column on the left). */
+  createDataTable(block: Rect, rowInput: string, colInput: string): string | null {
+    this.commitIfEditing();
+    const b = normRect(block);
+    const id = this.activeSheetId;
+    if (b.r2 - b.r1 < 1 || b.c2 - b.c1 < 1) return t('Selecciona el bloque completo: los valores de entrada y las fórmulas, con sus encabezados.');
+    const cell = (text: string): { row: number; col: number } | null | undefined => {
+      if (!text.trim()) return undefined;
+      const r = this.resolveRange(text);
+      return r && r.sheetId === id && r.rect.r1 === r.rect.r2 && r.rect.c1 === r.rect.c2 ? { row: r.rect.r1, col: r.rect.c1 } : null;
+    };
+    const ri = cell(rowInput);
+    const ci = cell(colInput);
+    if (ri === null || ci === null) return t('Las celdas de entrada deben ser una sola celda de esta hoja.');
+    if (!ri && !ci) return t('Indica al menos una celda de entrada.');
+    const ref = { r1: b.r1 + 1, c1: b.c1 + 1, r2: b.r2, c2: b.c2 };
+    if (!this.prot.canEdit([ref])) return t('La hoja está protegida.');
+    const def: DataTableDef = ri && ci ? { ref, dt2D: true, dtr: true, rowInput: ri, colInput: ci } : ri ? { ref, dt2D: false, dtr: true, rowInput: ri } : { ref, dt2D: false, dtr: false, colInput: ci! };
+    this.run('Tabla de datos', () => [
+      this.wb.editLayout(id, (sh) => {
+        sh.dataTables = [...(sh.dataTables ?? []).filter((x) => !overlaps(x.ref, ref)), def];
+      }),
+      this.wb.refreshDataTables(),
+    ]);
+    this.selectRange(b);
+    return null;
+  }
+
+  /** F9: the data tables are recalculated even in manual mode. */
+  recalcDataTables(): void {
+    if (this.wb.sheets.some((x) => x.dataTables?.length)) this.run('Calcular tablas de datos', () => this.wb.refreshDataTables());
+  }
+
+  /** Remove the data tables that touch the selection (their results stay as values). */
+  removeDataTable(): void {
+    const r = this.activeRange;
+    if (!this.sheet.dataTables?.some((x) => overlaps(x.ref, r))) return;
+    this.run('Quitar tabla de datos', () => this.wb.editLayout(this.activeSheetId, (sh) => void (sh.dataTables = sh.dataTables?.filter((x) => !overlaps(x.ref, r)))));
+  }
+
+  // ---------------------------------------------------------------------------------------------------- scenarios
+  cellsOfListPublic(text: string): { row: number; col: number }[] | null {
+    return this.cellsOfList(text);
+  }
+
+  /** Cells of a list like `B1:B3,D2`. */
+  private cellsOfList(text: string): { row: number; col: number }[] | null {
+    const out: { row: number; col: number }[] = [];
+    for (const part of text.split(/[,;]/).map((x) => x.trim()).filter(Boolean)) {
+      const r = this.resolveRange(part);
+      if (!r || r.sheetId !== this.activeSheetId) return null;
+      for (let row = r.rect.r1; row <= r.rect.r2; row++) for (let col = r.rect.c1; col <= r.rect.c2; col++) out.push({ row, col });
+    }
+    return out;
+  }
+
+  addScenario(name: string, cellsText: string, comment: string, values?: string[]): string | null {
+    this.commitIfEditing();
+    const id = this.activeSheetId;
+    const nm = name.trim();
+    if (!nm) return t('Escribe un nombre para el escenario.');
+    if (this.sheet.scenarios?.some((x) => x.name.toLowerCase() === nm.toLowerCase())) return t('Ya existe un escenario con ese nombre.');
+    const cells = this.cellsOfList(cellsText);
+    if (!cells || !cells.length) return t('Indica las celdas cambiantes de esta hoja, por ejemplo B1:B3.');
+    if (cells.length > 32) return t('Un escenario admite hasta 32 celdas cambiantes.');
+    const sc: Scenario = { name: nm, comment: comment.trim(), cells: cells.map((c, i) => ({ ...c, value: values?.[i] ?? this.editText(id, c.row, c.col) })) };
+    this.run('Agregar escenario', () => this.wb.editLayout(id, (sh) => void (sh.scenarios = [...(sh.scenarios ?? []), sc])));
+    return null;
+  }
+
+  deleteScenario(index: number): void {
+    this.run('Eliminar escenario', () => this.wb.editLayout(this.activeSheetId, (sh) => void (sh.scenarios = (sh.scenarios ?? []).filter((_x, i) => i !== index))));
+  }
+
+  /** Put the values of a scenario in its changing cells. */
+  showScenario(index: number): string | null {
+    const sc = this.sheet.scenarios?.[index];
+    if (!sc) return null;
+    const id = this.activeSheetId;
+    if (!this.prot.canEdit(sc.cells.map((c) => ({ r1: c.row, c1: c.col, r2: c.row, c2: c.col })))) return t('La hoja está protegida.');
+    this.run('Mostrar escenario', () => sc.cells.map((c) => this.writeTyped(id, c.row, c.col, c.value)));
+    return null;
+  }
+
+  /** A new sheet with the changing cells and the result cells under each scenario (values, not formulas). */
+  scenarioSummary(resultsText: string): string | null {
+    const id = this.activeSheetId;
+    const list = this.sheet.scenarios ?? [];
+    if (!list.length) return t('No hay escenarios.');
+    const results = this.cellsOfList(resultsText);
+    if (!results || !results.length) return t('Indica las celdas de resultado de esta hoja, por ejemplo B5.');
+    const changing = [...new Map(list.flatMap((x) => x.cells).map((c) => [`${c.row},${c.col}`, c])).values()];
+    const address = (c: { row: number; col: number }) => formatA1(c.row, c.col);
+    // what each result is under each scenario: try the scenario, read, put everything back
+    const shown = (sc: Scenario | null): string[] => {
+      const undo: Patch[] = [];
+      if (sc) for (const c of sc.cells) undo.push(this.writeTyped(id, c.row, c.col, c.value));
+      const out = results.map((c) => this.display(id, c.row, c.col).text);
+      for (const p of undo.reverse()) this.wb.applyPatch(p, true);
+      return out;
+    };
+    const current = (c: { row: number; col: number }) => this.editText(id, c.row, c.col);
+    const cols = [null, ...list];
+    const summaryGrid: string[][] = [
+      ['', '', t('Valores actuales'), ...list.map((x) => x.name)],
+      [t('Celdas cambiantes:')],
+      ...changing.map((c) => ['', address(c), current(c), ...list.map((x) => x.cells.find((y) => y.row === c.row && y.col === c.col)?.value ?? current(c))]),
+      [t('Celdas de resultado:')],
+      ...results.map((c, i) => ['', address(c), ...cols.map((sc) => shown(sc)[i]!)]),
+    ];
+    if (!this.prot.structureOpen()) return MSG_BOOK;
+    const sh = this.wb.addSheet(t('Resumen del escenario'));
+    this.activeSheetId = sh.id;
+    this.run('Resumen del escenario', () =>
+      this.wb.transact(() => {
+        summaryGrid.forEach((line, i) => line.forEach((v, j) => v !== '' && this.wb.setInput(sh.id, i + 1, j + 1, v.startsWith('=') ? "'" + v : v)));
+      }),
+    );
+    this.selectCell(0, 0);
+    return null;
+  }
+
+  clearAdvancedFilter(): void {
+    if (!this.sheet.advanced) return;
+    this.run('Borrar filtro avanzado', () =>
+      this.wb.editLayout(this.activeSheetId, (sh) => {
+        sh.advanced = undefined;
+        applyAutoFilter(this.wb, sh);
+      }),
+    );
   }
 
   autoSum(fn: 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN'): void {

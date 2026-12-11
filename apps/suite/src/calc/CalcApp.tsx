@@ -32,6 +32,7 @@ import './messages-filter2';
 import './messages-stat';
 import './messages-edit';
 import './messages-formulas';
+import './messages-data';
 import './messages-shape';
 import '../wordart/messages';
 import '../math/messages';

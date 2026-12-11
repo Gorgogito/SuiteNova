@@ -957,6 +957,25 @@ Diferencias que quedan:
 - Colores de referencias: no se pueden arrastrar los rectángulos de color para cambiar la referencia.
 - Las bibliotecas no separan «Ingeniería», «Cubo» ni «Compatibilidad»: sus funciones están en «Más funciones».
 
+### Datos de Calc (tercera ronda, fase 5)
+
+Hecho: **Texto en columnas** e **Importar texto** (delimitados o ancho fijo, calificador, separadores consecutivos, tipo por columna, codificación UTF-8/Windows/UTF-16, fila inicial; contrastado con `Range.TextToColumns`), **Esquema** (agrupar y desagrupar filas y columnas con hasta 8 niveles, botones de nivel y +/− en el margen, mostrar y ocultar detalle, resumen arriba/abajo/izquierda/derecha, borrar esquema; guardado como `outlineLevel`, `collapsed` y `outlinePr`), **Subtotal** (todas las funciones, resumen arriba o abajo, reemplazar o no, Quitar todos; medido con `Range.Subtotal`; `SUBTOTAL` ya ignora otros subtotales como Excel), **Filtro avanzado** (en el sitio o copiando, solo únicos; medido con `Range.AdvancedFilter`), **Relleno rápido** (Ctrl+E), **Consolidar** (por posición o por rótulos), **Buscar objetivo** (tolerancia 0,001 como Excel), **Hoja de previsión** lineal, **Tabla de datos** (una o dos variables; Excel 16 la abre como `=TABLA(...)`) y **Administrador de escenarios** (guardado como `scenarios`; Excel 16 los lee).
+
+Diferencias que quedan:
+
+- Texto en columnas: el ancho fijo se escribe como posiciones de corte (por ejemplo «5,7»); no hay regla visual con líneas que se arrastran. No hay opción de separador decimal/de miles por columna.
+- Importar texto no usa una conexión: copia los datos una vez (no hay «Actualizar»).
+- Subtotal: sin salto de página entre grupos. Con «Reemplazar subtotales actuales» desactivado se conservan los subtotales anteriores, pero los niveles del esquema pueden no coincidir con los que da Excel en subtotales anidados.
+- Esquema: no hay agrupación automática (Autoesquema); el margen del esquema no sigue los paneles inmovilizados.
+- Filtro avanzado: el filtro «en el sitio» se pierde al guardar (las filas ocultas se conservan como ocultas, pero Excel ya no sabe que eran un filtro avanzado); no se admiten criterios calculados con fórmulas.
+- Relleno rápido: aprende un patrón por columna a partir de palabras, iniciales, mayúsculas, el resto del texto y posiciones fijas de números; no reconoce fechas ni combinaciones raras, y no se activa solo al escribir (se usa Ctrl+E o el botón). Con un solo ejemplo para «la segunda palabra», como Excel, toma todo el resto del texto.
+- Consolidar copia valores (no crea vínculos con los datos de origen) y no admite referencias a otros libros.
+- Buscar objetivo reporta si no hay solución y no cambia nada; Excel deja el último valor probado.
+- Hoja de previsión: solo previsión lineal con intervalo de confianza (fórmulas `FORECAST.LINEAR`, `STEYX`); sin suavizado exponencial (ETS), sin estacionalidad ni gráfico automático. La hoja nueva no se deshace con Deshacer (solo su contenido).
+- Tabla de datos: se recalcula con cada cambio del libro en modo automático (y con F9 en manual); no en el modo «automático excepto tablas». Las celdas de entrada deben estar en la misma hoja.
+- Escenarios: el resumen es una hoja de valores (no una tabla dinámica) y no hay combinación de escenarios de otros libros ni protección por escenario.
+- No se hacen (acordado): Power Query, modelo de datos, tipos de datos vinculados, Solver propio de Excel.
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

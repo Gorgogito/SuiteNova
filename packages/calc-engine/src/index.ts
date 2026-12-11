@@ -95,3 +95,6 @@ export { ERROR_KINDS, TREND_TYPES, errorAmounts, fitTrend, fmtCoeff, trendName, 
 export { REL_PERIODS, inPeriod, periodRange, type RelPeriod } from './reldate';
 export { boxStats, histogramBins, scottWidth, waterfallSteps, type BoxStats, type HistogramBin, type HistogramOptions, type WaterfallStep } from '@suitenova/chart-core';
 export * from './shape-group';
+export { computeDataTable, type CellRef, type DataTableDef, type Scenario } from './datatable';
+export { advancedCopy, advancedMatches, applyAdvancedFilter, type AdvancedFilter } from './advfilter';
+export { clearOutline, group as groupLines, groups as outlineGroups, levelOf, maxLevel, newOutline, showLevels, toggleGroup, ungroup as ungroupLines, type Axis as OutlineAxis, type OutlineData, type OutlineGroup } from './outline';

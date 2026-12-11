@@ -13,7 +13,7 @@ import { CellEditor } from './CellEditor';
 import { ChartLayer } from './ChartLayer';
 import { NoteLayer, ObjectLayer, ValidationHint } from './ObjectLayer';
 import { activeListValidation, dropdownButtonRect } from './render-objects';
-import { buildLayout, colX, drawGrid, filterButtonRect, hitTest, rowY, screenX, screenY, type Layout, type Palette, type Viewport } from './render';
+import { buildLayout, colX, drawGrid, filterButtonRect, hitTest, outlineHit, rowY, screenX, screenY, type Layout, type Palette, type Viewport } from './render';
 
 export interface GridViewProps {
   doc: CalcDoc;
@@ -256,6 +256,13 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     const { x, y } = relPoint(e);
     if (onScrollbar(x, y)) return;
     pointer.current = { x, y };
+    const og = outlineHit(doc, layout, viewport, x, y);
+    if (og) {
+      if (og.kind === 'group') doc.toggleOutline(og.axis, og.group);
+      else doc.showOutlineLevel(og.axis, og.level);
+      e.preventDefault();
+      return;
+    }
     const hit = hitTest(layout, viewport, x, y, fillHandlePos());
     wantVisible.current = false;
 

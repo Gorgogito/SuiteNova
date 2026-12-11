@@ -584,7 +584,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
     label: 'Datos',
     keytip: 'D',
     groups: [
-      { id: 'getData', label: 'Obtener datos', icon: 'picture', items: [{ kind: 'button', command: 'calc.dataFromPicture', size: 'large', keytip: 'DI' }] },
+      { id: 'getData', label: 'Obtener datos', icon: 'picture', items: [{ kind: 'button', command: 'calc.dataFromPicture', size: 'large', keytip: 'DI' }, { kind: 'button', command: 'calc.importText', size: 'large', keytip: 'DT' }] },
       {
         id: 'sort',
         label: 'Ordenar',
@@ -603,6 +603,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
           { kind: 'button', command: 'calc.filter', size: 'large', keytip: 'F' },
           { kind: 'button', command: 'calc.filterClear', size: 'small', keytip: 'C' },
           { kind: 'button', command: 'calc.filterReapply', size: 'small', keytip: 'V' },
+          { kind: 'button', command: 'calc.advancedFilter', size: 'small', keytip: 'N' },
         ],
       },
       {
@@ -610,6 +611,9 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
         label: 'Herramientas de datos',
         icon: 'listFilter',
         items: [
+          { kind: 'button', command: 'calc.textToColumns', size: 'large', keytip: 'E' },
+          { kind: 'button', command: 'calc.flashFill', size: 'large', keytip: 'Q' },
+          { kind: 'button', command: 'calc.consolidate', size: 'large', keytip: 'K' },
           { kind: 'button', command: 'calc.removeDup', size: 'large', keytip: 'R' },
           {
             kind: 'dropdown',
@@ -621,6 +625,36 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
             keytip: 'V',
             entries: [{ kind: 'command', command: 'calc.validation' }, { kind: 'command', command: 'calc.circleInvalid' }, { kind: 'command', command: 'calc.validation.clear' }],
           },
+        ],
+      },
+      {
+        id: 'outline',
+        label: 'Esquema',
+        icon: 'listFilter',
+        items: [
+          { kind: 'button', command: 'calc.group', size: 'large', keytip: 'J' },
+          { kind: 'button', command: 'calc.ungroup', size: 'large', keytip: 'Y' },
+          { kind: 'button', command: 'calc.subtotal', size: 'large', keytip: 'B' },
+          { kind: 'button', command: 'calc.showDetail', size: 'small', keytip: 'M' },
+          { kind: 'button', command: 'calc.hideDetail', size: 'small', keytip: 'H' },
+          { kind: 'button', command: 'calc.clearOutline', size: 'small', keytip: 'L' },
+        ],
+      },
+      {
+        id: 'forecastData',
+        label: 'Previsión',
+        icon: 'calculator',
+        items: [
+          {
+            kind: 'dropdown',
+            id: 'whatIf',
+            label: 'Análisis de hipótesis',
+            icon: 'calculator',
+            size: 'large',
+            keytip: 'G',
+            entries: [{ kind: 'command', command: 'calc.scenarios' }, { kind: 'command', command: 'calc.goalSeek' }, { kind: 'command', command: 'calc.dataTable' }],
+          },
+          { kind: 'button', command: 'calc.forecast', size: 'large', keytip: 'P' },
         ],
       },
       {

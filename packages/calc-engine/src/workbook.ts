@@ -5,6 +5,9 @@ import type { Node } from './ast';
 import { evaluate, snapRoot } from './evaluator';
 import type { ChartDef } from './charts';
 import { adjustCFRules, renameCFRefs, shiftRect, type CFRule } from './cf';
+import type { AdvancedFilter } from './advfilter';
+import { computeDataTable, type DataTableDef, type Scenario } from './datatable';
+import type { OutlineData } from './outline';
 import { applyAutoFilter, columnValues, type AutoFilter } from './filter';
 import { adjustChartRefs, renameChartRefs } from './charts';
 import { adjustForStructure, mapNode, printFormula, renameSheetRefs, shiftRefs, walk, type StructureChange } from './formula';
@@ -65,6 +68,13 @@ export interface Sheet {
   /** Rows hidden by the autofilter (kept apart from rows the user hid). */
   filterHidden: Set<number>;
   autoFilter?: AutoFilter;
+  /** Advanced filter in place: the rows it hides are kept in filterHidden. */
+  advanced?: AdvancedFilter;
+  /** What-if data tables and scenarios. */
+  dataTables?: DataTableDef[];
+  scenarios?: Scenario[];
+  /** Row and column outline levels (Data > Group). */
+  outline?: OutlineData;
   condFormats: CFRule[];
   merges: Rect[];
   freeze: { rows: number; cols: number };
@@ -205,6 +215,10 @@ export interface SheetMeta {
   hiddenRows: number[];
   filterHidden: number[];
   autoFilter?: AutoFilter;
+  advanced?: AdvancedFilter;
+  dataTables?: DataTableDef[];
+  scenarios?: Scenario[];
+  outline?: { rows: [number, number][]; cols: [number, number][]; summaryBelow: boolean; summaryRight: boolean };
   condFormats: CFRule[];
   merges: Rect[];
   freeze: { rows: number; cols: number };
@@ -446,6 +460,10 @@ export class Workbook implements EvalHost {
     const s = this.byId.get(sheetId);
     if (!s) return false;
     return filteredOnly ? s.filterHidden.has(row) : s.hiddenRows.has(row) || s.filterHidden.has(row);
+  }
+  isSubtotal(sheetId: number, row: number, col: number): boolean {
+    const text = this.byId.get(sheetId)?.cells.get(cellKey(row, col))?.formula?.text;
+    return !!text && /(^|[^A-Z0-9_.])(SUBTOTAL|AGGREGATE)\(/i.test(text);
   }
   cellValue(sheetId: number, row: number, col: number): Scalar {
     const s = this.byId.get(sheetId);
@@ -779,6 +797,10 @@ export class Workbook implements EvalHost {
       hiddenRows: [...sheet.hiddenRows],
       filterHidden: [...sheet.filterHidden],
       autoFilter: structuredClone(sheet.autoFilter),
+      advanced: structuredClone(sheet.advanced),
+      dataTables: structuredClone(sheet.dataTables),
+      scenarios: structuredClone(sheet.scenarios),
+      outline: sheet.outline ? { rows: [...sheet.outline.rows], cols: [...sheet.outline.cols], summaryBelow: sheet.outline.summaryBelow, summaryRight: sheet.outline.summaryRight } : undefined,
       condFormats: structuredClone(sheet.condFormats),
       merges: sheet.merges.map((m) => ({ ...m })),
       freeze: { ...sheet.freeze },
@@ -795,6 +817,10 @@ export class Workbook implements EvalHost {
     s.hiddenRows = new Set(meta.hiddenRows);
     s.filterHidden = new Set(meta.filterHidden);
     s.autoFilter = structuredClone(meta.autoFilter);
+    s.advanced = structuredClone(meta.advanced);
+    s.dataTables = structuredClone(meta.dataTables);
+    s.scenarios = structuredClone(meta.scenarios);
+    s.outline = meta.outline ? { rows: new Map(meta.outline.rows), cols: new Map(meta.outline.cols), summaryBelow: meta.outline.summaryBelow, summaryRight: meta.outline.summaryRight } : undefined;
     s.condFormats = structuredClone(meta.condFormats);
     s.merges = meta.merges.map((m) => ({ ...m }));
     s.freeze = { ...meta.freeze };
@@ -820,6 +846,26 @@ export class Workbook implements EvalHost {
   }
 
   /** Recompute which rows the autofilter hides (as one undoable step). Call after changing criteria or data. */
+  /** Recompute the blocks of results of the data tables of every sheet; one patch (empty when there are none). */
+  refreshDataTables(): Patch {
+    const jobs = this.sheets.filter((s) => s.dataTables?.length);
+    if (!jobs.length) return [];
+    // each trial recalculates the workbook, so the values are worked out before the one transaction that writes them
+    const results = jobs.map((s) => s.dataTables!.map((def) => ({ s, def, values: computeDataTable(this, s.id, def) })));
+    return this.transact(() => {
+      for (const { s, def, values } of results.flat()) {
+        values.forEach((line, i) => line.forEach((v, j) => {
+          const r = def.ref.r1 + i;
+          const c = def.ref.c1 + j;
+          if (!this.sameValue(this.getValue(s.id, r, c) as Scalar, v)) this.setCell(s.id, r, c, { value: v, style: this.getCell(s.id, r, c)?.style ?? 0 });
+        }));
+      }
+    });
+  }
+  private sameValue(a: Scalar, b: Scalar): boolean {
+    return a === b || (a === null && b === '') || (a === '' && b === null);
+  }
+
   reapplyFilter(sheetId: number): Patch {
     return this.editLayout(sheetId, (s) => applyAutoFilter(this, s));
   }
@@ -900,6 +946,10 @@ export class Workbook implements EvalHost {
       sheet.hiddenRows = new Set(ss.meta.hiddenRows);
       sheet.filterHidden = new Set(ss.meta.filterHidden);
       sheet.autoFilter = structuredClone(ss.meta.autoFilter);
+      sheet.advanced = structuredClone(ss.meta.advanced);
+      sheet.dataTables = structuredClone(ss.meta.dataTables);
+      sheet.scenarios = structuredClone(ss.meta.scenarios);
+      sheet.outline = ss.meta.outline ? { rows: new Map(ss.meta.outline.rows), cols: new Map(ss.meta.outline.cols), summaryBelow: ss.meta.outline.summaryBelow, summaryRight: ss.meta.outline.summaryRight } : undefined;
       sheet.condFormats = structuredClone(ss.meta.condFormats);
       sheet.merges = ss.meta.merges.map((m) => ({ ...m }));
       sheet.freeze = { ...ss.meta.freeze };
@@ -966,6 +1016,23 @@ export class Workbook implements EvalHost {
           // keep as it was
         }
       }
+      const one = (c: { row: number; col: number } | undefined) => {
+        if (!c) return undefined;
+        const m = shiftRect({ r1: c.row, r2: c.row, c1: c.col, c2: c.col }, ch);
+        return m ? { row: m.r1, col: m.c1 } : undefined;
+      };
+      if (sheet.dataTables) {
+        sheet.dataTables = sheet.dataTables.flatMap((t) => {
+          const ref = shiftRect(t.ref, ch);
+          return ref ? [{ ...t, ref, rowInput: one(t.rowInput), colInput: one(t.colInput) }] : [];
+        });
+      }
+      if (sheet.scenarios) sheet.scenarios = sheet.scenarios.map((sc) => ({ ...sc, cells: sc.cells.flatMap((c) => { const m = one(c); return m ? [{ ...c, ...m }] : []; }) }));
+      if (sheet.advanced) {
+        const list = shiftRect(sheet.advanced.list, ch);
+        const criteria = shiftRect(sheet.advanced.criteria, ch);
+        sheet.advanced = list && criteria ? { ...sheet.advanced, list, criteria } : undefined;
+      }
       if (sheet.autoFilter) {
         const moved = shiftRect(sheet.autoFilter.range, { axis, index, count });
         if (!moved) sheet.autoFilter = undefined;
@@ -1015,6 +1082,10 @@ export class Workbook implements EvalHost {
       return out;
     };
     const shiftSet = (s: Set<number>) => new Set([...s].map(remap).filter((x): x is number => x !== null));
+    if (sheet.outline) {
+      if (axis === 'row') sheet.outline.rows = shiftMap(sheet.outline.rows);
+      else sheet.outline.cols = shiftMap(sheet.outline.cols);
+    }
     if (axis === 'row') {
       sheet.rowHeights = shiftMap(sheet.rowHeights);
       sheet.hiddenRows = shiftSet(sheet.hiddenRows);

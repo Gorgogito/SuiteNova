@@ -20,6 +20,32 @@ function criterion(c: Scalar): Predicate | null {
   return makeCriteria(c);
 }
 
+/** Indexes (into db.slice(1)) of the records that satisfy a criteria range: its first row names fields, each other row is a set of conditions that must all hold and the rows are alternatives. */
+export function matchingRecords(db: Scalar[][], crit: Scalar[][]): number[] {
+  const norm = (h: Scalar) => (typeof h === 'string' ? h.trim().toLowerCase() : h === null ? '' : String(h).toLowerCase());
+  const headers = db[0]!.map(norm);
+  const critHeaders = crit[0]!.map(norm);
+  const rowTests: { col: number; test: Predicate }[][] = [];
+  for (const row of crit.slice(1)) {
+    const conds: { col: number; test: Predicate }[] = [];
+    let impossible = false;
+    row.forEach((cell, j) => {
+      const test = criterion(cell);
+      if (!test) return;
+      const dc = headers.indexOf(critHeaders[j]!);
+      if (dc < 0) impossible = true;
+      else conds.push({ col: dc, test });
+    });
+    if (!impossible) rowTests.push(conds);
+  }
+  const out: number[] = [];
+  db.slice(1).forEach((rec, i) => {
+    if (rec.every((c) => c === null)) return;
+    if (crit.length === 1 || rowTests.some((conds) => conds.every((c) => c.test(rec[c.col] ?? null)))) out.push(i);
+  });
+  return out;
+}
+
 function select(args: Value[], ctx: Parameters<typeof scalarOf>[1]): Selection | CalcError {
   const db = toMatrix(args[0]!, ctx);
   const crit = toMatrix(args[2]!, ctx);

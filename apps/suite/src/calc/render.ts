@@ -1,7 +1,8 @@
 import type { ThemeMode } from '@suitenova/core-ui';
-import { CFEvaluator, cellKey, MAX_COLS, MAX_ROWS, colToName, hasActiveFilter, normRect, rectContains, type CFResult, type Rect, type Style } from '@suitenova/calc-engine';
+import { CFEvaluator, cellKey, MAX_COLS, MAX_ROWS, colToName, hasActiveFilter, maxLevel, outlineGroups, normRect, rectContains, type CFResult, type Rect, type Style } from '@suitenova/calc-engine';
 import { t } from '@suitenova/core-ui';
 import { Axis } from './axis';
+import type { OutlineGroup } from '@suitenova/calc-engine';
 import type { CalcDoc } from './doc';
 import {
   activeListValidation,
@@ -99,6 +100,7 @@ export function calcPalette(mode: ThemeMode, system: SystemColors | null = null)
 }
 
 export const HEADER_H = 22;
+export const OUTLINE_STEP = 14;
 export const FONT_STACK = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 
 export interface Layout {
@@ -107,6 +109,9 @@ export interface Layout {
   zoom: number;
   headerW: number;
   headerH: number;
+  /** Width of the outline strip at the left of the row numbers and height of the one above the column letters (0 without an outline). */
+  gutterW: number;
+  gutterH: number;
   frozenRows: number;
   frozenCols: number;
 }
@@ -120,12 +125,17 @@ export function buildLayout(doc: CalcDoc, zoom: number, sheetId = doc.activeShee
   for (const r of s.hiddenRows) rowSizes.set(r, 0);
   for (const r of s.filterHidden) rowSizes.set(r, 0);
   const digits = String(Math.max(99, s.maxRow + 1, 100)).length;
+  const lw = Math.round(OUTLINE_STEP * zoom);
+  const gutterW = maxLevel(s, 'row') ? (maxLevel(s, 'row') + 1) * lw : 0;
+  const gutterH = maxLevel(s, 'col') ? (maxLevel(s, 'col') + 1) * lw : 0;
   return {
     colAxis: new Axis(64, colSizes, MAX_COLS),
     rowAxis: new Axis(20, rowSizes, MAX_ROWS),
     zoom,
-    headerW: Math.round((digits * 8 + 16) * zoom),
-    headerH: Math.round(HEADER_H * zoom),
+    headerW: Math.round((digits * 8 + 16) * zoom) + gutterW,
+    headerH: Math.round(HEADER_H * zoom) + gutterH,
+    gutterW,
+    gutterH,
     frozenRows: s.freeze.rows,
     frozenCols: s.freeze.cols,
   };
@@ -217,6 +227,7 @@ export function hitTest(l: Layout, v: Viewport, x: number, y: number, fillHandle
     return l.rowAxis.indexAt((rel < fh ? rel : rel + v.scrollY) / l.zoom);
   };
   if (fillHandle && Math.abs(x - fillHandle.x) <= 5 && Math.abs(y - fillHandle.y) <= 5) return { kind: 'cell', row: toRow(y), col: toCol(x), fill: true };
+  if (x < l.gutterW || y < l.gutterH) return { kind: 'none', row: 0, col: 0 };
   if (x < l.headerW && y < l.headerH) return { kind: 'corner', row: 0, col: 0 };
   if (y < l.headerH) {
     const col = toCol(x);
@@ -1103,15 +1114,15 @@ function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
       const selected = selCols(c);
       if (selected) {
         ctx.fillStyle = wholeCol(c) ? p.accent : p.selectedHeaderBg;
-        ctx.fillRect(x, 0, w, l.headerH);
+        ctx.fillRect(x, l.gutterH, w, l.headerH - l.gutterH);
         ctx.fillStyle = wholeCol(c) ? '#ffffff' : p.selectedHeaderText;
         ctx.fillRect(x, l.headerH - 2, w, 2);
         if (wholeCol(c)) ctx.fillStyle = '#ffffff';
       } else ctx.fillStyle = p.headerText;
-      ctx.fillText(doc.r1c1 ? String(c + 1) : colToName(c), x + w / 2, l.headerH / 2 + 1);
+      ctx.fillText(doc.r1c1 ? String(c + 1) : colToName(c), x + w / 2, (l.gutterH + l.headerH) / 2 + 1);
       ctx.strokeStyle = p.headerBorder;
       ctx.beginPath();
-      ctx.moveTo(Math.round(x + w) - 0.5, 0);
+      ctx.moveTo(Math.round(x + w) - 0.5, l.gutterH);
       ctx.lineTo(Math.round(x + w) - 0.5, l.headerH);
       ctx.stroke();
     }
@@ -1130,15 +1141,15 @@ function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
       const selected = selRows(r);
       if (selected) {
         ctx.fillStyle = wholeRow(r) ? p.accent : p.selectedHeaderBg;
-        ctx.fillRect(0, y, l.headerW, h);
+        ctx.fillRect(l.gutterW, y, l.headerW - l.gutterW, h);
         ctx.fillStyle = wholeRow(r) ? '#ffffff' : p.selectedHeaderText;
         ctx.fillRect(l.headerW - 2, y, 2, h);
         if (wholeRow(r)) ctx.fillStyle = '#ffffff';
       } else ctx.fillStyle = filteredRow(r) ? p.accent : p.headerText;
-      ctx.fillText(String(r + 1), l.headerW / 2, y + h / 2 + 1);
+      ctx.fillText(String(r + 1), (l.gutterW + l.headerW) / 2, y + h / 2 + 1);
       ctx.strokeStyle = p.headerBorder;
       ctx.beginPath();
-      ctx.moveTo(0, Math.round(y + h) - 0.5);
+      ctx.moveTo(l.gutterW, Math.round(y + h) - 0.5);
       ctx.lineTo(l.headerW, Math.round(y + h) - 0.5);
       ctx.stroke();
     }
@@ -1163,6 +1174,106 @@ function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
   ctx.lineTo(l.headerW - 12 * l.zoom, l.headerH - 4);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+  if (l.gutterW || l.gutterH) drawOutline(o);
+}
+
+export type OutlineTarget = { kind: 'group'; axis: 'row' | 'col'; group: OutlineGroup } | { kind: 'level'; axis: 'row' | 'col'; level: number };
+export interface OutlineItem {
+  x: number;
+  y: number;
+  size: number;
+  target: OutlineTarget;
+  /** The bracket line of a group, drawn with its button. */
+  line?: { x1: number; y1: number; x2: number; y2: number };
+}
+
+/** Where every button and bracket of the outline strips lies (used both to draw them and to find the one that was clicked). */
+export function outlineItems(doc: CalcDoc, l: Layout, v: Viewport): OutlineItem[] {
+  const s = doc.sheet;
+  const items: OutlineItem[] = [];
+  const step = Math.round(OUTLINE_STEP * l.zoom);
+  const size = Math.max(8, Math.round(11 * l.zoom));
+  const numbersW = l.headerW - l.gutterW;
+  const numbersH = l.headerH - l.gutterH;
+  if (l.gutterW) {
+    for (let i = 0; i <= maxLevel(s, 'row'); i++) items.push({ x: i * step + (step - size) / 2, y: l.gutterH + (numbersH - size) / 2, size, target: { kind: 'level', axis: 'row', level: i + 1 } });
+    for (const g of outlineGroups(s, 'row')) {
+      const cx = (g.level - 1) * step + step / 2;
+      const y1 = screenY(l, v, g.from);
+      const y2 = screenY(l, v, g.to + 1);
+      const sy = g.summary >= 0 ? screenY(l, v, g.summary) : 0;
+      const sh = g.summary >= 0 ? screenY(l, v, g.summary + 1) - sy : 0;
+      items.push({ x: cx - size / 2, y: sh > 0 ? sy + (sh - size) / 2 : -100, size, target: { kind: 'group', axis: 'row', group: g }, line: { x1: cx, y1: y1 + 1, x2: cx, y2: Math.max(y1 + 1, y2 - 2) } });
+    }
+  }
+  if (l.gutterH) {
+    for (let j = 0; j <= maxLevel(s, 'col'); j++) items.push({ x: l.gutterW + (numbersW - size) / 2, y: j * step + (step - size) / 2, size, target: { kind: 'level', axis: 'col', level: j + 1 } });
+    for (const g of outlineGroups(s, 'col')) {
+      const cy = (g.level - 1) * step + step / 2;
+      const x1 = screenX(l, v, g.from);
+      const x2 = screenX(l, v, g.to + 1);
+      const sx = g.summary >= 0 ? screenX(l, v, g.summary) : 0;
+      const sw = g.summary >= 0 ? screenX(l, v, g.summary + 1) - sx : 0;
+      items.push({ x: sw > 0 ? sx + (sw - size) / 2 : -100, y: cy - size / 2, size, target: { kind: 'group', axis: 'col', group: g }, line: { x1: x1 + 1, y1: cy, x2: Math.max(x1 + 1, x2 - 2), y2: cy } });
+    }
+  }
+  return items;
+}
+
+export function outlineHit(doc: CalcDoc, l: Layout, v: Viewport, x: number, y: number): OutlineTarget | null {
+  if (!(x < l.gutterW || y < l.gutterH)) return null;
+  for (const it of outlineItems(doc, l, v)) if (x >= it.x && x <= it.x + it.size && y >= it.y && y <= it.y + it.size) return it.target;
+  return null;
+}
+
+function drawOutline(o: DrawOptions): void {
+  const { ctx, layout: l, viewport: v, palette: p, doc } = o;
+  ctx.save();
+  ctx.font = `${10 * l.zoom}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
+  const rowsClip = new Path2D();
+  rowsClip.rect(0, l.headerH, l.gutterW, v.height);
+  const colsClip = new Path2D();
+  colsClip.rect(l.headerW, 0, v.width, l.gutterH);
+  for (const it of outlineItems(doc, l, v)) {
+    const isLevel = it.target.kind === 'level';
+    ctx.save();
+    if (it.target.kind === 'group') ctx.clip(it.target.axis === 'row' ? rowsClip : colsClip);
+    else if (it.target.axis === 'row') ctx.clip(new Path2D(`M0 ${l.gutterH}h${l.gutterW}v${l.headerH - l.gutterH}h-${l.gutterW}z`));
+    ctx.strokeStyle = p.headerText;
+    ctx.fillStyle = p.headerBg;
+    if (it.line) {
+      ctx.beginPath();
+      ctx.moveTo(it.line.x1 + 0.5, it.line.y1 + 0.5);
+      ctx.lineTo(it.line.x2 + 0.5, it.line.y2 + 0.5);
+      // end tick
+      if (it.target.kind === 'group' && it.target.axis === 'row') ctx.lineTo(it.line.x2 + 0.5 + 4, it.line.y2 + 0.5);
+      else ctx.lineTo(it.line.x2 + 0.5, it.line.y2 + 0.5 + 4);
+      ctx.stroke();
+    }
+    ctx.fillRect(it.x, it.y, it.size, it.size);
+    ctx.strokeRect(Math.round(it.x) + 0.5, Math.round(it.y) + 0.5, it.size - 1, it.size - 1);
+    ctx.fillStyle = p.headerText;
+    const cx = it.x + it.size / 2;
+    const cy = it.y + it.size / 2;
+    if (isLevel) ctx.fillText(String((it.target as { level: number }).level), cx, cy + 1);
+    else {
+      const g = (it.target as { group: OutlineGroup }).group;
+      const a = it.size / 2 - 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - a, Math.round(cy) + 0.5);
+      ctx.lineTo(cx + a, Math.round(cy) + 0.5);
+      if (g.collapsed) {
+        ctx.moveTo(Math.round(cx) + 0.5, cy - a);
+        ctx.lineTo(Math.round(cx) + 0.5, cy + a);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   ctx.restore();
 }
 

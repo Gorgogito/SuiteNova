@@ -173,3 +173,14 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Flechas: `arrowSegs` y `followArrow` (doble clic), nombres definidos y `tref` en `precedentsOf`. Evaluar: `evalStepInto`. Cálculo: `recalcSheet`. F1C1: cuadro de nombres y `goTo`. Bibliotecas: todas las funciones del registro.
 - Errores: `ErrorTag.tsx` (etiqueta), `CheckOptionsDialog`, `Sheet.audit` con `audit-io.ts` (`cellWatches`, `ignoredErrors`). Excel 16 abre el archivo de prueba y aplica modo manual, iteración, F1C1, 2 inspecciones y 2 errores omitidos.
 - Verificado: apps/suite 809 pruebas, calc-engine 322, xlsx-io 103; e2e de Calc, uso diario, edición, fórmulas (14 comprobaciones), objetos, comentarios y protección en verde.
+
+### Fase 5 — Datos (hecha, sin commit)
+
+- Texto en columnas e Importar texto: `textsplit.ts` (motor puro, 5 pruebas contra `Range.TextToColumns`), `dlg-split.tsx`, `CalcDoc.writeGrid`.
+- Esquema: `calc-engine/src/outline.ts` (`Sheet.outline`, agrupar, niveles, grupos), margen dibujado en `render.ts` (`outlineItems`/`outlineHit`, `Layout.gutterW/gutterH`), xlsx en `reader.ts`/`writer.ts`. Excel 16 lee niveles, resumen arriba y columna a la derecha.
+- Subtotal: `subtotal.ts` (plan de filas) + `CalcDoc.applySubtotals/removeSubtotals`; medido con `Range.Subtotal` (etiquetas, niveles 3/2/1, fórmulas, resumen arriba). `Host.isSubtotal`: SUBTOTAL ignora subtotales anidados (antes se contaban dos veces).
+- Filtro avanzado: `advfilter.ts` + `matchingRecords` (compartido con las funciones D*); `Sheet.advanced`, medido con `Range.AdvancedFilter`.
+- Relleno rápido, Buscar objetivo, Consolidar y previsión lineal: `whatif.ts` (puro, con pruebas; Excel medido para Flash Fill y GoalSeek).
+- Tabla de datos y escenarios: `datatable.ts`, `Workbook.refreshDataTables` (gancho en `CalcDoc.run`), `whatif-io.ts` (`f t="dataTable"` y `scenarios`); Excel 16 abre el archivo con `=TABLA(A1,A2)`, el escenario y los valores.
+- Interfaz: `dlg-outline.tsx`, `dlg-whatif.tsx`, `commands-data.ts`, `messages-data.ts`; cinta Datos: Esquema, Previsión (Análisis de hipótesis, Hoja de previsión), Texto en columnas, Relleno rápido, Consolidar, Importar texto, Filtro avanzado.
+- Verificado: apps/suite 830 pruebas, calc-engine 337, xlsx-io 105; tipos limpios; e2e de Calc, uso diario, edición, fórmulas, objetos, comentarios, protección y `e2e-calc-data.mjs` (13 comprobaciones con capturas).

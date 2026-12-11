@@ -10,12 +10,24 @@ import { chartData } from './chartOption';
 import { ICON_LABELS, SCALE_PRESETS } from './cfDialogs';
 import { objectCommands } from './commands-objects';
 import { formulaCommands } from './commands-formulas';
+import { dataCommands } from './commands-data';
 import { ocrCommands } from './commands-ocr';
 import { voiceCommands } from './commands-voice';
 import type { CalcDoc } from './doc';
 
 export type DialogKind =
   | 'calcOptions'
+  | 'textToColumns'
+  | 'importText'
+  | 'subtotal'
+  | 'goalSeek'
+  | 'dataTable'
+  | 'scenarios'
+  | 'consolidate'
+  | 'forecast'
+  | 'advancedFilter'
+  | 'group'
+  | 'ungroup'
   | 'evaluate'
   | 'errorCheck'
   | 'errorOptions'
@@ -491,7 +503,7 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
     d.showFormulas = !d.showFormulas;
     d.touch();
   } });
-  add({ id: 'calc.recalc', label: 'Calcular ahora', icon: 'calculator', shortcut: 'F9', description: 'Vuelve a calcular todas las fórmulas del libro.', run: () => d.wb.recalcAll() });
+  add({ id: 'calc.recalc', label: 'Calcular ahora', icon: 'calculator', shortcut: 'F9', description: 'Vuelve a calcular todas las fórmulas del libro.', run: () => { d.wb.recalcAll(); d.recalcDataTables(); } });
 
   // ---- view
   add({ id: 'calc.freezeTop', label: 'Inmovilizar fila superior', icon: 'freeze', run: () => d.freezePanes('top') });
@@ -500,5 +512,5 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.unfreeze', label: 'Movilizar paneles', icon: 'freeze', enabled: () => d.sheet.freeze.rows > 0 || d.sheet.freeze.cols > 0, run: () => d.freezePanes('none') });
   add({ id: 'calc.gridlines', label: 'Líneas de cuadrícula', icon: 'gridlines', checked: () => d.sheet.showGrid, run: () => d.toggleGridlines() });
 
-  return [...cmds, ...objectCommands(ui), ...formulaCommands(ui), ...ocrCommands(ui), ...voiceCommands(ui)];
+  return [...cmds, ...objectCommands(ui), ...formulaCommands(ui), ...dataCommands(ui), ...ocrCommands(ui), ...voiceCommands(ui)];
 }
