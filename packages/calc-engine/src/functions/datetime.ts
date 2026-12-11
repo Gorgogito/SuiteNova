@@ -77,7 +77,8 @@ scalarFn('WEEKNUM', 1, 2, ([a, t]) => {
   if (isErr(n)) return n;
   const type = t === undefined || t === null ? 1 : toNum(t);
   if (isErr(type)) return type;
-  const startsMonday = type === 2 || type === 21 || type === 11;
+  if (type === 21) return isoWeek(n);
+  const startsMonday = type === 2 || type === 11;
   const { y } = ymdFromSerial(n);
   const jan1 = serialFromYMD(y, 1, 1);
   const wd1 = weekdayFromSerial(jan1);
@@ -85,13 +86,15 @@ scalarFn('WEEKNUM', 1, 2, ([a, t]) => {
   return Math.floor((Math.floor(n) - jan1 + offset) / 7) + 1;
 });
 
-scalarFn('ISOWEEKNUM', 1, 1, ([a]) => {
-  const n = toNum(a!);
-  if (isErr(n)) return n;
+function isoWeek(n: number): number {
   const wd = (weekdayFromSerial(n) + 6) % 7; // Monday = 0
   const thursday = Math.floor(n) - wd + 3;
   const { y } = ymdFromSerial(thursday);
   return Math.floor((thursday - serialFromYMD(y, 1, 1)) / 7) + 1;
+}
+scalarFn('ISOWEEKNUM', 1, 1, ([a]) => {
+  const n = toNum(a!);
+  return isErr(n) ? n : isoWeek(n);
 });
 
 function addMonths(serial: number, months: number): number {

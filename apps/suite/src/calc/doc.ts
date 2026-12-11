@@ -1,4 +1,5 @@
 import type { DocTheme } from '@suitenova/theme-core';
+import type { HtmlGrid } from './htmlclip';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import {
   FormulaSyntaxError,
@@ -720,10 +721,10 @@ export class CalcDoc {
     this.run('Corregir ortografía', () => ok.map((c) => this.writeTyped(c.sheetId, c.row, c.col, c.text)));
   }
 
-  private writeTyped(sheetId: number, row: number, col: number, text: string): Patch {
+  private writeTyped(sheetId: number, row: number, col: number, text: string, array = false): Patch {
     if (text === '') return this.wb.setInput(sheetId, row, col, '');
     const c = this.canonicalInput(text);
-    if (c.kind === 'formula') return this.wb.setInput(sheetId, row, col, `=${c.text}`);
+    if (c.kind === 'formula') return array ? this.wb.setArrayInput(sheetId, row, col, `=${c.text}`) : this.wb.setInput(sheetId, row, col, `=${c.text}`);
     // typed text that looks like a number must not be reinterpreted by the engine's own parser
     const old = this.wb.getCell(sheetId, row, col);
     let style = old?.style ?? 0;
@@ -732,7 +733,7 @@ export class CalcDoc {
   }
 
   /** Commit the open editor. Returns an error message if the formula is invalid (the editor stays open). */
-  commitEdit(move: 'down' | 'right' | 'up' | 'left' | 'none' = 'none', opts: { force?: boolean } = {}): string | null {
+  commitEdit(move: 'down' | 'right' | 'up' | 'left' | 'none' = 'none', opts: { force?: boolean; array?: boolean; fill?: boolean } = {}): string | null {
     const e = this.edit;
     if (!e) return null;
     if (this.blockedByPivot([{ r1: e.row, c1: e.col, r2: e.row, c2: e.col }], e.sheetId)) {
@@ -769,10 +770,15 @@ export class CalcDoc {
     let error: string | null = null;
     this.run('Escribir en la celda', () => {
       try {
-        const patch = this.writeTyped(e.sheetId, e.row, e.col, e.text);
-        const style = this.wb.getStyle(e.sheetId, e.row, e.col);
-        if (style.wrap) this.autoFitRow(e.sheetId, e.row);
-        return [patch, ...this.x.afterEntry(e.sheetId, e.row, e.col, e.text)];
+        const patch = this.writeTyped(e.sheetId, e.row, e.col, e.text, opts.array);
+        const extra: Patch[] = [];
+        // a line break typed with Alt+Enter turns on text wrapping, as in Excel
+        if (e.text.includes('\n') && !this.wb.getStyle(e.sheetId, e.row, e.col).wrap) extra.push(this.wb.formatRange(e.sheetId, { r1: e.row, c1: e.col, r2: e.row, c2: e.col }, { wrap: true }));
+        if (this.wb.getStyle(e.sheetId, e.row, e.col).wrap) this.autoFitRow(e.sheetId, e.row);
+        const widen = this.widenForEntry(e.sheetId, e.row, e.col);
+        if (widen) extra.push(widen);
+        if (opts.fill) extra.push(...this.fillSelectionFrom(e.sheetId, e.row, e.col));
+        return [patch, ...extra, ...this.x.afterEntry(e.sheetId, e.row, e.col, e.text)];
       } catch (err) {
         error = err instanceof FormulaSyntaxError ? err.message : String(err);
         return [];
@@ -792,6 +798,65 @@ export class CalcDoc {
       if (move === 'right' || move === 'left') this.tabOrigin = origin;
     } else this.touch();
     return null;
+  }
+
+  /** Excel widens a column that still has its default width when a number or date typed in it would show as ####. */
+  private widenForEntry(sheetId: number, row: number, col: number): Patch | null {
+    const sheet = this.wb.sheet(sheetId);
+    if (sheet.colWidths.has(col)) return null;
+    const d = this.display(sheetId, row, col);
+    if (typeof d.value !== 'number' || d.style.wrap) return null;
+    const needed = Math.round(d.text.length * (d.style.bold ? 7.4 : 6.8) * ((d.style.fontSize ?? 11) / 11) + 12);
+    if (needed <= this.wb.colWidth(sheetId, col)) return null;
+    return this.wb.editLayout(sheetId, (sh) => {
+      sh.colWidths.set(col, Math.min(800, needed));
+    });
+  }
+
+  /** Ctrl+Enter: the cell just entered is copied into the rest of the selection. */
+  private fillSelectionFrom(sheetId: number, row: number, col: number): Patch[] {
+    const src = this.snapshotCell(sheetId, row, col);
+    const out: Patch[] = [];
+    for (const r of this.sel.ranges) {
+      for (let rr = r.r1; rr <= r.r2; rr++) {
+        for (let cc = r.c1; cc <= r.c2; cc++) {
+          if ((rr === row && cc === col) || !this.prot.canEdit([{ r1: rr, c1: cc, r2: rr, c2: cc }], sheetId)) continue;
+          out.push(this.pasteCell(sheetId, rr, cc, src, 'all', rr - row, cc - col));
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Ctrl+; and Ctrl+Shift+: enter the current date or time as a fixed value. */
+  enterNow(kind: 'date' | 'time'): void {
+    if (this.edit) return;
+    const { row, col } = this.sel.active;
+    const text = this.nowText(kind);
+    this.run('Escribir en la celda', () => {
+      if (!this.prot.canEdit([{ r1: row, c1: col, r2: row, c2: col }])) return [];
+      const patch = this.writeTyped(this.activeSheetId, row, col, text);
+      const widen = this.widenForEntry(this.activeSheetId, row, col);
+      return widen ? [patch, widen] : [patch];
+    });
+  }
+
+  /** The current date or time as the user would type it in the current language. */
+  nowText(kind: 'date' | 'time'): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    if (kind === 'time') return `${d.getHours()}:${p(d.getMinutes())}`;
+    return this.locale === 'es' ? `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}` : `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+  }
+
+  /** Is this text what our own copy left on the clipboard (so the internal copy, with its formulas and formats, is used)? */
+  isOwnClip(text: string): boolean {
+    return !!this.clip && text === this.clip.tsv;
+  }
+
+  /** Is the cell a legacy array formula (entered with Ctrl+Shift+Enter)? */
+  isLegacyArray(sheetId: number, row: number, col: number): boolean {
+    return this.wb.getCell(sheetId, row, col)?.formula?.cse === true;
   }
 
   commitIfEditing(): void {
@@ -908,6 +973,16 @@ export class CalcDoc {
       return patches;
     });
     this.selectCell(r.r1, r.c1);
+  }
+
+  /** The layout change that merges an area (used when pasting merged cells from HTML). */
+  private mergeRectPatches(id: number, r: Rect): Patch[] {
+    return [
+      this.wb.editLayout(id, (s) => {
+        s.merges = s.merges.filter((m) => !(m.r1 <= r.r2 && m.r2 >= r.r1 && m.c1 <= r.c2 && m.c2 >= r.c1));
+        s.merges.push({ ...r });
+      }),
+    ];
   }
 
   unmerge(): void {
@@ -1045,6 +1120,34 @@ export class CalcDoc {
     return tsv;
   }
 
+  /** The copied cells as an HTML table with their look, for Excel, Word and web pages. */
+  clipHtml(): string {
+    const c = this.clip;
+    if (!c) return '';
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows: string[] = [];
+    for (let i = 0; i < c.cells.length; i++) {
+      const tds: string[] = [];
+      for (let j = 0; j < (c.cells[i]?.length ?? 0); j++) {
+        const st = this.wb.styles.get(c.cells[i]![j]?.style ?? 0);
+        const css: string[] = [];
+        if (st.bold) css.push('font-weight:700');
+        if (st.italic) css.push('font-style:italic');
+        const deco = [st.underline ? 'underline' : '', st.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+        if (deco) css.push(`text-decoration:${deco}`);
+        if (st.color) css.push(`color:${st.color}`);
+        if (st.bg) css.push(`background:${st.bg}`);
+        if (st.hAlign && st.hAlign !== 'general') css.push(`text-align:${st.hAlign}`);
+        if (st.fontName) css.push(`font-family:${st.fontName}`);
+        if (st.fontSize) css.push(`font-size:${st.fontSize}pt`);
+        const text = this.display(c.sheetId, c.rect.r1 + i, c.rect.c1 + j).text;
+        tds.push(`<td${css.length ? ` style="${css.join(';')}"` : ''}>${esc(text)}</td>`);
+      }
+      rows.push(`<tr>${tds.join('')}</tr>`);
+    }
+    return `<table>${rows.join('')}</table>`;
+  }
+
   clearClipboardMarks(): void {
     if (this.clip) {
       this.clip = null;
@@ -1087,7 +1190,7 @@ export class CalcDoc {
   }
 
   /** Paste. `systemText` is what the OS clipboard holds; if it matches our last copy, formulas/styles are used. */
-  paste(systemText: string | null, mode: PasteMode = 'all'): string | null {
+  paste(systemText: string | null, mode: PasteMode = 'all', html?: HtmlGrid | null): string | null {
     this.commitIfEditing();
     {
       const inner = this.clip && (systemText === null || systemText === this.clip.tsv) ? this.clip : null;
@@ -1154,8 +1257,8 @@ export class CalcDoc {
         return patches;
       }
 
-      const text = systemText ?? '';
-      const grid = CalcDoc.parseTsv(text);
+      const text = html ? html.text.map((r) => Array.from({ length: Math.max(0, ...html.text.map((x) => x.length)) }, (_x, i) => r?.[i] ?? '').join('\t')).join('\n') : (systemText ?? '');
+      const grid = html ? html.text.map((r) => Array.from({ length: Math.max(0, ...html.text.map((x) => x.length)) }, (_x, i) => r?.[i] ?? '')) : CalcDoc.parseTsv(text);
       const gh = grid.length;
       const gw = Math.max(0, ...grid.map((r) => r.length));
       if (!gh || !gw) return [];
@@ -1170,10 +1273,15 @@ export class CalcDoc {
             if (this.wb.getCell(id, target.row + i, target.col + j)?.spillOf !== undefined) continue;
             if (mode === 'formats') continue;
             patches.push(this.writeTyped(id, target.row + i, target.col + j, t));
+            const look = html?.style[i]?.[j];
+            if (look && Object.keys(look).length) patches.push(this.wb.formatRange(id, { r1: target.row + i, c1: target.col + j, r2: target.row + i, c2: target.col + j }, look));
           } catch {
             patches.push(this.wb.setCell(id, target.row + i, target.col + j, { value: t, style: this.wb.getCell(id, target.row + i, target.col + j)?.style ?? 0 }));
           }
         }
+      }
+      for (const m of html?.merges ?? []) {
+        if (m.rows * m.cols > 1) patches.push(...this.mergeRectPatches(id, { r1: target.row + m.r, c1: target.col + m.c, r2: target.row + m.r + m.rows - 1, c2: target.col + m.c + m.cols - 1 }));
       }
       this.selectRange({ r1: target.row, c1: target.col, r2: target.row + gh - 1, c2: target.col + gw - 1 }, target);
       return patches;
@@ -1428,7 +1536,7 @@ export class CalcDoc {
         const rb = rank(b);
         if (ra !== rb) return ra - rb;
         if (typeof a === 'number' && typeof b === 'number') return a - b;
-        if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, this.locale, { sensitivity: 'base', numeric: true });
+        if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, this.locale, { sensitivity: 'accent' });
         return Number(a) - Number(b);
       };
       const sorted = [...rows].sort((x, y) => {

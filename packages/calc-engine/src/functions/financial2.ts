@@ -636,3 +636,172 @@ scalarFn('ACCRINT', 6, 8, (a) => {
   }
   return total;
 });
+
+// ---- depreciación francesa (AMORLINC, AMORDEGRC) ------------------------------------------------------
+function amortArgs(a: Scalar[]): { cost: number; purchase: number; first: number; salvage: number; period: number; rate: number; basis: number } | CalcError {
+  const v = nums(a, [undefined, undefined, undefined, undefined, undefined, undefined, 0]);
+  if (isErr(v)) return v;
+  dates(v, [1, 2]);
+  const [cost, purchase, first, salvage, period, rate] = v as [number, number, number, number, number, number];
+  const basis = basisArg(v, 6);
+  if (isErr(basis)) return basis;
+  if (basis === 2 || cost <= 0 || salvage < 0 || salvage > cost || period < 0 || rate <= 0 || purchase > first) return E.NUM;
+  return { cost, purchase, first, salvage, period: Math.trunc(period), rate, basis };
+}
+scalarFn('AMORLINC', 6, 7, (a) => {
+  const p = amortArgs(a);
+  if (!('cost' in p)) return p;
+  const one = p.cost * p.rate;
+  const first = yearFrac(p.purchase, p.first, p.basis) * p.rate * p.cost;
+  const full = Math.floor((p.cost - p.salvage - first) / one);
+  if (p.period === 0) return Math.min(first, p.cost - p.salvage);
+  if (p.period <= full) return one;
+  if (p.period === full + 1) return Math.max(0, p.cost - p.salvage - one * full - first);
+  return 0;
+});
+scalarFn('AMORDEGRC', 6, 7, (a) => {
+  const p = amortArgs(a);
+  if (!('cost' in p)) return p;
+  const life = 1 / p.rate;
+  if (life < 3) return E.NUM; // Excel refuses lives under three years
+  if (p.cost <= p.salvage) return 0;
+  const coeff = life < 5 ? 1.5 : life <= 6 ? 2 : 2.5;
+  const rate = p.rate * coeff;
+  // Excel rounds only the first depreciation before taking it off the cost; the later ones are taken unrounded.
+  // The last two periods share what is left, and nothing is depreciated once the cost is under the salvage value.
+  const periods = Math.ceil(life - 1e-9);
+  const first = roundHalfUp(yearFrac(p.purchase, p.first, p.basis) * rate * p.cost);
+  if (p.period === 0) return first;
+  let cost = p.cost - first;
+  let running = cost; // the degressive cost, to know when it falls under the salvage value
+  for (let n = 1; n < p.period; n++) {
+    running -= rate * running;
+    if (n < periods - 2) cost = running;
+  }
+  if (p.period >= periods || running < p.salvage) return 0;
+  if (p.period >= periods - 2) {
+    let c = p.cost - first;
+    for (let n = 1; n < periods - 2; n++) c -= rate * c;
+    return roundHalfUp(c / 2);
+  }
+  return roundHalfUp(rate * cost);
+});
+const roundHalfUp = (x: number) => Math.floor(Number(x.toPrecision(15)) + 0.5);
+
+// ---- primer o último periodo de cupón irregular (ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD) ----------------
+/** Length of one regular coupon period ending at `end`, in the days of the basis. */
+const regularPeriod = (b: number, f: number, end: number) => (b === 1 ? end - couponDate(end, 1, 12 / f) : b === 3 ? 365 / f : 360 / f);
+
+function oddArgs(a: Scalar[], first: boolean): number[] | CalcError {
+  const v = nums(a, first ? [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 0] : [undefined, undefined, undefined, undefined, undefined, undefined, undefined, 0]);
+  if (isErr(v)) return v;
+  dates(v, first ? [0, 1, 2, 3] : [0, 1, 2]);
+  return v;
+}
+
+function lastOddPrice(st: number, mt: number, last: number, rate: number, yld: number, red: number, f: number, b: number): number {
+  const e = regularPeriod(b, f, mt);
+  const x1 = (100 * rate) / f;
+  const dcf = dayDiff(b, last, mt) / e;
+  const dsm = dayDiff(b, st, mt) / e;
+  const ai = dayDiff(b, last, st) / e;
+  return (red + x1 * dcf) / (1 + (dsm * yld) / f) - x1 * ai;
+}
+function lastOddOk(st: number, mt: number, last: number, f: number, b: number): boolean {
+  return FREQS.has(f) && b >= 0 && b <= 4 && last < st && st < mt;
+}
+scalarFn('ODDLPRICE', 7, 8, (a) => {
+  const v = oddArgs(a, false);
+  if (isErr(v)) return v;
+  const [st, mt, last, rate, yld, red, f, b] = v as [number, number, number, number, number, number, number, number];
+  if (rate < 0 || yld < 0 || red <= 0 || !lastOddOk(st, mt, last, Math.trunc(f), Math.trunc(b))) return E.NUM;
+  return lastOddPrice(st, mt, last, rate, yld, red, Math.trunc(f), Math.trunc(b));
+});
+scalarFn('ODDLYIELD', 7, 8, (a) => {
+  const v = oddArgs(a, false);
+  if (isErr(v)) return v;
+  const [st, mt, last, rate, pr, red, f, b] = v as [number, number, number, number, number, number, number, number];
+  const freq = Math.trunc(f);
+  const basis = Math.trunc(b);
+  if (rate < 0 || pr <= 0 || red <= 0 || !lastOddOk(st, mt, last, freq, basis)) return E.NUM;
+  const e = regularPeriod(basis, freq, mt);
+  const x1 = (100 * rate) / freq;
+  const dcf = dayDiff(basis, last, mt) / e;
+  const dsm = dayDiff(basis, st, mt) / e;
+  const ai = dayDiff(basis, last, st) / e;
+  return (((red + x1 * dcf) / (pr + x1 * ai) - 1) * freq) / dsm;
+});
+
+/** Price of a bond whose first coupon period is odd (short or long). */
+function firstOddPrice(st: number, mt: number, issue: number, first: number, rate: number, yld: number, red: number, f: number, b: number): number {
+  const step = 12 / f;
+  const x1 = (100 * rate) / f;
+  // quasi-coupon dates before the first coupon, back to the issue date: back[0] = first
+  const back: number[] = [first];
+  while (back[back.length - 1]! > issue) back.push(couponDate(first, back.length, step));
+  const eFirst = regularPeriod(b, f, first);
+  const dsc = dayDiff(b, st, first) / eFirst;
+  const base = 1 + yld / f;
+  let pv = 0;
+  let accrued = 0;
+  for (let i = back.length - 1; i >= 1; i--) {
+    const start = back[i]!;
+    const end = back[i - 1]!;
+    const e = regularPeriod(b, f, end);
+    const from = Math.max(start, issue);
+    if (end > st) pv += ((x1 * dayDiff(b, from, end)) / e) / Math.pow(base, dsc - (i - 1));
+    if (st > from) accrued += (x1 * dayDiff(b, from, Math.min(st, end))) / e;
+  }
+  // regular coupons after the first one (counted back from maturity) and the redemption
+  let n = 0;
+  for (let k = 0; couponDate(mt, k, step) > first && k < 100000; k++) n++;
+  for (let j = 1; j <= n; j++) pv += x1 / Math.pow(base, dsc + j);
+  pv += red / Math.pow(base, dsc + n);
+  return pv - accrued;
+}
+/**
+ * Only a first period shorter than a regular one is supported (the first coupon must fall on a coupon date of the bond, as Excel
+ * demands); a long first period would need the quasi-coupon sums, which were not matched with Excel, so it gives #NUM!.
+ */
+function firstOddOk(st: number, mt: number, issue: number, first: number, f: number, b: number): boolean {
+  if (!(FREQS.has(f) && b >= 0 && b <= 4 && mt > first && first > st && st > issue)) return false;
+  const step = 12 / f;
+  let aligned = false;
+  for (let k = 0; k < 100000; k++) {
+    const d = couponDate(mt, k, step);
+    if (d === first) {
+      aligned = true;
+      break;
+    }
+    if (d < first) break;
+  }
+  return aligned && issue > couponDate(first, 1, step);
+}
+scalarFn('ODDFPRICE', 8, 9, (a) => {
+  const v = oddArgs(a, true);
+  if (isErr(v)) return v;
+  const [st, mt, issue, first, rate, yld, red, f, b] = v as [number, number, number, number, number, number, number, number, number];
+  const freq = Math.trunc(f);
+  const basis = Math.trunc(b);
+  if (rate < 0 || yld < 0 || red <= 0 || !firstOddOk(st, mt, issue, first, freq, basis)) return E.NUM;
+  return firstOddPrice(st, mt, issue, first, rate, yld, red, freq, basis);
+});
+scalarFn('ODDFYIELD', 8, 9, (a) => {
+  const v = oddArgs(a, true);
+  if (isErr(v)) return v;
+  const [st, mt, issue, first, rate, pr, red, f, b] = v as [number, number, number, number, number, number, number, number, number];
+  const freq = Math.trunc(f);
+  const basis = Math.trunc(b);
+  if (rate < 0 || pr <= 0 || red <= 0 || !firstOddOk(st, mt, issue, first, freq, basis)) return E.NUM;
+  const price = (y: number) => firstOddPrice(st, mt, issue, first, rate, y, red, freq, basis);
+  let lo = -freq * 0.999;
+  let hi = 10;
+  if (price(lo) < pr) return E.NUM;
+  while (price(hi) > pr && hi < 1e6) hi *= 2;
+  for (let i = 0; i < 300; i++) {
+    const mid = (lo + hi) / 2;
+    if (price(mid) > pr) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+});

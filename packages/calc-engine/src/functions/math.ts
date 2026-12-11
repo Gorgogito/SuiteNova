@@ -1,6 +1,7 @@
 import { toNum } from '../coerce';
 import { E, arr, isErr, isRange, type CalcError, type Scalar, type Value } from '../values';
-import { rawFn, scalarFn, alias } from './registry';
+import { rawFn, scalarFn } from './registry';
+import { powExcel } from '../numeric';
 import { collectNumbers, toMatrix } from './util';
 
 const finite = (n: number): number | CalcError => (Number.isFinite(n) ? n : E.NUM);
@@ -49,7 +50,8 @@ fn1('COSH', Math.cosh);
 fn1('TANH', Math.tanh);
 fn1('DEGREES', (x) => (x * 180) / Math.PI);
 fn1('RADIANS', (x) => (x * Math.PI) / 180);
-fn1('INT', Math.floor);
+// Excel floors at 15 significant digits, so INT(0.57*100) is 57 although the product is 56.99999999999999
+fn1('INT', (x) => Math.floor(Number(x.toPrecision(15))));
 fn1('SIGN', Math.sign);
 fn1('FACT', (x) => {
   const n = Math.floor(x);
@@ -71,7 +73,7 @@ fn1('ODD', (x) => {
 
 scalarFn('PI', 0, 0, () => Math.PI);
 fn2('ATAN2', 2, (x, y) => (x === 0 && y === 0 ? E.DIV0 : Math.atan2(y, x)));
-fn2('POWER', 2, (x, y) => (x === 0 && y === 0 ? E.NUM : Math.pow(x, y)));
+fn2('POWER', 2, (x, y) => (x === 0 && y === 0 ? E.NUM : powExcel(x, y)));
 fn2('MOD', 2, (x, y) => (y === 0 ? E.DIV0 : x - y * Math.floor(x / y)));
 fn2('QUOTIENT', 2, (x, y) => (y === 0 ? E.DIV0 : Math.trunc(x / y)));
 fn2('ROUND', 2, (x, d) => roundHalfAway(x, Math.trunc(d)));
@@ -211,5 +213,26 @@ function registryCall(name: string, args: Value[], ctx: Ctx): Value {
   return d ? d.impl(args, ctx) : E.NAME;
 }
 
-alias('CEILING.MATH', 'CEILING');
-alias('FLOOR.MATH', 'FLOOR');
+scalarFn('CEILING.MATH', 1, 3, ([a, s, m]) => {
+  const x = toNum(a!);
+  if (isErr(x)) return x;
+  const sig = s === undefined || s === null ? 1 : toNum(s);
+  if (isErr(sig)) return sig;
+  const mode = m === undefined || m === null ? 0 : toNum(m);
+  if (isErr(mode)) return mode;
+  const k = Math.abs(sig);
+  if (k === 0) return 0;
+  // negative numbers go toward zero unless the mode is not zero
+  return x >= 0 || mode === 0 ? Math.ceil(x / k - 1e-12) * k : -Math.ceil(-x / k - 1e-12) * k;
+});
+scalarFn('FLOOR.MATH', 1, 3, ([a, s, m]) => {
+  const x = toNum(a!);
+  if (isErr(x)) return x;
+  const sig = s === undefined || s === null ? 1 : toNum(s);
+  if (isErr(sig)) return sig;
+  const mode = m === undefined || m === null ? 0 : toNum(m);
+  if (isErr(mode)) return mode;
+  const k = Math.abs(sig);
+  if (k === 0) return 0;
+  return x >= 0 || mode === 0 ? Math.floor(x / k + 1e-12) * k : -Math.floor(-x / k + 1e-12) * k;
+});

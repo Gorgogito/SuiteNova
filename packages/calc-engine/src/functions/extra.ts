@@ -396,3 +396,67 @@ scalarFn('INFO', 1, 1, ([a]) => {
 });
 
 void toBool;
+
+// ---- BAHTTEXT: an amount in Thai words -----------------------------------------------------------------
+const TH_DIGITS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+const TH_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+/** Words for a whole number written in groups of six digits (each group closes with ล้าน). */
+function thaiInteger(n: number): string {
+  if (n === 0) return TH_DIGITS[0]!;
+  const digits = String(n);
+  let out = '';
+  for (let i = 0; i < digits.length; i++) {
+    const d = Number(digits[i]);
+    const place = digits.length - 1 - i;
+    const p = place % 6;
+    if (d !== 0) {
+      const higher = i > 0 && /[1-9]/.test(digits.slice(0, i));
+      if (p === 1 && d === 1) out += TH_PLACES[1];
+      else if (p === 1 && d === 2) out += 'ยี่' + TH_PLACES[1];
+      else if (p === 0 && d === 1 && higher) out += 'เอ็ด';
+      else out += TH_DIGITS[d]! + TH_PLACES[p]!;
+    }
+    if (p === 0 && place > 0) out += 'ล้าน';
+  }
+  return out;
+}
+scalarFn('BAHTTEXT', 1, 1, ([a]) => {
+  const n = toNum(a!);
+  if (isErr(n)) return n;
+  const cents = Math.round(Math.abs(n) * 100);
+  const baht = Math.floor(cents / 100);
+  const satang = cents % 100;
+  let out = n < 0 ? 'ลบ' : '';
+  if (baht > 0 || satang === 0) out += thaiInteger(baht) + 'บาท';
+  out += satang === 0 ? 'ถ้วน' : thaiInteger(satang) + 'สตางค์';
+  return out;
+});
+
+// ---- FILTERXML: values of an XPath query on an XML text (needs the DOM of the browser or the app window) ----
+scalarFn('FILTERXML', 2, 2, ([x, p]) => {
+  const xml = toText(x!);
+  if (isErr(xml)) return xml;
+  const path = toText(p!);
+  if (isErr(path)) return path;
+  const DP = (globalThis as { DOMParser?: new () => { parseFromString(s: string, t: string): Document } }).DOMParser;
+  if (!DP) return E.VALUE;
+  try {
+    const doc = new DP().parseFromString(xml, 'text/xml');
+    if (doc.getElementsByTagName('parsererror').length) return E.VALUE;
+    const res = doc.evaluate(path, doc, null, 0 /* ANY_TYPE */, null);
+    switch (res.resultType) {
+      case 1:
+        return res.numberValue;
+      case 2:
+        return res.stringValue;
+      case 3:
+        return res.booleanValue;
+      default: {
+        const node = res.iterateNext();
+        return node ? (node.textContent ?? '') : E.NA;
+      }
+    }
+  } catch {
+    return E.VALUE;
+  }
+});

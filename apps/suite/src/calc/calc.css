@@ -293,6 +293,28 @@
   font-size: 11px;
   color: var(--colorNeutralForeground3);
 }
+.calc-menu__mini {
+  display: flex;
+  gap: 2px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  margin-bottom: 4px;
+}
+.calc-menu__mini-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.calc-menu__mini-btn:hover:not(:disabled) {
+  background: var(--colorNeutralBackground1Hover);
+  border-color: var(--colorNeutralStroke2);
+}
 .calc-menu__colors {
   display: flex;
   gap: 4px;

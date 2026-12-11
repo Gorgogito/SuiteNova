@@ -1,7 +1,7 @@
 import { toBool, toNum, textToNumber } from '../coerce';
 import { arr, E, isArray, isErr, isRange, isRefs, type CalcError, type Scalar, type Value } from '../values';
 import { lazyFn, rawFn, scalarFn } from './registry';
-import { flatten, scalarOf, toMatrix } from './util';
+import { dimsOf, flatten, scalarOf, toMatrix } from './util';
 import { broadcast } from '../evaluator';
 
 const isMulti = (v: Value): boolean => (isRange(v) ? v.r1 !== v.r2 || v.c1 !== v.c2 : isArray(v) ? v.rows.length > 1 || v.rows[0]!.length > 1 : false);
@@ -110,7 +110,9 @@ function collectBools(args: Value[], ctx: Parameters<typeof scalarOf>[1]): { val
         else if (typeof v === 'number') vals.push(v !== 0);
       }
     } else {
-      const b = toBool(scalarOf(a, ctx));
+      const s = scalarOf(a, ctx);
+      if (typeof s === 'string') continue; // text typed as an argument is ignored (a lone text gives #VALUE! because nothing is left)
+      const b = toBool(s);
       if (isErr(b)) error ??= b;
       else vals.push(b);
     }
@@ -160,13 +162,13 @@ scalarFn('ISODD', 1, 1, ([a]) => {
 scalarFn('N', 1, 1, ([a]) => (typeof a === 'number' ? a : typeof a === 'boolean' ? (a ? 1 : 0) : 0));
 scalarFn('T', 1, 1, ([a]) => (typeof a === 'string' ? a : ''));
 scalarFn('NA', 0, 0, () => E.NA);
-scalarFn(
-  'TYPE',
-  1,
-  1,
-  ([a]) => (isErr(a!) ? 16 : typeof a === 'number' || a === null ? 1 : typeof a === 'string' ? 2 : 4),
-  { handlesErrors: true },
-);
+// an array (constant or result) is type 64
+rawFn('TYPE', 1, 1, (args, ctx) => {
+  const a = args[0]!;
+  if (isArray(a) || (isRange(a) && dimsOf(a, ctx).rows * dimsOf(a, ctx).cols > 1)) return 64;
+  const v = scalarOf(a, ctx);
+  return isErr(v) ? 16 : typeof v === 'number' || v === null ? 1 : typeof v === 'string' ? 2 : 4;
+});
 scalarFn(
   'ERROR.TYPE',
   1,

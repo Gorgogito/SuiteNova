@@ -1,5 +1,7 @@
 import type { BinOp, Node } from './ast';
 import { compareScalars, toNum, toText } from './coerce';
+import { powExcel, snapZero } from './numeric';
+import { collectNumbers } from './functions/util';
 import { registry, type Ctx } from './functions/registry';
 import { scalarOf, toMatrix } from './functions/util';
 import { arr, E, isArray, isErr, isLambda, isRange, isRefs, type LambdaVal, type RangeVal, type Scalar, type Value } from './values';
@@ -102,7 +104,7 @@ function arith(op: BinOp, x: Scalar, y: Scalar): Scalar {
       break;
     case '^':
       if (a === 0 && b === 0) return E.NUM;
-      r = Math.pow(a, b);
+      r = powExcel(a, b);
       break;
     default:
       return E.VALUE;
@@ -153,6 +155,27 @@ function mapUnary(v: Value, ctx: Ctx, f: (s: Scalar) => Scalar): Value {
 const tableOrName = (r: Value): Value => (isErr(r) ? E.NAME : r);
 
 /** Evaluate an AST node in a cell context. */
+/**
+ * Excel turns the final result of a formula into an exact 0 when its last step is a sum or difference that cancels down to
+ * rounding noise (=0.1+0.2-0.3, =SUM(0.1,0.2,-0.3)); inside a bigger expression the noise stays.
+ */
+export function snapRoot(ast: Node, v: Value, ctx: Ctx): Value {
+  if (typeof v !== 'number' || v === 0 || Math.abs(v) > 1e-6) return v;
+  try {
+    if (ast.t === 'bin' && (ast.op === '+' || ast.op === '-')) {
+      const a = toNum(scalarOf(evaluate(ast.l, ctx), ctx));
+      const b = toNum(scalarOf(evaluate(ast.r, ctx), ctx));
+      if (typeof a === 'number' && typeof b === 'number') return snapZero(v, a, b);
+    } else if (ast.t === 'call' && ast.name.toUpperCase() === 'SUM') {
+      const c = collectNumbers(ast.args.map((x) => evaluate(x, ctx)), ctx);
+      if (!c.error && c.nums.length) return snapZero(v, c.nums.reduce((m, n) => Math.max(m, Math.abs(n)), 0), 0);
+    }
+  } catch {
+    /* keep v */
+  }
+  return v;
+}
+
 export function evaluate(n: Node, ctx: Ctx): Value {
   switch (n.t) {
     case 'num':

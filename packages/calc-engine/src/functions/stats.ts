@@ -86,9 +86,10 @@ function kth(name: string, largest: boolean): void {
     if (error) return error;
     const kv = toNum(scalarOf(args[1]!, ctx));
     if (isErr(kv)) return kv;
-    const k = Math.ceil(kv);
+    const k = Math.trunc(kv);
     if (k < 1 || k > nums.length) return E.NUM;
-    return largest ? nums[nums.length - k]! : nums[k - 1]!;
+    // Excel counts the k-th largest as the (n-k+1)-th smallest, with the fraction cut at the end
+    return largest ? nums[Math.trunc(nums.length - kv + 1) - 1]! : nums[k - 1]!;
   });
 }
 kth('LARGE', true);

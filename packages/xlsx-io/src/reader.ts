@@ -269,6 +269,7 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
       if (date1904 && typeof value === 'number' && isDateFormat(wb.styles.get(style).numFmt)) value += 1462;
 
       let formula: string | undefined;
+      let cse = false;
       const f = asArray(c.f)[0];
       if (f !== undefined) {
         const ftype = attr(f, 't');
@@ -286,6 +287,7 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
           } else if (text !== '') {
             formula = text;
             if (ftype === 'array') {
+              cse = attr(c, 'cm') === undefined; // without the dynamic-array flag it is a Ctrl+Shift+Enter formula
               const rect = parseRef(attr(f, 'ref') ?? '');
               if (rect && (rect.r2 > rect.r1 || rect.c2 > rect.c1)) arrays.push({ anchor: cellKey(r, col), rect });
             }
@@ -302,7 +304,7 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
         }
       }
       if (value === null && formula === undefined && style === 0) continue;
-      wb.loadCell(sheet.id, r, col, { value, formula, style });
+      wb.loadCell(sheet.id, r, col, { value, formula, style, ...(cse && formula !== undefined ? { cse: true } : {}) });
     }
   }
 

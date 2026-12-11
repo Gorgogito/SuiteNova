@@ -71,7 +71,8 @@ describe('operators', () => {
   it('produces errors', () => {
     expect(ev('1/0')).toBe(err('#DIV/0!'));
     expect(ev('0^0')).toBe(err('#NUM!'));
-    expect(ev('(-8)^(1/3)')).toBe(err('#NUM!'));
+    expect(ev('(-8)^(1/3)')).toBe(-2); // Excel takes odd roots of negatives
+    expect(ev('(-8)^0.5')).toBe(err('#NUM!'));
     expect(ev('1+#N/A')).toBe(E.NA);
     expect(ev('NOSUCHFN(1)')).toBe(err('#NAME?'));
   });

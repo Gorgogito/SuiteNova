@@ -53,10 +53,41 @@ const CSV_FILTERS = [{ name: 'CSV (delimitado por comas)', extensions: ['csv'] }
 
 type MenuTarget = 'cell' | 'col' | 'row';
 const MENUS: Record<MenuTarget, (string | '-')[]> = {
-  cell: ['calc.cut', 'calc.copy', 'calc.paste', 'calc.pasteValues', '-', 'calc.insertRows', 'calc.insertCols', 'calc.deleteRows', 'calc.deleteCols', 'calc.clearContents', '-', 'calc.sortAsc', 'calc.sortDesc', '-', 'calc.formatCells'],
+  cell: ['calc.cut', 'calc.copy', 'calc.paste', 'calc.pasteValues', 'calc.pasteFormulas', 'calc.pasteFormats', 'calc.pasteTranspose', '-', 'calc.insertRows', 'calc.insertCols', 'calc.deleteRows', 'calc.deleteCols', 'calc.clearContents', 'calc.clearFormats', '-', 'calc.filter', 'calc.sortAsc', 'calc.sortDesc', '-', 'calc.comment.new', 'calc.note.new', 'calc.link', '-', 'calc.formatCells'],
   col: ['calc.cut', 'calc.copy', 'calc.paste', '-', 'calc.insertCols', 'calc.deleteCols', 'calc.clearContents', '-', 'calc.hideCols', 'calc.showCols', 'calc.colWidth', 'calc.autoFitCols'],
   row: ['calc.cut', 'calc.copy', 'calc.paste', '-', 'calc.insertRows', 'calc.deleteRows', 'calc.clearContents', '-', 'calc.hideRows', 'calc.showRows', 'calc.rowHeight', 'calc.autoFitRows'],
 };
+
+/** The quick formatting row Excel shows above the cell menu. */
+const MINI: [string, string, string][] = [
+  ['calc.bold', '*', 'font-weight:700'],
+  ['calc.italic', '*', 'font-style:italic'],
+  ['calc.currency', '€', ''],
+  ['calc.percent', '%', ''],
+  ['calc.thousands', '000', ''],
+];
+
+function MiniButton({ id, glyph, css, onDone }: { id: string; glyph: string; css: string; onDone: () => void }) {
+  const { registry } = useCore();
+  const { def, enabled } = useCommandState(id);
+  if (!def) return null;
+  return (
+    <button
+      type="button"
+      className="calc-menu__mini-btn"
+      title={t(def.label)}
+      aria-label={t(def.label)}
+      disabled={!enabled}
+      style={css === 'font-weight:700' ? { fontWeight: 700 } : css === 'font-style:italic' ? { fontStyle: 'italic' } : undefined}
+      onClick={() => {
+        onDone();
+        registry.run(id);
+      }}
+    >
+      {glyph === '*' ? t(def.label).charAt(0).toUpperCase() : glyph}
+    </button>
+  );
+}
 
 function MenuEntry({ id, onDone }: { id: string; onDone: () => void }) {
   const { registry } = useCore();
@@ -416,6 +447,13 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
       </div>
       {menu && (
         <ul className="calc-menu" style={{ left: Math.min(menu.x, window.innerWidth - 260), top: Math.min(menu.y, window.innerHeight - 380) }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+          {menu.target === 'cell' && (
+            <li role="presentation" className="calc-menu__mini">
+              {MINI.map(([id, glyph, css]) => (
+                <MiniButton key={id} id={id} glyph={glyph} css={css} onDone={() => setMenu(null)} />
+              ))}
+            </li>
+          )}
           {MENUS[menu.target].map((id, i) => (id === '-' ? <li key={i} role="separator" /> : <MenuEntry key={id} id={id} onDone={() => setMenu(null)} />))}
         </ul>
       )}

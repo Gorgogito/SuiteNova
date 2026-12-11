@@ -49,11 +49,11 @@ textFn('MID', 3, 3, ([a, st, n]) => {
 });
 textFn('UPPER', 1, 1, ([a]) => {
   const s = str(a!);
-  return isErr(s) ? s : s.toUpperCase();
+  return isErr(s) ? s : [...s].map((c) => { const u = c.toUpperCase(); return [...u].length === 1 ? u : c; }).join('');
 });
 textFn('LOWER', 1, 1, ([a]) => {
   const s = str(a!);
-  return isErr(s) ? s : s.toLowerCase();
+  return isErr(s) ? s : [...s].map((c) => { const l = c.toLowerCase(); return [...l].length === 1 ? l : [...l][0]!; }).join('');
 });
 textFn('PROPER', 1, 1, ([a]) => {
   const s = str(a!);
@@ -206,10 +206,16 @@ textFn('TEXT', 2, 2, ([v, f]) => {
   if (isErr(fmt)) return fmt;
   return formatValue(v!, fmt, 'en').text;
 });
+/** Windows-1252 characters for the codes 128 to 159 (CHAR and CODE work in that code page). */
+const CP1252_HIGH: Record<number, number> = {
+  128: 0x20ac, 130: 0x201a, 131: 0x0192, 132: 0x201e, 133: 0x2026, 134: 0x2020, 135: 0x2021, 136: 0x02c6, 137: 0x2030, 138: 0x0160, 139: 0x2039, 140: 0x0152, 142: 0x017d,
+  145: 0x2018, 146: 0x2019, 147: 0x201c, 148: 0x201d, 149: 0x2022, 150: 0x2013, 151: 0x2014, 152: 0x02dc, 153: 0x2122, 154: 0x0161, 155: 0x203a, 156: 0x0153, 158: 0x017e, 159: 0x0178,
+};
+const CP1252_BACK = new Map(Object.entries(CP1252_HIGH).map(([k, v]) => [v, Number(k)]));
 textFn('CHAR', 1, 1, ([a]) => {
   const n = intArg(a, 0);
   if (isErr(n)) return n;
-  return n < 1 || n > 255 ? E.VALUE : String.fromCharCode(n);
+  return n < 1 || n > 255 ? E.VALUE : String.fromCharCode(CP1252_HIGH[n] ?? n);
 });
 textFn('UNICHAR', 1, 1, ([a]) => {
   const n = intArg(a, 0);
@@ -218,7 +224,11 @@ textFn('UNICHAR', 1, 1, ([a]) => {
 });
 textFn('CODE', 1, 1, ([a]) => {
   const s = str(a!);
-  return isErr(s) ? s : s === '' ? E.VALUE : s.charCodeAt(0);
+  if (isErr(s)) return s;
+  if (s === '') return E.VALUE;
+  const c = s.charCodeAt(0);
+  const back = CP1252_BACK.get(c);
+  return back ?? c;
 });
 textFn('UNICODE', 1, 1, ([a]) => {
   const s = str(a!);

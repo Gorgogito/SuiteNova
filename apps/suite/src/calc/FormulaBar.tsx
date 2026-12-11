@@ -11,7 +11,9 @@ export function FormulaBar({ doc }: { doc: CalcDoc }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editing = !!doc.edit;
   const shownName = nameDraft ?? doc.nameBoxText();
-  const text = doc.edit ? doc.edit.text : doc.editText(doc.activeSheetId, doc.sel.active.row, doc.sel.active.col);
+  const plain = doc.edit ? doc.edit.text : doc.editText(doc.activeSheetId, doc.sel.active.row, doc.sel.active.col);
+  // a formula entered with Ctrl+Shift+Enter shows its braces while it is not being edited
+  const text = !doc.edit && plain.startsWith('=') && doc.isLegacyArray(doc.activeSheetId, doc.sel.active.row, doc.sel.active.col) ? `{${plain}}` : plain;
 
   // keep the bar's caret in step with the editor when typing happens in the cell
   useEffect(() => {

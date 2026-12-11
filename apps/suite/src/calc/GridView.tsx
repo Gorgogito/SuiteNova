@@ -1,3 +1,4 @@
+import { htmlGrid, parseClipboardHtml } from './htmlclip';
 import { chartOfPaste, putChart } from '../chart/clipboard';
 import { mathOfPaste, putMath } from '../math/clipboard';
 import { equationClipOf, pasteEquation } from './equation-clip';
@@ -488,6 +489,16 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     const ctrl = e.ctrlKey || e.metaKey;
     const shift = e.shiftKey;
     wantVisible.current = true;
+    if (ctrl && !e.altKey && (e.key === 'a' || e.key === 'A')) {
+      doc.selectAll();
+      e.preventDefault();
+      return;
+    }
+    if (ctrl && !e.altKey && (e.key === ';' || e.key === ':')) {
+      doc.enterNow(e.key === ';' ? 'date' : 'time');
+      e.preventDefault();
+      return;
+    }
     const page = Math.max(1, Math.floor((size.h - layout.headerH) / (20 * zoom)) - 1);
     switch (e.key) {
       case 'ArrowDown':
@@ -564,6 +575,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     const eq = equationClipOf(doc);
     if (eq) return putMath(e.clipboardData, eq);
     e.clipboardData.setData('text/plain', doc.copy(false));
+    e.clipboardData.setData('text/html', doc.clipHtml());
   };
   const onCut = (e: React.ClipboardEvent) => {
     if (doc.edit) return;
@@ -581,6 +593,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       return;
     }
     e.clipboardData.setData('text/plain', doc.copy(true));
+    e.clipboardData.setData('text/html', doc.clipHtml());
   };
   const onPaste = (e: React.ClipboardEvent) => {
     if (doc.edit) return;
@@ -592,7 +605,14 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       wantVisible.current = true;
       return;
     }
-    const err = chart ? doc.pasteChartClip(chart) : doc.paste(e.clipboardData.getData('text/plain'));
+    // from Excel or a web page: the table with its look; our own clipboard wins when the text is the same
+    const plain = e.clipboardData.getData('text/plain');
+    let html: ReturnType<typeof htmlGrid> | null = null;
+    if (!chart && !doc.isOwnClip(plain)) {
+      const cells = parseClipboardHtml(e.clipboardData.getData('text/html'));
+      if (cells) html = htmlGrid(cells);
+    }
+    const err = chart ? doc.pasteChartClip(chart) : doc.paste(plain, 'all', html);
     if (err) window.alert(err);
     wantVisible.current = true;
   };

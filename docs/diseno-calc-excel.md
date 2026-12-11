@@ -1,0 +1,142 @@
+# Nova Calc frente a Microsoft Excel, tercera ronda
+
+**Estado: aprobado** (2026-12-11): las 8 fases en este orden y con este alcance. **Fase 1 hecha** (2026-12-11); la bitácora está en la sección 6.
+
+## 1. Cómo se comparó
+
+- **Nova Calc 0.0.19** en el navegador (Edge sin ventana): capturas de las 9 pestañas de la cinta, el menú contextual, el
+  cuadro de fórmulas con autocompletado y pruebas de teclado y ratón sobre la cuadrícula.
+- **Microsoft Excel 16.0 (compilación 20809)**, instalado en este equipo y **automatizable** (VBScript con `cscript`,
+  instancia propia y archivos nuevos en la carpeta temporal). Se usó para dos cosas:
+  1. **678 fórmulas** evaluadas en Excel y en el motor de Nova con los mismos datos, y comparadas una a una.
+  2. Un libro creado en Excel con tabla, formatos condicionales, validaciones, nombres, matriz, combinada, agrupación,
+     comentario, vínculo, minigráfico, gráfico combinado con tendencia, tabla dinámica, segmentación y hoja oculta,
+     guardado como `.xlsx` y leído con el lector de Nova.
+- **Límite de esta Excel:** no conoce las funciones más nuevas (`TEXTBEFORE`, `TAKE`, `HSTACK`, `MAP`, `LAMBDA`…): las
+  devuelve como error. Esas funciones **no se pudieron contrastar** y no cuentan como diferencia.
+- Lo que no se midió y se dice por conocimiento del producto está marcado como «sin medir».
+
+## 2. Funciones: el motor está muy cerca
+
+El motor tiene 494 nombres de los ~518 de Excel. De las 678 fórmulas, 79 salieron distintas; tras descartar lo que es de
+la propia Excel (versión antigua, separadores y símbolo de moneda según el idioma, el último decimal de redondeo, fórmulas
+que Excel rechaza al escribirlas), **los fallos reales del motor son estos**:
+
+| Fallo | Excel | Nova |
+|---|---|---|
+| `(0.1+0.2)-0.3` | `0` | `5.55E-17` |
+| `0.1+0.2=0.3` | `VERDADERO` | `FALSO` |
+| `"é">"f"`, `"ñ"<"o"` (comparar texto con acentos) | respeta el idioma: `FALSO`, `VERDADERO` | orden por código: al revés |
+| `MATCH("é",{"e","f"},1)` | 1 | 2 (mismo origen que el anterior) |
+| `CEILING.MATH(-2.5,2,1)` y `FLOOR.MATH(-2.5,2,1)` (tercer argumento) | `-4` y `-2` | `#¡VALOR!` |
+| `WEEKNUM(45000,21)` (sistema ISO) | 11 | 12 |
+| `POWER(-8,1/3)` y `(-8)^(1/3)` (raíz impar) | `-2` | `#¡NUM!` |
+| `UPPER("straße")` | `STRAßE` | `STRASSE` |
+| `CHAR(128)` (Windows-1252) | `€` | carácter de control |
+| `TYPE({1,2})` | 64 | 1 |
+| `SMALL({1,2,3},1.9)` | 1 (trunca k) | 2 |
+| `AND(TRUE,1,"x")` | `VERDADERO` | `#¡VALOR!` |
+| `INT(8.9999999999999999)` (Excel corta el literal a 15 cifras) | 8 | 9 |
+| `COUNT(1,"1",TRUE,"a",,D1)` | 4 | 3 |
+| `AGGREGATE(4,6,A1:A8/(A1:A8<9))` (la forma matricial solo vale para 14 a 19) | `#¡VALOR!` | 6 |
+| `RATE(10,-100,0)` | `#¡NUM!` | -2 |
+| `MATCH(2,{3,2,1})` (búsqueda binaria sobre datos sin ordenar) | 2 | 3 |
+
+Los dos primeros importan mucho: en Excel una resta que debería dar cero da cero, y en una hoja de cuentas Nova enseñaría
+`5,55E-17`. Faltan además estas funciones: `AMORDEGRC`, `AMORLINC`, `ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD`,
+`FORECAST.ETS` (y sus tres derivadas), `GROUPBY`, `PIVOTBY`, `IMAGE`, `WEBSERVICE`, `FILTERXML`, `BAHTTEXT`,
+`ISOMITTED`. (`PY`, `COPILOT`, `STOCKHISTORY`, `RTD`, `CALL`, `REGISTER.ID`, `EUROCONVERT` dependen de servicios o de
+complementos y no se harán.)
+
+## 3. Fallos de uso, medidos en la aplicación
+
+- **Escribir una fecha deja la celda en `#######`:** Excel ensancha la columna sola. Lo mismo con números largos.
+- **Alt+Intro** mete el salto de línea pero no activa «Ajustar texto» (la celda muestra solo la primera línea).
+- **Atajos que no hacen nada:** F4 (alternar referencia absoluta al editar), Ctrl+A (seleccionar todo), Ctrl+; y
+  Ctrl+Mayús+: (fecha y hora), Ctrl+Intro (rellenar la selección), Ctrl+Alt+V (pegado especial).
+- **Ctrl+Mayús+Intro** crea una fórmula dinámica en vez de una matricial heredada `{=…}`; al guardar y abrir en Excel
+  cambia de naturaleza.
+- **Pegar solo lee texto plano:** lo que se copia de Excel o de una página web llega sin formato.
+- **Menú contextual de celda corto** (sin pegado especial, insertar celdas, filtrar, comentario, formato rápido, hipervínculo).
+- Sin medir: arrastrar para mover celdas, comprobación de errores con el triángulo verde, referencias con colores al editar.
+
+## 4. Lo que Excel tiene y Nova Calc no (por pestaña)
+
+**Inicio.** Copiar formato · Estilos de celda · Dar formato como tabla · Pegado especial completo (operaciones, omitir
+blancos, vincular) · Orientación del texto · Rellenar: series, justificar, entre hojas · Buscar y seleccionar: *Ir a
+especial* · Insertar y eliminar celdas con desplazamiento · mini barra de formato.
+
+**Insertar.** Gráficos recomendados y galería de tipos por familias · gráfico dinámico · tablas dinámicas recomendadas ·
+escala de tiempo · símbolo · encabezado y pie · objeto incrustado.
+
+**Fórmulas.** Auditoría (rastrear precedentes y dependientes, evaluar fórmula, comprobación de errores, ventana de
+inspección) · bibliotecas de funciones por categoría · crear nombres desde la selección · opciones de cálculo
+(manual, iterativo) · estilo R1C1 · **ayuda de argumentos al escribir** y referencias con colores · funciones del
+apartado 2.
+
+**Datos.** Texto en columnas · Relleno rápido · Consolidar · Análisis de hipótesis (Buscar objetivo, Administrador de
+escenarios, Tabla de datos) · Previsión · **Esquema** (agrupar, desagrupar, subtotales; ni siquiera existe en el modelo
+de datos: la agrupación de un `.xlsx` se pierde al abrir) · Filtro avanzado · Solver · importar desde texto o CSV con
+asistente.
+
+**Revisar y Vista.** Vista previa de saltos de página · Vista Diseño de página · Dividir · Nueva ventana y Organizar ·
+Ver en paralelo · Vistas personalizadas · mostrar u ocultar barra de fórmulas, encabezados y regla · Zoom a la
+selección · ocultar y mostrar hojas desde la pestaña · agrupar hojas · mover o copiar hojas a otro libro.
+
+**Archivos.** Abrir `.xls`, `.xlsb`, `.ods`; abrir `.xlsm` sin ejecutar el VBA; tablas dinámicas de Excel (hoy se abren
+como valores); segmentaciones de Excel (hoy se descartan con un aviso); asistente de importación de CSV.
+
+## 5. Plan propuesto (8 fases)
+
+Cada fase cierra con pruebas, e2e, comparación con Excel donde se pueda, capturas, `LIMITACIONES.md`, README y versión.
+
+1. **Cálculo igual que Excel** (apartado 2): suma y resta con el «ajuste a cero» de Excel, comparación a 15 cifras,
+   orden de texto con acentos, las funciones con diferencias y las funciones que faltan salvo las de servicios.
+2. **Uso diario** (apartado 3): ensanchar columna al escribir, Alt+Intro, los atajos, matricial heredada, pegar con
+   formato desde Excel y la web, menú contextual completo y mini barra.
+3. **Edición y estilos:** Pegado especial, Copiar formato, Estilos de celda, Formato como tabla, Ir a especial, insertar y
+   eliminar celdas con desplazamiento, orientación, series de Rellenar.
+4. **Fórmulas:** auditoría con flechas, evaluar fórmula, comprobación de errores, ventana de inspección, ayuda de
+   argumentos, colores de referencias, cálculo manual e iterativo, R1C1, bibliotecas de funciones.
+5. **Datos:** esquema (modelo, lectura y escritura `.xlsx`), subtotales, texto en columnas, Relleno rápido, consolidar,
+   Buscar objetivo, escenarios, tabla de datos, previsión, filtro avanzado, importar texto.
+6. **Vista y hojas:** saltos de página, diseño de página, dividir, nueva ventana, en paralelo, vistas personalizadas,
+   ocultar y agrupar hojas, mover o copiar a otro libro.
+7. **Gráficos y dinámicas:** galería de gráficos recomendados, gráfico dinámico, escala de tiempo, segmentaciones de
+   Excel al abrir, campos calculados y mostrar valores como porcentaje (por medir antes en las dinámicas).
+8. **Archivos de Excel:** lector de `.xls` y `.xlsb`, tablas dinámicas nativas, comprobar con Excel real lo que Nova
+   escribe (gráficos, `chartex`, x14, protección, tendencias, formas: hasta hoy **nada de eso se ha abierto en Excel**),
+   corregir lo que Excel rechace, versión e instaladores.
+
+**No se hará, y se dirá en la aplicación:** Power Query y el modelo de datos, tipos de datos vinculados (Acciones,
+Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Solver:** solo una versión propia
+(programación lineal y no lineal sencilla), no el de Excel; se decide en la fase 5 si compensa.
+
+## 6. Bitácora
+
+### Fase 1: cálculo igual que Excel (hecha, 2026-12-11, sin commit)
+
+- **Motor** (`packages/calc-engine`): `numeric.ts` (ajuste a cero y raíces impares), `snapRoot` en `evaluator.ts` (solo el último paso de la
+  fórmula, y `SUMA`), comparación a 15 cifras y orden por idioma en `coerce.ts`, `ENTERO` a 15 cifras, literales de 15 cifras
+  (`parser.ts`), `CEILING.MATH`/`FLOOR.MATH`, `NUM.DE.SEMANA` 21, `MAYUSC`/`MINUSC`, `CARACTER`/`CODIGO` en Windows-1252,
+  `TIPO` 64, `K.ESIMO.MAYOR`/`MENOR`, `Y`/`O` con texto. Funciones nuevas en `financial2.ts` (amortización francesa y
+  cupones irregulares) y `extra.ts` (`TEXTOBAHT`, `XMLFILTRO`); nombres en español comprobados con `FormulaLocal` de Excel.
+- **Aplicación:** `Ordenar` usa el mismo orden de texto que Excel (sin números dentro del texto); documentación de las funciones
+  nuevas en `functionDocs.ts`.
+- **Cómo se midió:** unas 1.280 fórmulas en Excel y en el motor (baterías en el scratchpad); las diferencias que sobraban y las
+  que quedan están en `docs/LIMITACIONES.md`, apartado «Cálculo frente a Excel».
+- **Hallazgo de la medición:** Excel ajusta a cero solo el último paso de la fórmula (`0,1+0,2-0,3+0` conserva 5,55E-17); el
+  ENTERO trabaja a 15 cifras; `K.ESIMO.MAYOR(k)` equivale a `MENOR(n-k+1)` con la fracción cortada.
+- **Pruebas:** `excel-parity.test.ts` (17, con valores medidos en Excel); calc-engine 285, xlsx-io 98, apps/suite 745, todo en verde;
+  e2e-calc completo en verde.
+- **No hecho en la fase:** `FORECAST.ETS`, `GROUPBY`, `PIVOTBY`, `ISOMITTED`, `IMAGE`, `WEBSERVICE` (motivos en LIMITACIONES);
+  primer periodo largo de `PRECIO.PER.IRREGULAR.1`.
+
+### Fase 2 — Uso diario (hecha, sin commit)
+
+- `doc.ts`: `widenForEntry` (ensancha la columna sin ancho propio), `commitEdit` con `{array, fill}`, `fillSelectionFrom`, `enterNow`/`nowText`, `isLegacyArray`, `isOwnClip`, `clipHtml`, `paste(…, html)` y `mergeRectPatches`.
+- Motor: `FormulaInfo.cse` y `CellSnap.cse` se conservan al renombrar, formatear, mover y deshacer; `Workbook.setArrayInput`. xlsx-io: lectura y escritura de `t="array"` sin `cm` como heredada.
+- UI: `CellEditor` (F4, Ctrl+;, Ctrl+Mayús+:, Ctrl+Intro, Ctrl+Mayús+Intro), `GridView` (Ctrl+A, Ctrl+;, pegado y copia con HTML), `FormulaBar` (llaves), `CalcApp` (menú de celda y fila de formato rápido).
+- Módulos nuevos: `refcycle.ts` y `htmlclip.ts`, con pruebas; `daily.test.ts` (8), `array-cse.test.ts` en xlsx-io y `scripts/e2e-calc-daily.mjs` (9 comprobaciones en el navegador, con capturas).
+- Verificado: `apps/suite` 761 pruebas en verde, tipos limpios, e2e de Calc, objetos, comentarios y protección en verde. Captura real del menú y del ensanchado revisadas. Hallazgo: Ctrl+; dejaba `#######`; corregido.
+- Pendiente de comprobar con Excel real: pegar desde Excel de verdad (la prueba usa el HTML que Excel escribe, no el portapapeles del sistema).

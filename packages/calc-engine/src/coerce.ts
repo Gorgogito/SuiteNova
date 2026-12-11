@@ -61,6 +61,9 @@ const typeRank = (v: Scalar): number => (typeof v === 'number' ? 0 : typeof v ==
  * Spreadsheet ordering: numbers < text < booleans; text is case-insensitive.
  * Empty compares as 0 / "" / FALSE depending on the other operand.
  */
+const ASCII = /^[\x00-\x7f]*$/;
+const collator = new Intl.Collator('es', { sensitivity: 'accent' });
+
 export function compareScalars(a: Scalar, b: Scalar): number {
   if (a === null && b === null) return 0;
   if (a === null) a = typeof b === 'string' ? '' : typeof b === 'boolean' ? false : 0;
@@ -71,9 +74,14 @@ export function compareScalars(a: Scalar, b: Scalar): number {
   if (typeof a === 'string' && typeof b === 'string') {
     const x = a.toLowerCase();
     const y = b.toLowerCase();
-    return x < y ? -1 : x > y ? 1 : 0;
+    // plain ASCII compares by code; anything else follows the language rules (é after e, ñ between n and o), as Excel does
+    if (ASCII.test(x) && ASCII.test(y)) return x < y ? -1 : x > y ? 1 : 0;
+    return collator.compare(x, y);
   }
   const x = Number(a);
   const y = Number(b);
-  return x < y ? -1 : x > y ? 1 : 0;
+  if (x === y) return 0;
+  // Excel compares numbers at 15 significant digits
+  if (Math.abs(x - y) <= Math.max(Math.abs(x), Math.abs(y)) * 1e-14 && Number(x.toPrecision(15)) === Number(y.toPrecision(15))) return 0;
+  return x < y ? -1 : 1;
 }

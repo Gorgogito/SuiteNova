@@ -885,6 +885,46 @@ Todo lo que pidió el usuario para Writer: comentarios (con respuestas y resolve
 ### Seguridad
 - La aplicación de escritorio concede a su interfaz permiso de lectura y escritura de archivos en cualquier ruta (`fs:allow-read-file`/`fs:allow-write-file` con alcance `**`) para poder reabrir y guardar documentos de la lista de recientes en ventanas nuevas. La interfaz es local y la política CSP impide cargar código remoto; aun así, es un permiso amplio. Alternativa pendiente: persistir el alcance por archivo.
 
+### Cálculo frente a Excel (tercera ronda, fase 1)
+Comparado con **Excel 16.0 de este equipo** (unas 1.280 fórmulas evaluadas en los dos y comparadas una a una, el 11-12-2026).
+- **Igual que Excel:** el resultado final de una fórmula cuyo último paso es una suma o resta que se queda en ruido de
+  redondeo vale `0` (`=0,1+0,2-0,3`, `=SUMA(0,1;0,2;-0,3)`); dentro de una expresión mayor el ruido se conserva, como en
+  Excel. Los números se comparan a 15 cifras (`0,1+0,2=0,3` es `VERDADERO`) y `ENTERO` trabaja a 15 cifras
+  (`ENTERO(0,57*100)` es 57). Un número escrito se corta a 15 cifras. Las raíces impares de negativos funcionan
+  (`(-8)^(1/3)` = -2). El texto se compara y se ordena según el idioma (é entre e y f, ñ entre n y o; sin distinguir
+  mayúsculas), también en `Ordenar`, `BUSCAR`, `COINCIDIR` y `ORDENAR`; el orden de `Ordenar` ya no trata los números dentro
+  del texto como números (`a10` va antes de `a2`, como en Excel). `MAYUSC`/`MINUSC` cambian carácter a carácter
+  (`STRAßE`); `CARACTER`/`CODIGO` usan Windows-1252 (128 = €). `CEILING.MATH`/`FLOOR.MATH` con el tercer argumento,
+  `NUM.DE.SEMANA(…;21)`, `TIPO` de matrices y rangos (64), `K.ESIMO.MAYOR`/`K.ESIMO.MENOR` con k fraccionario y `Y`/`O`
+  con texto escrito como argumento.
+- **Funciones nuevas:** `AMORTIZ.LIN`, `AMORTIZ.PROGRE`, `PRECIO.PER.IRREGULAR.1/2`, `RENDTO.PER.IRREGULAR.1/2`,
+  `TEXTOBAHT` y `XMLFILTRO` (esta solo donde la ventana tiene `DOMParser`, es decir, en la aplicación y el navegador).
+- **Diferencias que quedan, medidas:**
+  - `AMORTIZ.PROGRE` es la reconstrucción del algoritmo de Excel a partir de sus resultados: coincide en 220 de 224
+    casos medidos; las 4 diferencias son el periodo 12 de un activo de 12,5 años (Excel da 0 y Nova un importe), y con base 0 y
+    un primer periodo que empieza un 28 de febrero `AMORTIZ.LIN` difiere en menos de 2 unidades.
+  - `PRECIO.PER.IRREGULAR.1` y `RENDTO.PER.IRREGULAR.1` solo admiten el primer periodo **corto** (el que Excel documenta
+    con fórmula); con uno largo dan `#¡NUM!` en lugar del valor de Excel. Con el último periodo irregular y las bases 2 y 3 el
+    precio difiere de Excel en menos de 0,004.
+  - `MOD(1;0,1)` da 0 (Excel da 0,1), `COINCIDIR(2;{3;2;1})` sin tipo da 3 (Excel 2: búsqueda binaria sobre datos sin
+    ordenar), `TASA(10;-100;0)` da -2 (Excel `#¡NUM!`), `CONTAR` no cuenta los argumentos vacíos, `AGREGAR` con matriz
+    solo debería valer para las funciones 14 a 19, y `MINUSC("Σ")` no usa la sigma final.
+  - `GROUPBY`, `PIVOTBY`, `FORECAST.ETS` y sus tres derivadas, `ISOMITTED` (parámetros opcionales de `LAMBDA`), `IMAGE`,
+    `WEBSERVICE`, `COPILOT`, `PY`, `STOCKHISTORY`, `RTD`, `CALL`, `REGISTER.ID` y `EUROCONVERT` no existen. Esta Excel no
+    conoce las funciones nuevas (`TEXTBEFORE`, `TAKE`, `HSTACK`, `MAP`, `LAMBDA`…), así que nada de eso está contrastado.
+
+### Uso diario de Calc (tercera ronda, fase 2)
+
+Igualado con Excel: la columna con ancho por defecto se ensancha al escribir un número o una fecha que no cabría (se deshace con Ctrl+Z); Alt+Intro activa «Ajustar texto»; F4 recorre A1 → $A$1 → A$1 → $A1 en la referencia bajo el cursor (o en todas las de la selección); Ctrl+A selecciona toda la hoja; Ctrl+; y Ctrl+Mayús+: escriben la fecha y la hora como valor fijo; Ctrl+Intro rellena la selección con lo escrito; Ctrl+Mayús+Intro crea una fórmula matricial heredada (`{=…}` en la barra, `t="array"` sin marca dinámica en el .xlsx, y se lee igual). Pegar desde Excel, Word o la web conserva negrita, cursiva, subrayado, tachado, colores, fondo, alineación, fuente, tamaño, formato numérico y celdas combinadas; copiar deja también una tabla HTML con el aspecto. El menú de celda añade pegar fórmulas, formato y transpuesto, borrar formatos, filtrar, comentario, nota y vínculo, y una fila de formato rápido (negrita, cursiva, moneda, porcentaje, millares).
+
+Diferencias que quedan:
+
+- El formato General no se adapta al ancho de la columna (Excel pasa a notación científica según el ancho); Nova usa siempre las mismas cifras.
+- Ctrl+Alt+V (Pegado especial con diálogo) y el resto de opciones de pegado llegan en la fase 3.
+- Una fórmula matricial heredada de varias celdas se calcula con el motor de derrame de Nova: la marca `{}` se muestra solo en la celda ancla y no se puede editar una parte del rango por separado.
+- Al pegar HTML solo se lee la primera tabla; los bordes y los anchos de columna del origen no se copian, y los colores de tema de Office se toman tal como vienen (RGB).
+- La mini barra de formato es una fila dentro del menú contextual, no una barra flotante sobre la celda.
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

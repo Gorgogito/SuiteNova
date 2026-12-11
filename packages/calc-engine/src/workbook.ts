@@ -2,7 +2,7 @@ import { officeTheme, themeColor, tintColor, type ColorRef, type DocTheme } from
 import type { SheetProtection, WorkbookProtection } from './protect';
 import { cellKey, keyCol, keyRow, MAX_COLS, MAX_ROWS, normRect, rectContains, type Rect } from './addr';
 import type { Node } from './ast';
-import { evaluate } from './evaluator';
+import { evaluate, snapRoot } from './evaluator';
 import type { ChartDef } from './charts';
 import { adjustCFRules, renameCFRefs, shiftRect, type CFRule } from './cf';
 import { applyAutoFilter, columnValues, type AutoFilter } from './filter';
@@ -42,6 +42,8 @@ export type ArrayLikeValue = Scalar | { kind: 'array'; rows: Scalar[][] } | { sh
 export interface FormulaInfo {
   text: string;
   ast: Node;
+  /** Entered with Ctrl+Shift+Enter: a legacy array formula, shown as {=…} and saved without the dynamic-array flag. */
+  cse?: boolean;
 }
 
 export interface CellData {
@@ -174,6 +176,7 @@ export interface CellSnap {
   value: Scalar;
   formula?: string;
   style: number;
+  cse?: boolean;
 }
 
 export type Op =
@@ -218,7 +221,7 @@ export type ChangeListener = () => void;
 
 function snapOf(c: CellData | undefined): CellSnap | null {
   if (!c) return null;
-  return { value: c.formula ? null : c.value, formula: c.formula?.text, style: c.style };
+  return { value: c.formula ? null : c.value, formula: c.formula?.text, style: c.style, ...(c.formula?.cse ? { cse: true } : {}) };
 }
 
 export class Workbook implements EvalHost {
@@ -341,7 +344,7 @@ export class Workbook implements EvalHost {
       for (const c of sh.cells.values()) {
         if (!c.formula) continue;
         const ast = renameSheetRefs(c.formula.ast, old, newName);
-        c.formula = { ast, text: printFormula(ast) };
+        c.formula = { ast, text: printFormula(ast), ...(c.formula?.cse ? { cse: true } : {}) };
       }
       sh.charts = renameChartRefs(sh.charts, old, newName);
       sh.condFormats = renameCFRefs(sh.condFormats, old, newName);
@@ -634,7 +637,7 @@ export class Workbook implements EvalHost {
       const cell: CellData = { value: snap.value, style: snap.style };
       if (snap.formula !== undefined) {
         const ast = parseFormula(snap.formula);
-        cell.formula = { text: snap.formula, ast };
+        cell.formula = { text: snap.formula, ast, ...(snap.cse ? { cse: true } : {}) };
         cell.value = null;
       }
       sheet.cells.set(key, cell);
@@ -652,6 +655,16 @@ export class Workbook implements EvalHost {
   /** Enter text as a user would (numbers, dates, booleans, formulas). Throws FormulaSyntaxError on a bad formula. */
   setInput(sheetId: number, row: number, col: number, text: string): Patch {
     return this.transact(() => this.setInputInner(sheetId, row, col, text));
+  }
+
+  /** Enter a formula as a legacy array formula (Ctrl+Shift+Enter). */
+  setArrayInput(sheetId: number, row: number, col: number, text: string): Patch {
+    return this.transact(() => {
+      const body = text.startsWith('=') ? text.slice(1) : text;
+      parseFormula(body);
+      const old = this.sheet(sheetId).cells.get(cellKey(row, col));
+      this.writeCell(sheetId, cellKey(row, col), { value: null, formula: body, style: old?.style ?? 0, cse: true });
+    });
   }
 
   private setInputInner(sheetId: number, row: number, col: number, text: string): void {
@@ -711,7 +724,7 @@ export class Workbook implements EvalHost {
         if (c.spillOf !== undefined) continue;
         if (what === 'all') this.writeCell(sheetId, k, null);
         else if (what === 'contents') this.writeOrDelete(sheetId, k, null, c.style);
-        else this.writeCell(sheetId, k, c.formula ? { value: null, formula: c.formula.text, style: 0 } : { value: c.value, style: 0 });
+        else this.writeCell(sheetId, k, c.formula ? { value: null, formula: c.formula.text, style: 0, cse: c.formula.cse } : { value: c.value, style: 0 });
       }
     });
   }
@@ -730,7 +743,7 @@ export class Workbook implements EvalHost {
           const c = sheet.cells.get(key);
           const style = this.styles.derive(c?.style ?? 0, patch);
           if (c && c.style === style) continue;
-          if (c?.formula) this.writeCell(sheetId, key, { value: null, formula: c.formula.text, style });
+          if (c?.formula) this.writeCell(sheetId, key, { value: null, formula: c.formula.text, style, cse: c.formula.cse });
           else this.writeOrDelete(sheetId, key, c?.value ?? null, style);
         }
       }
@@ -914,7 +927,7 @@ export class Workbook implements EvalHost {
         for (const c of target) {
           if (!c.formula) continue;
           const ast = adjustForStructure(c.formula.ast, sh.name, ch);
-          c.formula = { ast, text: printFormula(ast) };
+          c.formula = { ast, text: printFormula(ast), ...(c.formula?.cse ? { cse: true } : {}) };
         }
       }
       for (const sh of this.sheets) {
@@ -1175,12 +1188,12 @@ export class Workbook implements EvalHost {
   }
 
   /** Put a formula cell in without recording history or evaluating (loader path). */
-  loadCell(sheetId: number, row: number, col: number, cell: { value: Scalar; formula?: string; style: number }): void {
+  loadCell(sheetId: number, row: number, col: number, cell: { value: Scalar; formula?: string; style: number; cse?: boolean }): void {
     const sheet = this.sheet(sheetId);
     const data: CellData = { value: cell.value, style: cell.style };
     if (cell.formula !== undefined) {
       try {
-        data.formula = { text: cell.formula, ast: parseFormula(cell.formula) };
+        data.formula = { text: cell.formula, ast: parseFormula(cell.formula), ...(cell.cse ? { cse: true } : {}) };
       } catch {
         data.value = E.NAME;
       }
@@ -1283,7 +1296,7 @@ export class Workbook implements EvalHost {
     const ctx: Ctx = { host: this, sheetId, row: keyRow(local), col: keyCol(local), scope: null, volatile: false };
     let v: Value;
     try {
-      v = evaluate(cell.formula.ast, ctx);
+      v = snapRoot(cell.formula.ast, evaluate(cell.formula.ast, ctx), ctx);
     } catch {
       v = E.VALUE;
     }
@@ -1479,7 +1492,7 @@ export class Workbook implements EvalHost {
         const owner = this.tableContaining(sheet.id, keyRow(k), keyCol(k))?.table.name;
         const ast = fix(c.formula.ast, owner);
         const text = printFormula(ast);
-        if (text !== c.formula.text) this.writeCell(sheet.id, k, { value: null, formula: text, style: c.style });
+        if (text !== c.formula.text) this.writeCell(sheet.id, k, { value: null, formula: text, style: c.style, cse: c.formula.cse });
       }
       for (const t of sheet.tables) for (const col of t.columns) if (col.calc) col.calc = printFormula(fix(parseFormula(col.calc), t.name));
     }
@@ -1570,7 +1583,7 @@ export class Workbook implements EvalHost {
       if (t.totals && r.r2 !== old.r2) {
         for (let c = old.c1; c <= old.c2; c++) {
           const cell = sheet.cells.get(cellKey(old.r2, c));
-          if (cell) this.writeCell(sheetId, cellKey(r.r2, c), { value: cell.value, formula: cell.formula?.text, style: cell.style });
+          if (cell) this.writeCell(sheetId, cellKey(r.r2, c), { value: cell.value, formula: cell.formula?.text, style: cell.style, cse: cell.formula?.cse });
           if (r.r2 > old.r2) this.writeCell(sheetId, cellKey(old.r2, c), null);
         }
       }
@@ -2002,7 +2015,7 @@ export class Workbook implements EvalHost {
         for (const [k, c] of sh.cells) {
           if (!c.formula) continue;
           const text = printFormula(fix(c.formula.ast));
-          if (text !== c.formula.text) this.writeCell(sh.id, k, { value: null, formula: text, style: c.style });
+          if (text !== c.formula.text) this.writeCell(sh.id, k, { value: null, formula: text, style: c.style, cse: c.formula.cse });
         }
         for (const tb of sh.tables) for (const col of tb.columns) if (col.calc) col.calc = printFormula(fix(parseFormula(col.calc)));
       }

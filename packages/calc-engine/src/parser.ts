@@ -157,7 +157,7 @@ function tokenize(src: string): Tok[] {
 
     let m: RegExpExecArray | null;
     if ((m = NUMBER_RE.exec(rest))) {
-      toks.push({ k: 'num', v: Number(m[0]), pos: i });
+      toks.push({ k: 'num', v: numberLiteral(m[0]), pos: i });
       i += m[0].length;
       continue;
     }
@@ -448,4 +448,21 @@ class Parser {
 /** Parse a formula body (without the leading "="), canonical en-US syntax. */
 export function parseFormula(src: string): Node {
   return new Parser(tokenize(src)).parse();
+}
+
+/** Excel keeps 15 significant digits of a typed number (the rest is cut, not rounded). */
+function numberLiteral(text: string): number {
+  const mm = /^(\d*)(?:\.(\d*))?(.*)$/.exec(text);
+  if (!mm) return Number(text);
+  const int = mm[1] ?? '';
+  const frac = mm[2] ?? '';
+  const digits = (int + frac).replace(/^0+/, '');
+  if (digits.length <= 15) return Number(text);
+  const lead = (int + frac).length - digits.length; // leading zeros removed
+  const keep = lead + 15;
+  const all = int + frac;
+  const cut = all.slice(0, keep);
+  const intLen = int.length;
+  const kept = intLen >= keep ? cut + '0'.repeat(intLen - keep) : cut.slice(0, intLen) + '.' + cut.slice(intLen);
+  return Number(kept + (mm[3] ?? ''));
 }

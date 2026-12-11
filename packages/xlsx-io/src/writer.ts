@@ -280,7 +280,11 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
     if (c.formula) {
       const ext = sheet.spills.get(k);
       const text = escapeXml(toFileFormula(c.formula.text, st.wb.tableContaining(sheet.id, r, col)?.table.name));
-      if (ext && (ext.rows > 1 || ext.cols > 1)) {
+      if (c.formula.cse) {
+        // legacy array formula: t="array" over its range, without the dynamic-array metadata
+        const refCse = ext ? formatRect({ r1: r, c1: col, r2: r + ext.rows - 1, c2: col + ext.cols - 1 }) : ref;
+        cells.push(`<c r="${ref}"${sAttr}${t}><f t="array" ref="${refCse}">${text}</f>${vXml}</c>`);
+      } else if (ext && (ext.rows > 1 || ext.cols > 1)) {
         st.usesDynamicArrays = true;
         const ref2 = formatRect({ r1: r, c1: col, r2: r + ext.rows - 1, c2: col + ext.cols - 1 });
         cells.push(`<c r="${ref}"${sAttr}${t} cm="1"><f t="array" ref="${ref2}">${text}</f>${vXml}</c>`);

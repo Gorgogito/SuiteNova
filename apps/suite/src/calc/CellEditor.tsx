@@ -3,6 +3,7 @@ import { t } from '@suitenova/core-ui';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { autoCorrectField, defaultFieldLang, getAutoCorrectFor } from '../spell';
 import { canPointAt } from './GridView';
+import { cycleReference } from './refcycle';
 import type { CalcDoc, EditState } from './doc';
 import { ENTRY_PENDING } from './doc-objects';
 import { FONT_STACK } from './render';
@@ -94,19 +95,38 @@ export function CellEditor({ doc, edit, rect, zoom, dark, maxW, maxH }: Props) {
       accept(suggestions[active]!);
       return;
     }
-    const finish = (move: 'down' | 'up' | 'right' | 'left' | 'none') => {
+    const finish = (move: 'down' | 'up' | 'right' | 'left' | 'none', opts: { array?: boolean; fill?: boolean } = {}) => {
       e.preventDefault();
-      const err = doc.commitEdit(move);
+      const err = doc.commitEdit(move, opts);
       if (err && err !== ENTRY_PENDING) window.alert(err);
       else window.dispatchEvent(new Event('nova:focus-grid'));
     };
+    if (e.key === 'F4') {
+      // absolute / relative references of the one at the caret, or of every one in the selection
+      e.preventDefault();
+      const r = cycleReference(edit.text, el.selectionStart, el.selectionEnd);
+      if (r) {
+        doc.setEditText(r.text, r.end);
+        requestAnimationFrame(() => ref.current?.setSelectionRange(r.start, r.end));
+      }
+      return;
+    }
+    if (mod && (e.key === ';' || e.key === ':')) {
+      // Ctrl+; and Ctrl+Shift+: put the date or the time at the caret
+      e.preventDefault();
+      const txt = doc.nowText(e.key === ';' ? 'date' : 'time');
+      const st = el.selectionStart;
+      doc.setEditText(edit.text.slice(0, st) + txt + edit.text.slice(el.selectionEnd), st + txt.length);
+      return;
+    }
     switch (e.key) {
       case 'Enter':
         if (e.altKey) {
           e.preventDefault();
           const s = el.selectionStart;
           doc.setEditText(edit.text.slice(0, s) + '\n' + edit.text.slice(el.selectionEnd), s + 1);
-        } else if (mod) finish('none');
+        } else if (mod && e.shiftKey) finish('none', { array: true });
+        else if (mod) finish('none', { fill: true });
         else finish(e.shiftKey ? 'up' : 'down');
         break;
       case 'Tab':
