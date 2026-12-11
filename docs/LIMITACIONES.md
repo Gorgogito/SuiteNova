@@ -926,6 +926,20 @@ Diferencias que quedan:
 - Al pegar HTML solo se lee la primera tabla; los colores de tema de Office se toman tal como vienen (RGB).
 - La mini barra de formato es una fila dentro del menú contextual (negrita, cursiva, moneda, porcentaje, millares), no una barra flotante con fuente, tamaño, colores y bordes.
 
+### Edición y estilos de Calc (tercera ronda, fase 3)
+
+Hecho: **Pegado especial** (Ctrl+Alt+V y desde Pegar): todo, fórmulas, valores, formatos, comentarios y notas, validación, todo excepto bordes, ancho de columnas, fórmulas o valores con formato de número; operaciones (sumar, restar, multiplicar, dividir; sobre una fórmula la envuelve), omitir blancos, transponer y pegar vínculos. **Copiar formato** (un clic, doble clic para repetir, Esc para cancelar). **Estilos de celda** (galería con los estilos integrados de Excel). **Dar formato como tabla** (la galería de estilos de tabla pregunta antes el rango). **Ir a especial** (comentarios, constantes y fórmulas por tipo, en blanco, región y matriz actual, diferencias por fila y columna, precedentes y dependientes directos o de todos los niveles, última celda, celdas visibles, formatos condicionales, validación). **Insertar y eliminar celdas** con desplazamiento a la derecha, abajo, izquierda o arriba (Ctrl+Mayús+= y Ctrl+-; con filas o columnas enteras se hace sin preguntar): las referencias siguen a las celdas y los rangos que cruzan el hueco crecen o se encogen (comprobado contra Excel). **Orientación del texto** (ángulos, vertical apilado, 90° arriba y abajo; el .xlsx la guarda y la lee). **Rellenar**: hacia arriba y a la izquierda, **Series** (lineal, geométrica, cronológica por día, día laborable, mes y año, con incremento y límite; comprobado contra `Range.DataSeries`) y **Justificar**.
+
+Diferencias que quedan:
+
+- Al insertar o eliminar celdas con desplazamiento no se mueven los gráficos, formas, tablas, tablas dinámicas, nombres definidos, reglas de formato condicional ni de validación que estén en esa zona; sí se mueven los valores, las fórmulas, los formatos, las celdas combinadas y las notas. Se rechaza si cortaría una celda combinada o una matriz.
+- Los estilos de celda solo aplican su aspecto: no se guardan con su nombre en el archivo, no se pueden crear, modificar ni combinar, y la galería es una lista de nombres, sin muestras.
+- «Todo usando el tema de origen» pega igual que «Todo» (el libro tiene un solo tema). Pegar vínculos no está disponible después de cortar.
+- Copiar formato no copia celdas combinadas ni anchos, y no cambia el puntero del ratón a un pincel (usa el de copiar).
+- Ir a especial trabaja en la hoja activa: precedentes y dependientes de otras hojas no se buscan; «Diferencias» compara las fórmulas relativas, no los formatos.
+- Orientación: el texto con ajuste y ángulo se dibuja sin ajustar; la altura automática de la fila se calcula por estimación del ancho del texto, y al imprimir los ángulos intermedios se aproximan con una rotación CSS.
+- Series: sin «Tendencia» (regresión sobre varias celdas). Justificar necesita sitio libre debajo del rango (Excel pregunta antes de sobrescribir).
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

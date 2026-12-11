@@ -203,6 +203,10 @@ export function objectCommands(ui: CalcUI): CommandDef[] {
   for (const name of TABLE_STYLE_NAMES) {
     add({ id: `calc.table.style.${name}`, label: name.replace('TableStyle', '').replace(/(\D+)(\d+)/, '$1 $2'), icon: 'tableGrid', enabled: () => !!table(), checked: () => table()?.style === name, run: () => table() && x.editTable(table()!.id, 'Estilo de tabla', (t) => void (t.style = name)) });
   }
+  // Dar formato como tabla: the same styles, asking first which cells are the table
+  for (const name of TABLE_STYLE_NAMES) {
+    add({ id: `calc.table.format.${name}`, label: name.replace('TableStyle', '').replace(/(\D+)(\d+)/, '$1 $2'), icon: 'tableGrid', enabled: () => !editing(), run: () => ui.openDialog('tableCreate', { style: name }) });
+  }
   add({ id: 'calc.table.resize', label: 'Cambiar tamaño de la tabla…', icon: 'tableProps', enabled: () => !!table(), run: () => ui.openDialog('tableResize') });
   add({ id: 'calc.table.toRange', label: 'Convertir en rango', icon: 'tableGrid', description: 'Deja los datos y quita la tabla; las fórmulas pasan a usar referencias normales.', enabled: () => !!table(), run: () => {
     if (table() && window.confirm('¿Convertir la tabla en un rango normal?')) x.convertTableToRange(table()!.id);

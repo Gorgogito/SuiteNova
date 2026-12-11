@@ -5,6 +5,8 @@ import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { helpTab, viewTab } from '../common';
 import { ThemeSwatches } from '../themes';
 import type { ColorRef } from '@suitenova/theme-core';
+import { CELL_STYLES } from './cellstyles';
+import { TABLE_STYLE_NAMES } from '@suitenova/calc-engine';
 import { FONT_NAMES, FONT_SIZES, formatLabel, numberFormats, type CalcUI } from './commands';
 import { chartFormatRibbon } from '../chart/commands';
 import { chartEntries, contextualTabs, developerTab, insertGroups, pageTab, reviewTab, type ContextFlags } from './ribbonObjects';
@@ -194,6 +196,8 @@ function AlignGroup() {
         <Sep />
         <Item item={btn('calc.indentLess')} />
         <Item item={btn('calc.indentMore')} />
+        <Sep />
+        <Item item={{ kind: 'dropdown', id: 'orientMenu', label: 'Orientación', icon: 'rotate3d', size: 'small', iconOnly: true, keytip: 'FQ', entries: ['calc.orient.ccw', 'calc.orient.cw', 'calc.orient.stack', 'calc.orient.up', 'calc.orient.down', 'calc.orient.none'].map((c) => ({ kind: 'command' as const, command: c })) }} />
       </Row>
     </Rows>
   );
@@ -245,9 +249,12 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
               { kind: 'command', command: 'calc.pasteFormulas' },
               { kind: 'command', command: 'calc.pasteFormats' },
               { kind: 'command', command: 'calc.pasteTranspose' },
+              { kind: 'separator' },
+              { kind: 'command', command: 'calc.pasteSpecial' },
             ],
           },
           { kind: 'button', command: 'calc.cut', keytip: 'X' },
+          { kind: 'button', command: 'calc.formatPainter', keytip: 'FP' },
           { kind: 'button', command: 'calc.copy', keytip: 'C' },
         ],
       },
@@ -282,10 +289,28 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
         items: [
           {
             kind: 'dropdown',
+            id: 'formatAsTable',
+            label: 'Dar formato como tabla',
+            icon: 'tableGrid',
+            size: 'small',
+            keytip: 'T',
+            entries: (['Light', 'Medium', 'Dark'] as const).flatMap((fam) => [{ kind: 'header' as const, label: fam === 'Light' ? 'Claro' : fam === 'Medium' ? 'Medio' : 'Oscuro' }, ...TABLE_STYLE_NAMES.filter((n) => n.startsWith(`TableStyle${fam}`)).map((n) => ({ kind: 'command' as const, command: `calc.table.format.${n}` }))]),
+          },
+          {
+            kind: 'dropdown',
+            id: 'cellStyles',
+            label: 'Estilos de celda',
+            icon: 'highlighter',
+            size: 'small',
+            keytip: 'JE',
+            entries: [...new Set(CELL_STYLES.map((s) => s.group))].flatMap((g) => [{ kind: 'header' as const, label: g }, ...CELL_STYLES.filter((s) => s.group === g).map((s) => ({ kind: 'command' as const, command: `calc.cellStyle.${s.id}` }))]),
+          },
+          {
+            kind: 'dropdown',
             id: 'cfMenu',
             label: 'Formato condicional',
             icon: 'highlighter',
-            size: 'large',
+            size: 'small',
             keytip: 'L',
             entries: [
               { kind: 'header', label: 'Resaltar reglas de celdas' },
@@ -320,6 +345,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
             size: 'large',
             keytip: 'IC',
             entries: [
+              { kind: 'command', command: 'calc.insertCells' },
               { kind: 'command', command: 'calc.insertRows' },
               { kind: 'command', command: 'calc.insertCols' },
               { kind: 'command', command: 'calc.insertSheet' },
@@ -333,6 +359,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
             size: 'large',
             keytip: 'D',
             entries: [
+              { kind: 'command', command: 'calc.deleteCells' },
               { kind: 'command', command: 'calc.deleteRows' },
               { kind: 'command', command: 'calc.deleteCols' },
               { kind: 'command', command: 'calc.deleteSheet' },
@@ -392,6 +419,11 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
             entries: [
               { kind: 'command', command: 'calc.fillDown' },
               { kind: 'command', command: 'calc.fillRight' },
+              { kind: 'command', command: 'calc.fillUp' },
+              { kind: 'command', command: 'calc.fillLeft' },
+              { kind: 'separator' },
+              { kind: 'command', command: 'calc.fillSeries' },
+              { kind: 'command', command: 'calc.justify' },
             ],
           },
           {
@@ -437,6 +469,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
               { kind: 'command', command: 'calc.find' },
               { kind: 'command', command: 'calc.replace' },
               { kind: 'command', command: 'calc.goto' },
+              { kind: 'command', command: 'calc.gotoSpecial' },
               { kind: 'command', command: 'calc.selectObjects' },
             ],
           },

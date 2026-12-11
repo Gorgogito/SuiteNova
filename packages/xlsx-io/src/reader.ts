@@ -156,6 +156,11 @@ function loadStyles(wb: Workbook, doc: XNode, theme: string[]): StyleSheet {
       if (attr(al, 'wrapText') === '1' || attr(al, 'wrapText') === 'true') st.wrap = true;
       const ind = Number(attr(al, 'indent') ?? 0);
       if (ind > 0) st.indent = ind;
+      // textRotation: 0-90 counter-clockwise, 91-180 clockwise (value - 90), 255 stacked
+      const rot = Number(attr(al, 'textRotation') ?? 0);
+      if (rot === 255) st.rotation = 255;
+      else if (rot > 0 && rot <= 90) st.rotation = rot;
+      else if (rot > 90 && rot <= 180) st.rotation = -(rot - 90);
     }
     return wb.styles.intern(st);
   });

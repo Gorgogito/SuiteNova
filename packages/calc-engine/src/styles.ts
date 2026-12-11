@@ -32,6 +32,8 @@ export interface Style {
   vAlign?: VAlign;
   wrap?: boolean;
   indent?: number;
+  /** Text angle in degrees, counter-clockwise (-90 to 90); 255 stacks the letters vertically, as Excel does. */
+  rotation?: number;
   top?: Border;
   right?: Border;
   bottom?: Border;

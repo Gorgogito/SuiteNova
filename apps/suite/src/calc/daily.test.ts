@@ -113,3 +113,16 @@ describe('legacy array formula range', () => {
     expect(d.notice).toMatch(/matriz/);
   });
 });
+
+describe('text orientation', () => {
+  it('turns the text and makes the row tall enough', () => {
+    const { d, sel, type } = make();
+    type('A1', 'Región del norte');
+    sel('A1');
+    d.setRotation(90);
+    expect(d.wb.getStyle(d.activeSheetId, 0, 0).rotation).toBe(90);
+    expect(d.wb.sheet(d.activeSheetId).rowHeights.get(0)).toBeGreaterThan(60);
+    d.setRotation(0);
+    expect(d.wb.getStyle(d.activeSheetId, 0, 0).rotation).toBeUndefined();
+  });
+});

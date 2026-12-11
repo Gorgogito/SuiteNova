@@ -25,6 +25,7 @@ import { ProtectBookDialog, ProtectSheetDialog, UnprotectDialog } from './dlg-pr
 import { PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDialog } from './dlg-pivot';
 import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
+import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
 import { SlicerDialog, SparklineDialog, TableCreateDialog, TableResizeDialog } from './dlg-table';
 import { VERSION } from '../version';
 
@@ -51,7 +52,7 @@ function GoToDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
   };
   const names = [...ui.doc.wb.names.values()];
   return (
-    <Modal title={t('Ir a')} onClose={onClose} actions={<><Button onClick={onClose}>{t('Cancelar')}</Button><Button appearance="primary" onClick={go}>{t('Aceptar')}</Button></>}>
+    <Modal title={t('Ir a')} onClose={onClose} actions={<><Button onClick={() => { onClose(); ui.openDialog('gotoSpecial'); }}>{t('Especial…')}</Button><Button onClick={onClose}>{t('Cancelar')}</Button><Button appearance="primary" onClick={go}>{t('Aceptar')}</Button></>}>
       <div style={field}>
         <label htmlFor="goto">{t('Referencia (A1, B2:D9, Hoja2!C3 o un nombre)')}</label>
         <Input id="goto" autoFocus value={text} onChange={(_e, v) => { setText(v.value); setErr(''); }} onKeyDown={(e) => e.key === 'Enter' && go()} />
@@ -83,6 +84,7 @@ function FormatDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
   const [vAlign, setVAlign] = useState<string>(cur.vAlign ?? 'bottom');
   const [wrap, setWrap] = useState(!!cur.wrap);
   const [indent, setIndent] = useState(cur.indent ?? 0);
+  const [rotation, setRotation] = useState(cur.rotation ?? 0);
   const [fontName, setFontName] = useState(cur.fontName ?? d.wb.defaultFont.name);
   const [fontSize, setFontSize] = useState(cur.fontSize ?? d.wb.defaultFont.size);
   const [bold, setBold] = useState(!!cur.bold);
@@ -108,6 +110,7 @@ function FormatDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
       vAlign: vAlign === 'bottom' ? undefined : vAlign,
       wrap: wrap || undefined,
       indent: indent || undefined,
+      rotation: rotation || undefined,
       fontName: fontName === d.wb.defaultFont.name ? undefined : fontName,
       fontSize: fontSize === d.wb.defaultFont.size ? undefined : fontSize,
       bold: bold || undefined,
@@ -181,6 +184,10 @@ function FormatDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
           <div style={field}>
             <label htmlFor="indent">{t('Sangría')}</label>
             <Input id="indent" type="number" min={0} max={15} value={String(indent)} onChange={(_e, v) => setIndent(Math.max(0, Math.min(15, Number(v.value) || 0)))} />
+          </div>
+          <div style={field}>
+            <label htmlFor="rotation">{t('Orientación (grados, 255 = vertical)')}</label>
+            <Input id="rotation" type="number" min={-90} max={255} value={String(rotation)} onChange={(_e, v) => { const n = Math.round(Number(v.value) || 0); setRotation(n === 255 ? 255 : Math.max(-90, Math.min(90, n))); }} />
           </div>
           <Checkbox label={t('Ajustar texto')} checked={wrap} onChange={(_e, v) => setWrap(!!v.checked)} />
         </div>
@@ -572,6 +579,15 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <FindDialog ui={ui} replace={false} onClose={close} />;
     case 'replace':
       return <FindDialog ui={ui} replace onClose={close} />;
+    case 'series':
+      return <SeriesDialog ui={ui} onClose={close} />;
+    case 'gotoSpecial':
+      return <GoToSpecialDialog ui={ui} onClose={close} />;
+    case 'insertCells':
+    case 'deleteCells':
+      return <CellsDialog ui={ui} insert={kind === 'insertCells'} onClose={close} />;
+    case 'pasteSpecial':
+      return <PasteSpecialDialog ui={ui} onClose={close} />;
     case 'goto':
       return <GoToDialog ui={ui} onClose={close} />;
     case 'format':
@@ -609,7 +625,7 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
     case 'note':
       return <NoteDialog ui={ui} onClose={close} />;
     case 'tableCreate':
-      return <TableCreateDialog ui={ui} onClose={close} />;
+      return <TableCreateDialog ui={ui} onClose={close} style={(arg as { style?: string } | undefined)?.style} />;
     case 'shapeFormat':
       return <ShapeFormatDialog ui={ui} onClose={close} />;
     case 'pictureCorrections':

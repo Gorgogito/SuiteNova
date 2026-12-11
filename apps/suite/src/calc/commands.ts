@@ -1,4 +1,5 @@
-import { ICON_COUNTS, defaultIconThresholds, formatValue, isDateFormat, normRect, type CFKind, type CFRule, type IconSetName, type Rect, type Style } from '@suitenova/calc-engine';
+import { CELL_STYLES } from './cellstyles';
+import { ICON_COUNTS, MAX_COLS, MAX_ROWS, defaultIconThresholds, formatValue, isDateFormat, normRect, type CFKind, type CFRule, type IconSetName, type Rect, type Style } from '@suitenova/calc-engine';
 import type { CommandDef } from '@suitenova/core-ui';
 import { paletteOf } from '@suitenova/theme-core';
 import { chartFormatCommands } from '../chart/commands';
@@ -63,7 +64,12 @@ export type DialogKind =
   | 'spell'
   | 'reviewOptions'
   | 'userDict'
-  | 'autocorrect';
+  | 'autocorrect'
+  | 'pasteSpecial'
+  | 'gotoSpecial'
+  | 'series'
+  | 'insertCells'
+  | 'deleteCells';
 
 export interface CalcUI {
   doc: CalcDoc;
@@ -215,6 +221,25 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.pasteValues', label: 'Pegar valores', icon: 'paste', enabled: () => !editing(), run: () => void pasteFromSystem('values') });
   add({ id: 'calc.pasteFormulas', label: 'Pegar fórmulas', icon: 'paste', enabled: () => !editing(), run: () => void pasteFromSystem('formulas') });
   add({ id: 'calc.pasteFormats', label: 'Pegar formato', icon: 'paste', enabled: () => !editing(), run: () => void pasteFromSystem('formats') });
+  let painterAt = 0;
+  add({
+    id: 'calc.formatPainter',
+    label: 'Copiar formato',
+    icon: 'paintbrush',
+    description: 'Copia el formato de la selección y lo aplica a lo próximo que seleccione. Con doble clic sigue activo hasta pulsar Esc.',
+    enabled: () => !editing(),
+    checked: () => !!d.painter,
+    run: () => {
+      const now = Date.now();
+      if (d.painter) {
+        // a second click right away keeps the painter on until Esc
+        if (now - painterAt < 450) d.startPainter(true);
+        else d.cancelPainter();
+      } else d.startPainter(false);
+      painterAt = now;
+    },
+  });
+  add({ id: 'calc.pasteSpecial', label: 'Pegado especial…', icon: 'paste', shortcut: 'Ctrl+Alt+V', description: 'Pega solo una parte de lo copiado (valores, formatos, anchos…), con una operación, omitiendo blancos o transpuesto.', enabled: () => !editing(), run: () => ui.openDialog('pasteSpecial') });
   add({ id: 'calc.pasteTranspose', label: 'Pegar transpuesto', icon: 'paste', enabled: () => !editing(), run: () => void pasteFromSystem('transpose') });
 
   // ---- font
@@ -255,6 +280,16 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
     ['calc.alignBottom', 'bottom', 'Alinear en la parte inferior', 'alignBottom'],
   ];
   for (const [id, v, label, icon] of valigns) add({ id, label, icon, checked: () => (style().vAlign ?? 'bottom') === v, run: () => d.applyStyle({ vAlign: v === 'bottom' ? undefined : v }, 'Alineación') });
+  const orient: [string, number, string, string][] = [
+    ['calc.orient.none', 0, 'Sin rotación', 'Texto horizontal.'],
+    ['calc.orient.ccw', 45, 'Ángulo ascendente', 'Gira el texto 45 grados hacia arriba.'],
+    ['calc.orient.cw', -45, 'Ángulo descendente', 'Gira el texto 45 grados hacia abajo.'],
+    ['calc.orient.stack', 255, 'Texto vertical', 'Apila las letras una debajo de otra.'],
+    ['calc.orient.up', 90, 'Girar texto hacia arriba', 'Gira el texto 90 grados hacia arriba.'],
+    ['calc.orient.down', -90, 'Girar texto hacia abajo', 'Gira el texto 90 grados hacia abajo.'],
+  ];
+  for (const [id, deg, label, description] of orient) add({ id, label, icon: 'file', description, checked: () => (style().rotation ?? 0) === deg, run: () => d.setRotation(deg) });
+  for (const s of CELL_STYLES) add({ id: `calc.cellStyle.${s.id}`, label: s.label, icon: 'highlighter', enabled: () => !editing(), run: () => d.applyStyle(s.patch, 'Estilo de celda') });
   add({ id: 'calc.wrap', label: 'Ajustar texto', icon: 'file', checked: () => !!style().wrap, run: () => d.toggleStyle('wrap') });
   add({ id: 'calc.indentMore', label: 'Aumentar sangría', icon: 'indentMore', run: () => d.applyStyle({ indent: (style().indent ?? 0) + 1 }, 'Sangría') });
   add({ id: 'calc.indentLess', label: 'Disminuir sangría', icon: 'indentLess', enabled: () => (style().indent ?? 0) > 0, run: () => d.applyStyle({ indent: Math.max(0, (style().indent ?? 0) - 1) || undefined }, 'Sangría') });
@@ -286,6 +321,11 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.formatCells', label: 'Formato de celdas…', icon: 'settings', shortcut: 'Ctrl+1', run: () => ui.openDialog('format') });
 
   // ---- cells
+  // with whole rows or columns selected there is nothing to ask: they are inserted or deleted straight away, as in Excel
+  const wholeRows = () => d.activeRange.c1 === 0 && d.activeRange.c2 === MAX_COLS - 1;
+  const wholeCols = () => d.activeRange.r1 === 0 && d.activeRange.r2 === MAX_ROWS - 1;
+  add({ id: 'calc.insertCells', label: 'Insertar celdas…', icon: 'plus', shortcut: 'Ctrl+Shift+=', description: 'Inserta celdas en blanco y desplaza las demás hacia la derecha o hacia abajo.', enabled: () => !editing(), run: () => (wholeRows() ? d.insertRows() : wholeCols() ? d.insertCols() : ui.openDialog('insertCells')) });
+  add({ id: 'calc.deleteCells', label: 'Eliminar celdas…', icon: 'trash', shortcut: 'Ctrl+-', description: 'Elimina las celdas seleccionadas y desplaza las demás hacia la izquierda o hacia arriba.', enabled: () => !editing(), run: () => (wholeRows() ? d.deleteRows() : wholeCols() ? d.deleteCols() : ui.openDialog('deleteCells')) });
   add({ id: 'calc.insertRows', label: 'Insertar filas', icon: 'rows', run: () => d.insertRows() });
   add({ id: 'calc.insertCols', label: 'Insertar columnas', icon: 'columns', run: () => d.insertCols() });
   add({ id: 'calc.insertSheet', label: 'Insertar hoja', icon: 'new', shortcut: 'Shift+F11', run: () => d.addSheet() });
@@ -330,6 +370,11 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   } });
   add({ id: 'calc.find', label: 'Buscar…', icon: 'search', shortcut: 'Ctrl+F', run: () => ui.openDialog('find') });
   add({ id: 'calc.replace', label: 'Reemplazar…', icon: 'replace', shortcut: 'Ctrl+H', run: () => ui.openDialog('replace') });
+  add({ id: 'calc.fillUp', label: 'Hacia arriba', icon: 'fillDown', description: 'Copia la última fila de la selección en las de encima.', enabled: () => !editing(), run: () => d.fillUp() });
+  add({ id: 'calc.fillLeft', label: 'Hacia la izquierda', icon: 'fillDown', description: 'Copia la última columna de la selección en las de la izquierda.', enabled: () => !editing(), run: () => d.fillLeft() });
+  add({ id: 'calc.fillSeries', label: 'Series…', icon: 'fillDown', description: 'Rellena la selección con una serie lineal, geométrica o de fechas, con incremento y límite.', enabled: () => !editing(), run: () => ui.openDialog('series') });
+  add({ id: 'calc.justify', label: 'Justificar', icon: 'alignLeft', description: 'Redistribuye el texto de una columna en líneas que caben en el ancho de la selección.', enabled: () => !editing(), run: () => { const err = d.justify(); if (err) d.setNotice(err); } });
+  add({ id: 'calc.gotoSpecial', label: 'Ir a especial…', icon: 'search', description: 'Selecciona las celdas de un tipo: comentarios, constantes, fórmulas, en blanco, diferencias, precedentes, dependientes…', enabled: () => !editing(), run: () => ui.openDialog('gotoSpecial') });
   add({ id: 'calc.goto', label: 'Ir a…', icon: 'search', shortcut: ['Ctrl+G', 'F5'], run: () => ui.openDialog('goto') });
 
   function sortActive(asc: boolean) {

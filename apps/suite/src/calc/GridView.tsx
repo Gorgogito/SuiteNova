@@ -416,6 +416,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
         }
         setResizeGuide(null);
       }
+      if (doc.painter && (d.kind === 'select' || d.kind === 'cols' || d.kind === 'rows')) doc.applyPainter();
       wantVisible.current = true;
     };
     window.addEventListener('mousemove', move);
@@ -546,6 +547,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
         doc.beginEdit({ text: '', mode: 'enter' });
         break;
       case 'Escape':
+        doc.cancelPainter();
         doc.clearClipboardMarks();
         return;
       case ' ':
@@ -648,7 +650,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
   })();
 
   return (
-    <div className="calc-grid" ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} onCopy={onCopy} onCut={onCut} onPaste={onPaste} onWheel={onWheel} style={{ cursor }}>
+    <div className="calc-grid" ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} onCopy={onCopy} onCut={onCut} onPaste={onPaste} onWheel={onWheel} style={{ cursor: doc.painter ? 'copy' : cursor }}>
       <canvas ref={canvasRef} className="calc-grid__canvas" />
       <div
         ref={scrollerRef}

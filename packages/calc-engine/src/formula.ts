@@ -269,3 +269,49 @@ export function adjustForStructure(n: Node, formulaSheet: string, ch: StructureC
     return undefined;
   });
 }
+
+export interface CellShift {
+  /** Sheet whose cells move. */
+  sheet: string;
+  /** The inserted or deleted cells. */
+  rect: { r1: number; c1: number; r2: number; c2: number };
+  /** `down`/`right` insert the rectangle and push the cells after it; `up`/`left` delete it and pull them back. */
+  dir: 'down' | 'right' | 'up' | 'left';
+}
+
+/** References after inserting or deleting cells with a shift (not whole rows or columns): only what sits in the rectangle's rows or columns moves. */
+export function adjustForCellShift(n: Node, formulaSheet: string, sh: CellShift): Node {
+  const vertical = sh.dir === 'down' || sh.dir === 'up';
+  const insert = sh.dir === 'down' || sh.dir === 'right';
+  const key = vertical ? 'row' : 'col';
+  const across = vertical ? 'col' : 'row';
+  const s1 = vertical ? sh.rect.r1 : sh.rect.c1;
+  const s2 = vertical ? sh.rect.r2 : sh.rect.c2;
+  const q1 = vertical ? sh.rect.c1 : sh.rect.r1;
+  const q2 = vertical ? sh.rect.c2 : sh.rect.r2;
+  const count = s2 - s1 + 1;
+  const targets = (s?: string, end?: string) => (s ?? formulaSheet).toLowerCase() === sh.sheet.toLowerCase() || end?.toLowerCase() === sh.sheet.toLowerCase();
+  return mapNode(n, (x) => {
+    if (x.t === 'ref' && targets(x.sheet, x.sheetEnd)) {
+      const q = x.a[across];
+      if (q < q1 || q > q2) return undefined;
+      const p = x.a[key];
+      if (insert) return p >= s1 ? { ...x, a: { ...x.a, [key]: p + count } } : undefined;
+      if (p >= s1 && p <= s2) return ERR_REF;
+      return p > s2 ? { ...x, a: { ...x.a, [key]: p - count } } : undefined;
+    }
+    if (x.t === 'range' && targets(x.sheet, x.sheetEnd) && !x.whole) {
+      if (x.a[across] < q1 || x.b[across] > q2) return undefined;
+      const lo = x.a[key];
+      const hi = x.b[key];
+      if (insert) {
+        return { ...x, a: { ...x.a, [key]: lo >= s1 ? lo + count : lo }, b: { ...x.b, [key]: hi >= s1 ? hi + count : hi } };
+      }
+      if (lo >= s1 && hi <= s2) return ERR_REF;
+      const nlo = lo > s2 ? lo - count : lo >= s1 ? s1 : lo;
+      const nhi = hi > s2 ? hi - count : hi >= s1 ? s1 - 1 : hi;
+      return { ...x, a: { ...x.a, [key]: nlo }, b: { ...x.b, [key]: nhi } };
+    }
+    return undefined;
+  });
+}

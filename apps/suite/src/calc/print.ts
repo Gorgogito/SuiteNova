@@ -140,6 +140,11 @@ export function layoutPrint(doc: CalcDoc, scope: PrintScope): PrintLayout {
 
 // ------------------------------------------------------------------------------------------------ HTML
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
+/** A rotated cell text in print: stacked letters, or the angle around the centre of the text. */
+function rotationCss(rot: number): string {
+  if (rot === 255) return 'writing-mode:vertical-rl;text-orientation:upright;white-space:nowrap;';
+  return `display:inline-block;white-space:nowrap;transform:rotate(${-rot}deg);`;
+}
 const BORDER: Record<string, string> = { thin: '1px solid', medium: '2px solid', thick: '3px solid', dashed: '1px dashed', dotted: '1px dotted', double: '3px double', hair: '1px dotted' };
 
 function cssOf(style: Style, fill: string | undefined, defFont: { name: string; size: number }): string {
@@ -325,7 +330,7 @@ function pageHtml(o: HtmlOptions, p: PrintPage, total: number): string {
       const jc = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
       const wrap = style.wrap && !isNum ? 'white-space:pre-wrap;word-break:break-word' : 'white-space:nowrap';
       parts.push(
-        `<div class="c" style="left:${headW + offX + xs.get(c)!}px;top:${headH + offY + ys.get(r)!}px;width:${w}px;height:${h}px;${grid}${css};justify-content:${jc};text-align:${align}">${bar}<span style="${wrap};overflow:hidden;max-width:100%;position:relative">${inner}</span></div>`,
+        `<div class="c" style="left:${headW + offX + xs.get(c)!}px;top:${headH + offY + ys.get(r)!}px;width:${w}px;height:${h}px;${grid}${css};justify-content:${jc};text-align:${align}">${bar}<span style="${style.rotation ? rotationCss(style.rotation) : `${wrap};overflow:hidden;max-width:100%;`}position:relative">${inner}</span></div>`,
       );
     }
   }

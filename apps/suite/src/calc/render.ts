@@ -721,6 +721,11 @@ function drawPane(o: DrawOptions, g: PaneGeometry, mergeOf: Map<number, Rect>, m
     const pad = 3 * z + (style.indent ?? 0) * 9 * z;
     const lineH = (style.fontSize ?? 11) * (96 / 72) * z * 1.2;
 
+    if (style.rotation) {
+      drawRotated(text, style, align, x, y, w, h, lineH, pad);
+      return;
+    }
+
     if (style.wrap && !isNum) {
       const lines = wrapLines(ctx, text, Math.max(10, w - pad * 2));
       const total = lines.length * lineH;
@@ -782,6 +787,36 @@ function drawPane(o: DrawOptions, g: PaneGeometry, mergeOf: Map<number, Rect>, m
     const tx = align === 'center' ? left + (right - left - tw) / 2 : align === 'right' ? right - pad - tw : left + pad;
     ctx.fillText(shown, tx, ty);
     decorate(style, tx, ty, tw);
+    ctx.restore();
+  }
+
+  /** Text at an angle (or stacked): the rotated box of the text goes where the alignment puts it, and the text is drawn around its centre. */
+  function drawRotated(text: string, style: Style, align: string, x: number, y: number, w: number, h: number, lineH: number, pad: number): void {
+    const stacked = style.rotation === 255;
+    const first = text.split('\n')[0] ?? '';
+    const lines = stacked ? [...first] : [first];
+    const tw = stacked ? Math.max(0, ...lines.map((ch) => ctx.measureText(ch).width)) : ctx.measureText(first).width;
+    const th = stacked ? lines.length * lineH : lineH;
+    const rad = stacked ? 0 : (-(style.rotation ?? 0) * Math.PI) / 180;
+    const bw = Math.abs(Math.cos(rad)) * tw + Math.abs(Math.sin(rad)) * th;
+    const bh = Math.abs(Math.sin(rad)) * tw + Math.abs(Math.cos(rad)) * th;
+    const vAlign = style.vAlign ?? 'bottom';
+    const cx = align === 'center' ? x + w / 2 : align === 'right' ? x + w - pad - bw / 2 : x + pad + bw / 2;
+    const cy = vAlign === 'top' ? y + 2 + bh / 2 : vAlign === 'middle' ? y + h / 2 : y + h - 2 - bh / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (stacked) {
+      lines.forEach((ch, i) => ctx.fillText(ch, cx, cy - th / 2 + lineH * (i + 0.5)));
+    } else {
+      ctx.translate(cx, cy);
+      ctx.rotate(rad);
+      ctx.fillText(first, 0, 0);
+      decorate(style, -tw / 2, 0, tw);
+    }
     ctx.restore();
   }
 

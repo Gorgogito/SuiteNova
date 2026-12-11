@@ -17,7 +17,7 @@ export function parseRangeText(text: string): { rect: Rect; sheet?: string } | n
 
 export const rectText = (r: Rect): string => (r.r1 === r.r2 && r.c1 === r.c2 ? formatA1(r.r1, r.c1, true, true) : `${formatA1(r.r1, r.c1, true, true)}:${formatA1(r.r2, r.c2, true, true)}`);
 
-export function TableCreateDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
+export function TableCreateDialog({ ui, onClose, style }: { ui: CalcUI; onClose: () => void; style?: string }) {
   const d = ui.doc;
   const block = d.x.defaultBlock();
   const [range, setRange] = useState(block ? rectText(block) : '');
@@ -28,7 +28,14 @@ export function TableCreateDialog({ ui, onClose }: { ui: CalcUI; onClose: () => 
     if (!parsed) return setError(t('La referencia no es válida.'));
     const err = d.x.createTable(header, parsed.rect);
     if (err) setError(err);
-    else onClose();
+    else {
+      const made = d.x.tableAtActive()?.table;
+      if (style && made) {
+        d.x.editTable(made.id, 'Estilo de tabla', (t) => void (t.style = style));
+        d.mergeLastUndo();
+      }
+      onClose();
+    }
   };
   return (
     <Modal title={t('Crear tabla')} onClose={onClose} actions={<><Button onClick={onClose}>{t('Cancelar')}</Button><Button appearance="primary" disabled={!parsed} onClick={go}>{t('Aceptar')}</Button></>}>

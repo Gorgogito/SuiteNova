@@ -30,6 +30,7 @@ import './messages-chartfit';
 import './messages-cf2';
 import './messages-filter2';
 import './messages-stat';
+import './messages-edit';
 import './messages-shape';
 import '../wordart/messages';
 import '../math/messages';
@@ -53,7 +54,7 @@ const CSV_FILTERS = [{ name: 'CSV (delimitado por comas)', extensions: ['csv'] }
 
 type MenuTarget = 'cell' | 'col' | 'row';
 const MENUS: Record<MenuTarget, (string | '-')[]> = {
-  cell: ['calc.cut', 'calc.copy', 'calc.paste', 'calc.pasteValues', 'calc.pasteFormulas', 'calc.pasteFormats', 'calc.pasteTranspose', '-', 'calc.insertRows', 'calc.insertCols', 'calc.deleteRows', 'calc.deleteCols', 'calc.clearContents', 'calc.clearFormats', '-', 'calc.filter', 'calc.sortAsc', 'calc.sortDesc', '-', 'calc.comment.new', 'calc.note.new', 'calc.link', '-', 'calc.formatCells'],
+  cell: ['calc.cut', 'calc.copy', 'calc.paste', 'calc.pasteValues', 'calc.pasteFormulas', 'calc.pasteFormats', 'calc.pasteTranspose', '-', 'calc.insertCells', 'calc.deleteCells', 'calc.clearContents', 'calc.clearFormats', '-', 'calc.filter', 'calc.sortAsc', 'calc.sortDesc', '-', 'calc.comment.new', 'calc.note.new', 'calc.link', '-', 'calc.formatCells'],
   col: ['calc.cut', 'calc.copy', 'calc.paste', '-', 'calc.insertCols', 'calc.deleteCols', 'calc.clearContents', '-', 'calc.hideCols', 'calc.showCols', 'calc.colWidth', 'calc.autoFitCols'],
   row: ['calc.cut', 'calc.copy', 'calc.paste', '-', 'calc.insertRows', 'calc.deleteRows', 'calc.clearContents', '-', 'calc.hideRows', 'calc.showRows', 'calc.rowHeight', 'calc.autoFitRows'],
 };

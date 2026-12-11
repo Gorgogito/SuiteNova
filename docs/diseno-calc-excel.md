@@ -147,3 +147,15 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Pegar y copiar HTML con bordes (`cssBorder`). Anchos de columna: no se copian, como en Excel.
 - Matricial heredada: llaves y fórmula del rango en cada celda hija; editar una parte avisa y no abre el editor.
 - Comprobado en la interfaz real: `=1/3` → 0,333333; `=123456789*10` → 1,23E+09; la celda hija muestra `{=A1:A2*2}` y avisa al editarla. Pruebas: apps/suite 764, calc-engine 311, e2e de Calc y de uso diario en verde.
+
+### Fase 3 — Edición y estilos (hecha, sin commit)
+
+- Pegado especial: `PasteOptions` y `pasteCell`/`pasteExtras` en `doc.ts`; diálogo en `dlg-edit.tsx`; Ctrl+Alt+V.
+- Copiar formato: `painter` en el documento, gancho en `mouseup` de `GridView`.
+- Insertar y eliminar celdas: `adjustForCellShift` (calc-engine, `formula.ts`) y `CalcDoc.shiftCells`; las referencias y los rangos se ajustaron igual que Excel en las cuatro mediciones hechas (insertar abajo y a la derecha, eliminar arriba).
+- Ir a especial: `gotospecial.ts` con 14 tipos.
+- Orientación: `Style.rotation` (-90 a 90, 255 apilado), dibujo en `render.ts`, impresión en `print.ts`, xlsx `textRotation`.
+- Series: `seriesAfter`/`seriesCountFor` en `series.ts`; hacia arriba, a la izquierda y justificar en `doc.ts`. Medido en Excel: mes desde 31-ene (29-feb, 31-mar, 30-abr), año desde 29-feb (28-feb), laborables, geométrica con límite 100 (hasta 64) y lineal -3 con límite 0.
+- Estilos de celda: `cellstyles.ts` (36 estilos); Dar formato como tabla reutiliza el diálogo de crear tabla.
+- Cinta: Copiar formato en Portapapeles; Orientación (icono) en Alineación; Dar formato como tabla y Estilos de celda en Estilos; Series, Hacia arriba, A la izquierda y Justificar en Rellenar; Ir a especial en Buscar.
+- Verificado: apps/suite 794 pruebas, calc-engine 311, xlsx-io 100; tipos limpios; e2e de Calc, uso diario, edición (7 comprobaciones nuevas con capturas), objetos, comentarios y protección en verde.

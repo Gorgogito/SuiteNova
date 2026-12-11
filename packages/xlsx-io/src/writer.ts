@@ -152,9 +152,10 @@ class StyleBuilder {
     const fill = this.fillXml(st.bg, st.bgRef);
     const border = this.borderXml(st);
     const fmt = this.numFmtId(st.numFmt);
-    const hasAlign = st.hAlign || st.vAlign || st.wrap || st.indent;
+    const hasAlign = st.hAlign || st.vAlign || st.wrap || st.indent || st.rotation;
+    const textRotation = st.rotation === undefined || st.rotation === 0 ? '' : st.rotation === 255 ? ' textRotation="255"' : ` textRotation="${st.rotation > 0 ? st.rotation : 90 - st.rotation}"`;
     const align = hasAlign
-      ? `<alignment${st.hAlign ? ` horizontal="${st.hAlign}"` : ''}${st.vAlign ? ` vertical="${st.vAlign === 'middle' ? 'center' : st.vAlign}"` : ''}${st.wrap ? ' wrapText="1"' : ''}${st.indent ? ` indent="${st.indent}"` : ''}/>`
+      ? `<alignment${st.hAlign ? ` horizontal="${st.hAlign}"` : ''}${st.vAlign ? ` vertical="${st.vAlign === 'middle' ? 'center' : st.vAlign}"` : ''}${st.wrap ? ' wrapText="1"' : ''}${st.indent ? ` indent="${st.indent}"` : ''}${textRotation}/>`
       : '';
     const prot = st.locked === false || st.hidden ? `<protection locked="${st.locked === false ? 0 : 1}"${st.hidden ? ' hidden="1"' : ''}/>` : '';
     const inner = align + prot;

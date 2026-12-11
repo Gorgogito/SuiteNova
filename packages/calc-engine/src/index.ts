@@ -1,9 +1,9 @@
 export { colToName, formatA1, formatRect, nameToCol, parseA1, cellKey, keyCol, keyRow, MAX_COLS, MAX_ROWS, normRect, rectContains, type CellAddr, type Rect } from './addr';
 export type { Node } from './ast';
 export { numberToText, textToNumber } from './coerce';
-export { serialFromDate, serialFromYMD, ymdFromSerial } from './dates';
+export { serialFromDate, serialFromYMD, weekdayFromSerial, ymdFromSerial } from './dates';
 export { BUILTIN_FORMATS, formatValue, generalFit, generalText, isDateFormat, type FormatLocale, type Formatted } from './format';
-export { adjustForStructure, mapNode, printFormula, renameSheetRefs, shiftRefs, walk, type StructureChange } from './formula';
+export { adjustForCellShift, adjustForStructure, mapNode, printFormula, renameSheetRefs, shiftRefs, walk, type CellShift, type StructureChange } from './formula';
 export { registry as functionRegistry } from './functions/index';
 export { parseInput, type InputOptions, type ParsedInput } from './input';
 export { FormulaSyntaxError, parseFormula } from './parser';

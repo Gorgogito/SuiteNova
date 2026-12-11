@@ -1,4 +1,5 @@
 import type { DocTheme } from '@suitenova/theme-core';
+import { findSpecial, type SpecialOptions } from './gotospecial';
 import type { HtmlGrid } from './htmlclip';
 import { applyOpenPolicy, type SignatureInfo } from '../macros/security';
 import {
@@ -17,9 +18,11 @@ import {
   colOffsetPx,
   rowOffsetPx,
   suggestChart,
+  E,
   formatA1,
   formatRect,
   formatValue,
+  adjustForCellShift,
   generalFit,
   functionRegistry,
   isDateFormat,
@@ -56,13 +59,21 @@ import { applyPreset, presetById } from '../chart/presets';
 import { CalcRuntime } from './macros';
 import { DocObjects, ENTRY_PENDING, overlaps } from './doc-objects';
 import { MSG_BOOK, ProtectionGuard } from './protection';
-import { fillSeries } from './series';
+import { fillSeries, seriesAfter, seriesCountFor, type SeriesOptions } from './series';
 import { MacroRecorder } from '../macros/recorder';
 import { CalcRecorder } from './recorder';
 import { t } from '@suitenova/core-ui';
 import { CalcImageOcr } from './ocr-images';
 import { CalcReader } from './read-aloud';
 import { findInText, replaceAllInText, type Compiled } from '@suitenova/find-core';
+
+function rectsIntersect(a: Rect, b: Rect): boolean {
+  return a.r1 <= b.r2 && a.r2 >= b.r1 && a.c1 <= b.c2 && a.c2 >= b.c1;
+}
+function intersectRect(a: Rect, b: Rect): Rect | null {
+  if (!rectsIntersect(a, b)) return null;
+  return { r1: Math.max(a.r1, b.r1), c1: Math.max(a.c1, b.c1), r2: Math.min(a.r2, b.r2), c2: Math.min(a.c2, b.c2) };
+}
 
 /** The parts of `r` not covered by `cut` (up to four rectangles). */
 export function subtractRect(r: Rect, cut: Rect): Rect[] {
@@ -123,6 +134,22 @@ export interface ClipData {
 }
 
 export type PasteMode = 'all' | 'values' | 'formulas' | 'formats' | 'transpose';
+
+/** What the Paste Special dialog offers. */
+export type PasteWhat = 'all' | 'formulas' | 'values' | 'formats' | 'comments' | 'validation' | 'allTheme' | 'allNoBorders' | 'colWidths' | 'formulasNumFmt' | 'valuesNumFmt';
+export interface PasteOptions {
+  what: PasteWhat;
+  op: 'none' | 'add' | 'sub' | 'mul' | 'div';
+  skipBlanks: boolean;
+  transpose: boolean;
+  /** Paste Link: the cells become references to the copied ones. */
+  link: boolean;
+}
+export const PASTE_DEFAULTS: PasteOptions = { what: 'all', op: 'none', skipBlanks: false, transpose: false, link: false };
+export function pasteOptionsOf(mode: PasteMode | PasteOptions): PasteOptions {
+  if (typeof mode !== 'string') return mode;
+  return mode === 'transpose' ? { ...PASTE_DEFAULTS, transpose: true } : { ...PASTE_DEFAULTS, what: mode };
+}
 
 interface HistoryEntry {
   label: string;
@@ -215,6 +242,8 @@ export class CalcDoc {
   macroSignature?: SignatureInfo;
   /** A short message for the status bar (why something was not done). */
   notice: string | null = null;
+  /** Format Painter: the styles of the copied block, waiting for the next selection (sticky = until Esc). */
+  painter: { styles: number[][]; sticky: boolean } | null = null;
   /** The table whose filter menu is open (the sheet's own filter when null). */
   filterTable: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -875,6 +904,73 @@ export class CalcDoc {
     return this.locale === 'es' ? `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}` : `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
   }
 
+  /** Copiar formato: remembers the look of the selection; the next selection receives it. */
+  startPainter(sticky: boolean): void {
+    this.commitIfEditing();
+    const r = normRect(this.activeRange);
+    const rows = Math.min(r.r2 - r.r1 + 1, 2000);
+    const cols = Math.min(r.c2 - r.c1 + 1, 200);
+    const styles: number[][] = [];
+    for (let i = 0; i < rows; i++) {
+      const line: number[] = [];
+      for (let j = 0; j < cols; j++) line.push(this.wb.getCell(this.activeSheetId, r.r1 + i, r.c1 + j)?.style ?? 0);
+      styles.push(line);
+    }
+    this.painter = { styles, sticky };
+    this.touch();
+  }
+
+  cancelPainter(): void {
+    if (!this.painter) return;
+    this.painter = null;
+    this.touch();
+  }
+
+  /** The selection is made: give it the remembered look (tiled when the selection is larger, the size of the source when it is one cell). */
+  applyPainter(): void {
+    const p = this.painter;
+    if (!p) return;
+    const h = p.styles.length;
+    const w = p.styles[0]?.length ?? 0;
+    if (!h || !w) return this.cancelPainter();
+    if (!p.sticky) this.painter = null;
+    if (!this.prot.canEdit(this.sel.ranges)) return this.touch();
+    const id = this.activeSheetId;
+    const r = normRect(this.activeRange);
+    const single = r.r1 === r.r2 && r.c1 === r.c2;
+    const area: Rect = single ? { r1: r.r1, c1: r.c1, r2: Math.min(MAX_ROWS - 1, r.r1 + h - 1), c2: Math.min(MAX_COLS - 1, r.c1 + w - 1) } : r;
+    this.run('Copiar formato', () => {
+      const patches: Patch[] = [];
+      for (let row = area.r1; row <= area.r2; row++) {
+        for (let col = area.c1; col <= area.c2; col++) {
+          const style = p.styles[(row - area.r1) % h]![(col - area.c1) % w]!;
+          const c = this.wb.getCell(id, row, col);
+          if ((c?.style ?? 0) === style) continue;
+          patches.push(this.pasteCell(id, row, col, { value: null, style }, 'formats', 0, 0));
+        }
+      }
+      return patches;
+    });
+    if (single && (h > 1 || w > 1)) this.selectRange(area, { row: area.r1, col: area.c1 });
+    this.touch();
+  }
+
+  /** Ir a especial: selects the cells of a kind. Returns a message when there are none. */
+  goToSpecial(o: SpecialOptions): string | null {
+    this.commitIfEditing();
+    const found = findSpecial(this, o);
+    if (!found) return 'No se encontraron celdas.';
+    const first = found[0]!;
+    this.view.sel = { ranges: found.slice(0, 5000), active: { row: first.r1, col: first.c1 }, anchor: { row: first.r1, col: first.c1 } };
+    this.touch();
+    return null;
+  }
+
+  /** Is there something copied inside Nova Calc (with formulas, formats and the rest)? */
+  hasOwnClip(): boolean {
+    return this.clip !== null;
+  }
+
   /** Is this text what our own copy left on the clipboard (so the internal copy, with its formulas and formats, is used)? */
   isOwnClip(text: string): boolean {
     return !!this.clip && text === this.clip.tsv;
@@ -928,6 +1024,36 @@ export class CalcDoc {
     if (what === 'formats' ? !this.prot.allowed('formatCells') : !this.prot.canEdit(this.sel.ranges)) return;
     if (what !== 'formats' && this.blockedByPivot(this.sel.ranges)) return;
     this.run(what === 'all' ? 'Borrar todo' : what === 'formats' ? 'Borrar formatos' : 'Borrar contenido', () => this.eachRange((r) => this.wb.clear(this.activeSheetId, r, what)));
+  }
+
+  /** Orientación del texto: sets the angle (0 straight, -90 to 90, 255 stacked) and makes the rows that have no height of their own tall enough. */
+  setRotation(deg: number): void {
+    if (!this.prot.allowed('formatCells')) return;
+    this.commitIfEditing();
+    const id = this.activeSheetId;
+    this.run('Orientación del texto', () => {
+      const patches: Patch[] = this.eachRange((r) => this.wb.formatRange(id, r, { rotation: deg === 0 ? undefined : deg }));
+      const heights = new Map<number, number>();
+      if (deg !== 0) {
+        for (const r of this.sel.ranges.map(normRect)) {
+          for (let row = r.r1; row <= Math.min(r.r2, this.sheet.maxRow); row++) {
+            if (this.sheet.rowHeights.has(row)) continue;
+            let need = 0;
+            for (let col = r.c1; col <= Math.min(r.c2, this.sheet.maxCol); col++) {
+              const text = this.display(id, row, col).text.split('\n')[0] ?? '';
+              const st = this.wb.getStyle(id, row, col);
+              const fs = (st.fontSize ?? 11) / 11;
+              const tw = text.length * 6.8 * fs * (st.bold ? 1.08 : 1);
+              const th = 16 * fs;
+              need = Math.max(need, deg === 255 ? text.length * th : Math.abs(Math.sin((deg * Math.PI) / 180)) * tw + Math.abs(Math.cos((deg * Math.PI) / 180)) * th);
+            }
+            if (need + 4 > 20) heights.set(row, Math.min(409 * 1.333, Math.ceil(need + 4)));
+          }
+        }
+      }
+      if (heights.size) patches.push(this.wb.editLayout(id, (s) => heights.forEach((h, row) => s.rowHeights.set(row, h))));
+      return patches;
+    });
   }
 
   applyStyle(patch: Partial<Record<keyof Style, unknown>>, label = 'Aplicar formato'): void {
@@ -1227,14 +1353,15 @@ export class CalcDoc {
   }
 
   /** Paste. `systemText` is what the OS clipboard holds; if it matches our last copy, formulas/styles are used. */
-  paste(systemText: string | null, mode: PasteMode = 'all', html?: HtmlGrid | null): string | null {
+  paste(systemText: string | null, modeArg: PasteMode | PasteOptions = 'all', html?: HtmlGrid | null): string | null {
     this.commitIfEditing();
+    const mode = pasteOptionsOf(modeArg);
     {
       const inner = this.clip && (systemText === null || systemText === this.clip.tsv) ? this.clip : null;
       const lines = inner ? null : (systemText ?? '').replace(/\r?\n$/, '').split(/\r?\n/);
       let h = inner ? inner.cells.length : (lines?.length ?? 1);
       let w = inner ? (inner.cells[0]?.length ?? 1) : Math.max(1, ...(lines ?? []).map((l) => l.split('\t').length));
-      if (mode === 'transpose') [h, w] = [w, h];
+      if (mode.transpose) [h, w] = [w, h];
       const sel = this.activeRange;
       if (!this.prot.canEdit([{ r1: sel.r1, c1: sel.c1, r2: Math.max(sel.r2, sel.r1 + h - 1), c2: Math.max(sel.c2, sel.c1 + w - 1) }])) return null;
     }
@@ -1249,7 +1376,7 @@ export class CalcDoc {
         const src = internal;
         const h = src.cells.length;
         const w = src.cells[0]?.length ?? 0;
-        const transpose = mode === 'transpose';
+        const transpose = mode.transpose;
         const th = transpose ? w : h;
         const tw = transpose ? h : w;
         // if the destination selection is a multiple of the source, tile the source
@@ -1272,11 +1399,12 @@ export class CalcDoc {
                 const dRow = row - (src.rect.r1 + (transpose ? j : i));
                 const dCol = col - (src.rect.c1 + (transpose ? i : j));
                 if (this.wb.getCell(id, row, col)?.spillOf !== undefined) continue;
-                patches.push(this.pasteCell(id, row, col, cell ?? null, mode, src.cut ? 0 : dRow, src.cut ? 0 : dCol));
+                patches.push(this.pasteCell(id, row, col, cell ?? null, mode, src.cut ? 0 : dRow, src.cut ? 0 : dCol, !src.cut && mode.link ? { sheetId: src.sheetId, row: src.rect.r1 + (transpose ? j : i), col: src.rect.c1 + (transpose ? i : j) } : undefined));
               }
             }
           }
         }
+        if (reps.r * reps.c === 1) patches.push(...this.pasteExtras(id, mode, src, origin, th, tw));
         if (src.cut) {
           // remove the originals (except where the paste landed on them) and redirect references
           const dest: Rect = { r1: origin.row, c1: origin.col, r2: origin.row + th - 1, c2: origin.col + tw - 1 };
@@ -1308,7 +1436,7 @@ export class CalcDoc {
           const t = grid[i]![j] ?? '';
           try {
             if (this.wb.getCell(id, target.row + i, target.col + j)?.spillOf !== undefined) continue;
-            if (mode === 'formats') continue;
+            if (mode.what === 'formats' || mode.what === 'comments' || mode.what === 'validation' || mode.what === 'colWidths') continue;
             patches.push(this.writeTyped(id, target.row + i, target.col + j, t));
             const look = html?.style[i]?.[j];
             if (look && Object.keys(look).length) patches.push(this.wb.formatRange(id, { r1: target.row + i, c1: target.col + j, r2: target.row + i, c2: target.col + j }, look));
@@ -1326,20 +1454,104 @@ export class CalcDoc {
     return error;
   }
 
-  private pasteCell(sheetId: number, row: number, col: number, cell: ClipCell | null, mode: PasteMode, dRow: number, dCol: number): Patch {
+  private pasteCell(sheetId: number, row: number, col: number, cell: ClipCell | null, oArg: PasteMode | PasteOptions, dRow: number, dCol: number, link?: { sheetId: number; row: number; col: number }): Patch {
+    const o = pasteOptionsOf(oArg);
     const existing = this.wb.getCell(sheetId, row, col);
     const keepStyle = existing?.style ?? 0;
-    if (mode === 'formats') return this.wb.setCell(sheetId, row, col, existing ? { value: existing.formula ? null : existing.value, formula: existing.formula?.text, style: cell?.style ?? 0 } : cell && cell.style ? { value: null, style: cell.style } : null);
+    const what = o.what;
+    if (what === 'comments' || what === 'validation' || what === 'colWidths') return [];
+    if (o.skipBlanks && (!cell || (cell.value === null && cell.formula === undefined))) return [];
+    if (what === 'formats') return this.wb.setCell(sheetId, row, col, existing ? { value: existing.formula ? null : existing.value, formula: existing.formula?.text, style: cell?.style ?? 0, cse: existing.formula?.cse } : cell && cell.style ? { value: null, style: cell.style } : null);
+    const keepsStyle = what === 'values' || what === 'formulas' || what === 'valuesNumFmt' || what === 'formulasNumFmt';
     if (!cell) {
       // pasting an empty source cell clears the destination
-      if (mode === 'values' || mode === 'formulas') return existing ? this.wb.setCell(sheetId, row, col, { value: null, style: keepStyle }) : [];
+      if (keepsStyle) return existing ? this.wb.setCell(sheetId, row, col, { value: null, style: keepStyle }) : [];
       return existing ? this.wb.setCell(sheetId, row, col, null) : [];
     }
     let formula = cell.formula;
     if (formula && (dRow || dCol)) formula = printFormula(shiftRefs(parseFormula(formula), dRow, dCol));
-    const style = mode === 'values' || mode === 'formulas' ? keepStyle : cell.style;
-    if (mode === 'values') return this.wb.setCell(sheetId, row, col, { value: cell.value, style });
+    let style = keepsStyle ? keepStyle : cell.style;
+    if (what === 'valuesNumFmt' || what === 'formulasNumFmt') style = this.wb.styles.derive(keepStyle, { numFmt: this.wb.styles.get(cell.style).numFmt });
+    if (what === 'allNoBorders') {
+      const es = this.wb.styles.get(keepStyle);
+      style = this.wb.styles.derive(cell.style, { top: es.top, right: es.right, bottom: es.bottom, left: es.left });
+    }
+    const valuesOnly = what === 'values' || what === 'valuesNumFmt';
+    if (link) {
+      const prefix = link.sheetId === sheetId ? '' : `'${this.wb.sheet(link.sheetId).name.replace(/'/g, "''")}'!`;
+      return this.wb.setCell(sheetId, row, col, { value: null, formula: prefix + formatA1(link.row, link.col), style });
+    }
+    if (o.op !== 'none') {
+      // the operation combines the copied number with what is already there
+      if (typeof cell.value !== 'number') return [];
+      const sym = { add: '+', sub: '-', mul: '*', div: '/' }[o.op];
+      if (existing?.formula) return this.wb.setCell(sheetId, row, col, { value: null, formula: `(${existing.formula.text})${sym}${cell.value}`, style });
+      const cur = existing?.value ?? null;
+      if (cur !== null && typeof cur !== 'number') return [];
+      const a = cur ?? 0;
+      const b = cell.value;
+      const r = o.op === 'add' ? a + b : o.op === 'sub' ? a - b : o.op === 'mul' ? a * b : b === 0 ? E.DIV0 : a / b;
+      return this.wb.setCell(sheetId, row, col, { value: r, style });
+    }
+    if (valuesOnly) return this.wb.setCell(sheetId, row, col, { value: cell.value, style });
     return this.wb.setCell(sheetId, row, col, formula ? { value: null, formula, style } : { value: cell.value, style });
+  }
+
+  /** Paste Special parts that do not live in the cells: comments, validation and column widths of the copied block. */
+  private pasteExtras(id: number, o: PasteOptions, src: ClipData, origin: CellPos, th: number, tw: number): Patch[] {
+    if (o.what !== 'comments' && o.what !== 'validation' && o.what !== 'colWidths' && o.what !== 'all' && o.what !== 'allTheme' && o.what !== 'allNoBorders') return [];
+    const out: Patch[] = [];
+    const sh = this.wb.sheet(src.sheetId);
+    const dRow = origin.row - src.rect.r1;
+    const dCol = origin.col - src.rect.c1;
+    const map = (r: number, c: number) => (o.transpose ? { row: origin.row + (c - src.rect.c1), col: origin.col + (r - src.rect.r1) } : { row: r + dRow, col: c + dCol });
+    const dest: Rect = { r1: origin.row, c1: origin.col, r2: origin.row + th - 1, c2: origin.col + tw - 1 };
+    if (o.what === 'comments' || o.what === 'all' || o.what === 'allTheme' || o.what === 'allNoBorders') {
+      const moved = sh.comments.filter((c) => rectContains(src.rect, c.row, c.col));
+      if (moved.length || o.what === 'comments') {
+        out.push(
+          this.wb.editLayout(id, (s) => {
+            if (o.what === 'comments') s.comments = s.comments.filter((c) => !rectContains(dest, c.row, c.col));
+            for (const c of moved) {
+              const p = map(c.row, c.col);
+              s.comments = s.comments.filter((x) => !(x.row === p.row && x.col === p.col));
+              s.comments.push({ ...c, row: p.row, col: p.col });
+            }
+          }),
+        );
+      }
+    }
+    if (o.what === 'validation' || o.what === 'all' || o.what === 'allTheme' || o.what === 'allNoBorders') {
+      const rules = sh.validations.filter((v) => v.ranges.some((r) => rectsIntersect(r, src.rect)));
+      if (rules.length || o.what === 'validation') {
+        out.push(
+          this.wb.editLayout(id, (s) => {
+            s.validations = s.validations.map((v) => ({ ...v, ranges: v.ranges.flatMap((r) => subtractRect(r, dest)) })).filter((v) => v.ranges.length);
+            for (const v of rules) {
+              const parts: Rect[] = [];
+              for (const r of v.ranges) {
+                const x = intersectRect(r, src.rect);
+                if (!x) continue;
+                const a = map(x.r1, x.c1);
+                const b = map(x.r2, x.c2);
+                parts.push(normRect({ r1: a.row, c1: a.col, r2: b.row, c2: b.col }));
+              }
+              if (parts.length) s.validations.push({ ...v, id: `${v.id}-p${s.validations.length}`, ranges: parts });
+            }
+          }),
+        );
+      }
+    }
+    if (o.what === 'colWidths') {
+      const widths = new Map<number, number>();
+      for (let c = src.rect.c1; c <= src.rect.c2; c++) widths.set(c, this.wb.colWidth(src.sheetId, c));
+      out.push(
+        this.wb.editLayout(id, (s) => {
+          for (const [c, w] of widths) s.colWidths.set(c + dCol, w);
+        }),
+      );
+    }
+    return out;
   }
 
   /** After a cut-paste within a sheet, make formulas that referenced the moved block follow it. */
@@ -1377,6 +1589,120 @@ export class CalcDoc {
   }
   fillRight(): void {
     this.fillDir('right');
+  }
+
+  fillUp(): void {
+    this.fillBackwards('up');
+  }
+  fillLeft(): void {
+    this.fillBackwards('left');
+  }
+
+  /** Rellenar hacia arriba / a la izquierda: the last row (or column) of the selection is copied to the others. */
+  private fillBackwards(dir: 'up' | 'left'): void {
+    this.commitIfEditing();
+    if (!this.prot.canEdit(this.sel.ranges)) return;
+    this.run(dir === 'up' ? 'Rellenar hacia arriba' : 'Rellenar hacia la izquierda', () =>
+      this.eachRange((r) => {
+        const patches: Patch[] = [];
+        const id = this.activeSheetId;
+        if (dir === 'up' ? r.r1 === r.r2 : r.c1 === r.c2) return [];
+        if (dir === 'up') {
+          for (let col = r.c1; col <= r.c2; col++) {
+            const src = this.snapshotCell(id, r.r2, col);
+            for (let row = r.r1; row < r.r2; row++) patches.push(this.pasteCell(id, row, col, src, 'all', row - r.r2, 0));
+          }
+        } else {
+          for (let row = r.r1; row <= r.r2; row++) {
+            const src = this.snapshotCell(id, row, r.c2);
+            for (let col = r.c1; col < r.c2; col++) patches.push(this.pasteCell(id, row, col, src, 'all', 0, col - r.c2));
+          }
+        }
+        return patches.flat();
+      }),
+    );
+  }
+
+  /** Rellenar > Series: each column (or row) of the selection is filled from its first cell with a linear, growth or date series. Returns an error message. */
+  fillSeriesWith(by: 'cols' | 'rows', o: SeriesOptions): string | null {
+    this.commitIfEditing();
+    if (!this.prot.canEdit(this.sel.ranges)) return null;
+    const id = this.activeSheetId;
+    let error: string | null = null;
+    this.run('Rellenar series', () =>
+      this.eachRange((r) => {
+        const patches: Patch[] = [];
+        const lines = by === 'cols' ? r.c2 - r.c1 + 1 : r.r2 - r.r1 + 1;
+        const len = by === 'cols' ? r.r2 - r.r1 : r.c2 - r.c1;
+        for (let l = 0; l < lines; l++) {
+          const row0 = by === 'cols' ? r.r1 : r.r1 + l;
+          const col0 = by === 'cols' ? r.c1 + l : r.c1;
+          const seed = this.snapshotCell(id, row0, col0);
+          if (!seed || seed.formula !== undefined || (typeof seed.value !== 'number' && o.type !== 'auto')) {
+            error = 'El primer valor de la serie debe ser un número o una fecha.';
+            return [];
+          }
+          let values: Scalar[];
+          let count = len;
+          if (len === 0) {
+            count = typeof seed.value === 'number' ? seriesCountFor(seed.value, o) : 0;
+            if (!count) {
+              error = 'Indique un límite que se alcance con el incremento.';
+              return [];
+            }
+          }
+          if (o.type === 'auto') values = fillSeries([seed.value], count, { increment: true });
+          else values = seriesAfter(seed.value as number, count, o);
+          values.forEach((v, k) => {
+            const row = by === 'cols' ? row0 + k + 1 : row0;
+            const col = by === 'cols' ? col0 : col0 + k + 1;
+            if (row < MAX_ROWS && col < MAX_COLS) patches.push(this.pasteCell(id, row, col, { value: v, style: seed.style }, 'all', 0, 0));
+          });
+          // cells after the limit are left empty, as Excel leaves them as they were
+        }
+        return patches.flat();
+      }),
+    );
+    return error;
+  }
+
+  /** Rellenar > Justificar: the text of a column of cells is redistributed in lines that fit the width of the selection. Returns an error message. */
+  justify(): string | null {
+    this.commitIfEditing();
+    const r = normRect(this.activeRange);
+    if (!this.prot.canEdit(this.sel.ranges)) return null;
+    const id = this.activeSheetId;
+    const words: string[] = [];
+    for (let row = r.r1; row <= r.r2; row++) {
+      const v = this.wb.getValue(id, row, r.c1);
+      if (typeof v === 'string' && v.trim()) words.push(...v.trim().split(/\s+/));
+      else if (v !== null && typeof v !== 'string') return 'Solo se puede justificar texto.';
+    }
+    if (!words.length) return null;
+    let px = 0;
+    for (let c = r.c1; c <= r.c2; c++) px += this.wb.colWidth(id, c);
+    const chars = Math.max(4, Math.floor((px - 6) / 6.8));
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      if (cur && (cur + ' ' + w).length > chars) {
+        lines.push(cur);
+        cur = w;
+      } else cur = cur ? cur + ' ' + w : w;
+    }
+    if (cur) lines.push(cur);
+    const need = r.r1 + lines.length - 1;
+    if (need >= MAX_ROWS) return 'No hay sitio para justificar el texto.';
+    for (let row = r.r2 + 1; row <= need; row++) if (this.wb.getCell(id, row, r.c1)?.value != null) return 'El texto no cabe: hay celdas con datos debajo del rango.';
+    this.run('Justificar', () => {
+      const patches: Patch[] = [];
+      for (let row = r.r1; row <= Math.max(r.r2, need); row++) {
+        const text = lines[row - r.r1];
+        patches.push(this.wb.setCell(id, row, r.c1, text === undefined ? (this.wb.getCell(id, row, r.c1) ? { value: null, style: this.wb.getCell(id, row, r.c1)!.style } : null) : { value: text, style: this.wb.getCell(id, row, r.c1)?.style ?? 0 }));
+      }
+      return patches;
+    });
+    return null;
   }
 
   private fillDir(dir: 'down' | 'right'): void {
@@ -1448,6 +1774,73 @@ export class CalcDoc {
   }
 
   // ---------------------------------------------------------------------------------- structure
+  /** Insertar celdas / Eliminar celdas: the cells of the selection are added or removed and the ones after them move. Returns an error message when it cannot be done. */
+  shiftCells(dir: 'down' | 'right' | 'up' | 'left'): string | null {
+    this.commitIfEditing();
+    const id = this.activeSheetId;
+    const r = normRect(this.activeRange);
+    const insert = dir === 'down' || dir === 'right';
+    const vertical = dir === 'down' || dir === 'up';
+    if (!this.prot.allowed(insert ? (vertical ? 'insertRows' : 'insertColumns') : vertical ? 'deleteRows' : 'deleteColumns')) return null;
+    if (this.blockedByPivot([r], id)) return null;
+    const sheet = this.wb.sheet(id);
+    const count = vertical ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
+    // the cells that move: everything beyond the rectangle along the shift
+    const lastRow = Math.max(sheet.maxRow, r.r2);
+    const lastCol = Math.max(sheet.maxCol, r.c2);
+    const block: Rect = dir === 'down' ? { r1: r.r1, c1: r.c1, r2: lastRow, c2: r.c2 } : dir === 'right' ? { r1: r.r1, c1: r.c1, r2: r.r2, c2: lastCol } : dir === 'up' ? { r1: r.r2 + 1, c1: r.c1, r2: lastRow, c2: r.c2 } : { r1: r.r1, c1: r.c2 + 1, r2: r.r2, c2: lastCol };
+    const dRow = dir === 'down' ? count : dir === 'up' ? -count : 0;
+    const dCol = dir === 'right' ? count : dir === 'left' ? -count : 0;
+    if (insert && (block.r2 + dRow >= MAX_ROWS || block.c2 + dCol >= MAX_COLS)) {
+      const k = [...sheet.cells.keys()].some((q) => rectContains(block, keyRow(q), keyCol(q)) && (keyRow(q) + dRow >= MAX_ROWS || keyCol(q) + dCol >= MAX_COLS));
+      if (k) return 'No se pueden insertar celdas: habría datos que saldrían de la hoja.';
+    }
+    const touched = (rect: Rect) => this.wb.sheet(id).merges.some((m) => rectsIntersect(m, rect) && !(rectContains(rect, m.r1, m.c1) && rectContains(rect, m.r2, m.c2)));
+    if (touched(insert ? block : { r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 })) return 'No se puede cambiar parte de una celda combinada.';
+    for (const [k, c] of sheet.cells) if (c.spillOf !== undefined && (rectContains(r, keyRow(k), keyCol(k)) || rectContains(block, keyRow(k), keyCol(k)))) return 'No se puede cambiar parte de una matriz.';
+    this.run(insert ? 'Insertar celdas' : 'Eliminar celdas', () => {
+      const patches: Patch[] = [];
+      const moving: { row: number; col: number; snap: { value: Scalar; formula?: string; style: number; cse?: boolean } }[] = [];
+      for (const [k, c] of sheet.cells) {
+        const row = keyRow(k);
+        const col = keyCol(k);
+        if (!insert && rectContains(r, row, col)) {
+          patches.push(this.wb.setCell(id, row, col, null));
+          continue;
+        }
+        if (rectContains(block, row, col)) moving.push({ row, col, snap: { value: c.formula ? null : c.value, formula: c.formula?.text, style: c.style, cse: c.formula?.cse } });
+      }
+      // far cells first so that nothing is written over a cell that has not moved yet
+      const along = (m: { row: number; col: number }) => (dRow ? m.row : m.col);
+      moving.sort((x, y) => along(x) - along(y));
+      const order = dRow > 0 || dCol > 0 ? moving.reverse() : moving;
+      for (const m of order) {
+        patches.push(this.wb.setCell(id, m.row, m.col, null));
+        patches.push(this.wb.setCell(id, m.row + dRow, m.col + dCol, m.snap));
+      }
+      // merges, notes and validation of the moved block go with it
+      patches.push(
+        this.wb.editLayout(id, (s) => {
+          s.merges = s.merges.map((m) => (rectContains(block, m.r1, m.c1) ? { r1: m.r1 + dRow, c1: m.c1 + dCol, r2: m.r2 + dRow, c2: m.c2 + dCol } : m)).filter((m) => insert || !rectContains(r, m.r1, m.c1));
+          s.comments = s.comments.filter((c) => insert || !rectContains(r, c.row, c.col)).map((c) => (rectContains(block, c.row, c.col) ? { ...c, row: c.row + dRow, col: c.col + dCol } : c));
+        }),
+      );
+      // references follow the cells (and a range that spans the place grows or shrinks)
+      const shift = { sheet: sheet.name, rect: r, dir };
+      for (const s of this.wb.sheets) {
+        const edits: { row: number; col: number; formula: string; style: number; cse?: boolean }[] = [];
+        for (const [k, c] of s.cells) {
+          if (!c.formula) continue;
+          const text = printFormula(adjustForCellShift(c.formula.ast, s.name, shift));
+          if (text !== c.formula.text) edits.push({ row: keyRow(k), col: keyCol(k), formula: text, style: c.style, cse: c.formula.cse });
+        }
+        for (const e of edits) patches.push(this.wb.setCell(s.id, e.row, e.col, { value: null, formula: e.formula, style: e.style, cse: e.cse }));
+      }
+      return patches;
+    });
+    return null;
+  }
+
   insertRows(): void {
     this.commitIfEditing();
     const r = this.activeRange;
