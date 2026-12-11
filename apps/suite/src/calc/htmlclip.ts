@@ -1,5 +1,5 @@
 /** What Excel, a web page or Word put on the clipboard as HTML: the first table, with the look of each cell. */
-import type { Style } from '@suitenova/calc-engine';
+import type { Border, Style } from '@suitenova/calc-engine';
 
 export interface HtmlCell {
   text: string;
@@ -49,6 +49,27 @@ function classRules(doc: Document): { tags: Record<string, Record<string, string
   return { tags, classes };
 }
 
+/** A CSS border ("1pt solid #000", ".5pt solid windowtext"), or undefined when there is none. */
+export function cssBorder(v: string | undefined): Border | undefined {
+  if (!v) return undefined;
+  const s = v.trim().toLowerCase();
+  if (!s || /\b(none|hidden)\b/.test(s)) return undefined;
+  const w = /([\d.]+)\s*(pt|px)?/.exec(s);
+  const pt = w ? (w[2] === 'px' ? Number(w[1]) * 0.75 : Number(w[1])) : 0.75;
+  if (w && pt === 0) return undefined;
+  const tokens = s.replace(/rgba?\([^)]*\)/g, (m) => m.replace(/\s+/g, '')).split(/\s+/);
+  const colorText = tokens.find((x) => x.startsWith('#') || x.startsWith('rgb') || (x in NAMED));
+  const color = colorText ? cssColor(colorText) : undefined;
+  let style: Border['style'] = 'thin';
+  if (/double/.test(s)) style = 'double';
+  else if (/dashed/.test(s)) style = 'dashed';
+  else if (/dotted/.test(s)) style = 'dotted';
+  else if (pt >= 2.25) style = 'thick';
+  else if (pt >= 1.5) style = 'medium';
+  else if (pt < 0.5) style = 'hair';
+  return color && color !== '#000000' ? { style, color } : { style };
+}
+
 function styleOf(d: Record<string, string>): Partial<Style> {
   const st: Partial<Style> = {};
   const fw = d['font-weight'];
@@ -71,6 +92,10 @@ function styleOf(d: Record<string, string>): Partial<Style> {
   const vt = (d['vertical-align'] ?? '').toLowerCase();
   if (vt === 'top') st.vAlign = 'top';
   else if (vt === 'middle') st.vAlign = 'middle';
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    const b = cssBorder(d[`border-${side}`] ?? d['border']);
+    if (b) st[side] = b;
+  }
   const nf = d['mso-number-format']?.replace(/\\/g, '').replace(/^"|"$/g, '');
   if (nf && !/^general$/i.test(nf)) st.numFmt = nf.replace(/&quot;/g, '"');
   return st;

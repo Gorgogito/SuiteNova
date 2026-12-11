@@ -917,13 +917,14 @@ Comparado con **Excel 16.0 de este equipo** (unas 1.280 fórmulas evaluadas en l
 
 Igualado con Excel: la columna con ancho por defecto se ensancha al escribir un número o una fecha que no cabría (se deshace con Ctrl+Z); Alt+Intro activa «Ajustar texto»; F4 recorre A1 → $A$1 → A$1 → $A1 en la referencia bajo el cursor (o en todas las de la selección); Ctrl+A selecciona toda la hoja; Ctrl+; y Ctrl+Mayús+: escriben la fecha y la hora como valor fijo; Ctrl+Intro rellena la selección con lo escrito; Ctrl+Mayús+Intro crea una fórmula matricial heredada (`{=…}` en la barra, `t="array"` sin marca dinámica en el .xlsx, y se lee igual). Pegar desde Excel, Word o la web conserva negrita, cursiva, subrayado, tachado, colores, fondo, alineación, fuente, tamaño, formato numérico y celdas combinadas; copiar deja también una tabla HTML con el aspecto. El menú de celda añade pegar fórmulas, formato y transpuesto, borrar formatos, filtrar, comentario, nota y vínculo, y una fila de formato rápido (negrita, cursiva, moneda, porcentaje, millares).
 
+Mejorado después (medido con Excel): el formato General se adapta al ancho de la columna (caben `floor(ancho en caracteres)` cifras, máximo 11; usa el decimal exacto si cabe y si no el redondeado o la notación científica según cuál conserve más cifras; «####» si un entero no cabe). Una fórmula matricial heredada muestra `{=…}` en todas las celdas de su rango, con la fórmula del rango, y al intentar editar una parte avisa «No se puede cambiar parte de una matriz.». Al pegar HTML se leen también los bordes (grosor, trazo y color). El pegado normal no copia los anchos de columna, igual que Excel (allí es la opción aparte «Mantener ancho de columnas de origen»).
+
 Diferencias que quedan:
 
-- El formato General no se adapta al ancho de la columna (Excel pasa a notación científica según el ancho); Nova usa siempre las mismas cifras.
+- Una matricial heredada introducida sobre un rango mayor que su resultado no rellena el sobrante con #N/D como Excel: el rango es el del resultado.
 - Ctrl+Alt+V (Pegado especial con diálogo) y el resto de opciones de pegado llegan en la fase 3.
-- Una fórmula matricial heredada de varias celdas se calcula con el motor de derrame de Nova: la marca `{}` se muestra solo en la celda ancla y no se puede editar una parte del rango por separado.
-- Al pegar HTML solo se lee la primera tabla; los bordes y los anchos de columna del origen no se copian, y los colores de tema de Office se toman tal como vienen (RGB).
-- La mini barra de formato es una fila dentro del menú contextual, no una barra flotante sobre la celda.
+- Al pegar HTML solo se lee la primera tabla; los colores de tema de Office se toman tal como vienen (RGB).
+- La mini barra de formato es una fila dentro del menú contextual (negrita, cursiva, moneda, porcentaje, millares), no una barra flotante con fuente, tamaño, colores y bordes.
 
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.

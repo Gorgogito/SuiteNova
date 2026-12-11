@@ -140,3 +140,10 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Módulos nuevos: `refcycle.ts` y `htmlclip.ts`, con pruebas; `daily.test.ts` (8), `array-cse.test.ts` en xlsx-io y `scripts/e2e-calc-daily.mjs` (9 comprobaciones en el navegador, con capturas).
 - Verificado: `apps/suite` 761 pruebas en verde, tipos limpios, e2e de Calc, objetos, comentarios y protección en verde. Captura real del menú y del ensanchado revisadas. Hallazgo: Ctrl+; dejaba `#######`; corregido.
 - Pendiente de comprobar con Excel real: pegar desde Excel de verdad (la prueba usa el HTML que Excel escribe, no el portapapeles del sistema).
+
+### Fase 2, mejoras posteriores (sin commit)
+
+- General según el ancho: `generalFit` en `format.ts` (regla medida en Excel con anchos de 4 a 16 caracteres; 26 casos en `format.test.ts`); `doc.display` la aplica y `widenForEntry` ya no ensancha por resultados de fórmula (Excel tampoco).
+- Pegar y copiar HTML con bordes (`cssBorder`). Anchos de columna: no se copian, como en Excel.
+- Matricial heredada: llaves y fórmula del rango en cada celda hija; editar una parte avisa y no abre el editor.
+- Comprobado en la interfaz real: `=1/3` → 0,333333; `=123456789*10` → 1,23E+09; la celda hija muestra `{=A1:A2*2}` y avisa al editarla. Pruebas: apps/suite 764, calc-engine 311, e2e de Calc y de uso diario en verde.

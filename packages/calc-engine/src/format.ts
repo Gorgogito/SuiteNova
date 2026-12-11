@@ -236,6 +236,49 @@ export function generalText(n: number, locale: FormatLocale = 'en'): string {
   return locale === 'es' ? s.replace('.', ',') : s;
 }
 
+/** General in a column that holds `chars` characters: Excel rounds the decimals or goes scientific so the number fits. Null when nothing fits. */
+export function generalFit(n: number, chars: number, locale: FormatLocale = 'en'): string | null {
+  const max = Math.min(11, Math.floor(chars));
+  const full = generalText(n, 'en');
+  const out = (s: string) => (locale === 'es' ? s.replace('.', ',') : s);
+  if (full.length <= max) return out(full);
+  const neg = n < 0 ? 1 : 0;
+  const a = Math.abs(n);
+  // decimal candidate, rounded to what is left after the integer part
+  let dec: string | null = null;
+  let decSig = 0;
+  const intLen = a >= 1 ? Math.floor(Math.log10(a)) + 1 : 1;
+  if (a < 1e15 && neg + intLen <= max) {
+    const d = Math.max(0, max - neg - intLen - (max - neg - intLen > 0 ? 1 : 0));
+    const s = Number(a.toFixed(d)).toString();
+    if (!/e/i.test(s) && Number(s) !== 0) {
+      dec = (neg ? '-' : '') + s;
+      decSig = s.replace('.', '').replace(/^0+/, '').length;
+    }
+  }
+  // scientific candidate with the most mantissa digits that fit
+  let sci: string | null = null;
+  let sciSig = 0;
+  if (a !== 0) {
+    for (let m = 10; m >= 0; m--) {
+      const s = a
+        .toExponential(m)
+        .replace(/\.?0+e/, 'e')
+        .replace(/e([+-])(\d)$/, 'e$10$2')
+        .replace('e', 'E');
+      if (neg + s.length <= max) {
+        sci = (neg ? '-' : '') + s;
+        sciSig = s.split('E')[0]!.replace('.', '').length;
+        break;
+      }
+    }
+  }
+  if (dec !== null && (sci === null || decSig > sciSig)) return out(dec);
+  if (sci !== null) return out(sci);
+  if (dec !== null) return out(dec);
+  return a < 1 ? '0' : null;
+}
+
 function formatNumeric(value: number, sec: Section, locale: FormatLocale, showMinus: boolean): string {
   const toks = sec.toks;
   const { dec: decSep, thou: thouSep } = sepsFor(locale);

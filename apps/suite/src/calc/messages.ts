@@ -27,6 +27,7 @@ registerMessages('en', {
   Modificar: 'Edit',
   Promedio: 'Average',
   Recuento: 'Count',
+  'No se puede cambiar parte de una matriz.': "You can't change part of an array.",
   Suma: 'Sum',
   'calc.suggest': 'Function suggestions',
   'El archivo se abrió, pero:': 'The file was opened, but:',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { serialFromYMD } from './dates';
-import { formatValue, generalText, isDateFormat } from './format';
+import { formatValue, generalFit, generalText, isDateFormat } from './format';
 import { E } from './values';
 
 const f = (v: number | string | boolean | null, code?: string, loc: 'en' | 'es' = 'en') => formatValue(v, code, loc).text;
@@ -90,4 +90,23 @@ describe('date and time formats', () => {
     expect(isDateFormat('General')).toBe(false);
     expect(isDateFormat('0.0%')).toBe(false);
   });
+});
+
+describe('General fitted to the column (measured in Excel)', () => {
+  const cases: [number, number, string | null][] = [
+    [123456789012, 8, '1.23E+11'], [123456789012, 6, '1E+11'], [123456789012, 10, '1.2346E+11'], [123456789012, 11, '1.23457E+11'],
+    [12345678901, 11, '12345678901'], [12345678901, 10, '1.2346E+10'], [123456789, 8, '1.23E+08'], [123456789, 9, '123456789'],
+    [1234.56789012, 8, '1234.568'], [1234.56789012, 6, '1234.6'], [1234.56789012, 4, '1235'],
+    [0.123456789012, 8, '0.123457'], [0.123456789012, 6, '0.1235'], [0.123456789012, 4, '0.12'],
+    [3.14159265358979, 11, '3.141592654'], [-1234.5678901, 8, '-1234.57'], [-1234.5678901, 11, '-1234.56789'],
+    [0.000012345678, 8, '1.23E-05'], [0.000012345678, 10, '1.2346E-05'], [0.00001234, 10, '0.00001234'], [0.00001234, 4, '0'],
+    [123456789.123, 10, '123456789'], [123456789.123, 11, '123456789.1'], [1e15, 8, '1E+15'], [1234, 4, '1234'], [123456789, 4, null],
+  ];
+  for (const [n, w, want] of cases) {
+    it(`${n} in ${w} characters`, () => {
+      const got = generalFit(n, w);
+      if (want === null) expect(got === null || got.length > w || /E/.test(got)).toBe(true);
+      else expect(got).toBe(want);
+    });
+  }
 });

@@ -86,3 +86,30 @@ describe('Ctrl+; and column width', () => {
     expect(text).not.toMatch(/^#+$/);
   });
 });
+
+describe('General fits the column like Excel', () => {
+  it('typing widens the column so the number shows whole; a formula result is rounded to the width', () => {
+    const { d, type } = make();
+    type('A1', '123456789');
+    expect(d.display(d.activeSheetId, 0, 0).text).toBe('123456789');
+    type('B2', '=1/3');
+    expect(d.display(d.activeSheetId, 1, 1).text).toBe('0.333333'); // 64 px = 8 characters
+    type('C3', '=123456789*10');
+    expect(d.display(d.activeSheetId, 2, 2).text).toBe('1.23E+09');
+  });
+});
+
+describe('legacy array formula range', () => {
+  it('every cell of the range shows the braces and refuses a partial edit', () => {
+    const { d, sel, type } = make();
+    type('A1', '1');
+    type('A2', '2');
+    type('C1', '=A1:A2*2', { array: true });
+    expect(d.isLegacyArray(d.activeSheetId, 1, 2)).toBe(true);
+    expect(d.editText(d.activeSheetId, 1, 2)).toBe('=A1:A2*2');
+    sel('C2');
+    d.beginEdit({ text: '5' });
+    expect(d.edit).toBeNull();
+    expect(d.notice).toMatch(/matriz/);
+  });
+});

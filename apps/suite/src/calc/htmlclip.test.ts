@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { cssColor, htmlGrid, parseClipboardHtml } from './htmlclip';
+import { cssBorder, cssColor, htmlGrid, parseClipboardHtml } from './htmlclip';
 
 const EXCEL = `<html><head><style>
 <!--table{mso-displayed-decimal-separator:"\\,";}
@@ -36,5 +36,13 @@ describe('clipboard HTML', () => {
     expect(cssColor('#abc')).toBe('#aabbcc');
     expect(cssColor('red')).toBe('#ff0000');
     expect(cssColor('windowtext')).toBeUndefined();
+  });
+  it('borders', () => {
+    expect(cssBorder('.5pt solid windowtext')).toEqual({ style: 'thin' });
+    expect(cssBorder('2.25pt solid #FF0000')).toEqual({ style: 'thick', color: '#ff0000' });
+    expect(cssBorder('1px dashed red')).toEqual({ style: 'dashed', color: '#ff0000' });
+    expect(cssBorder('none')).toBeUndefined();
+    const c = parseClipboardHtml('<table><tr><td style=\'border-bottom:1.5pt solid #000000;border-left:.5pt solid windowtext\'>x</td></tr></table>')!;
+    expect(c[0]![0]!.style).toMatchObject({ bottom: { style: 'medium' }, left: { style: 'thin' } });
   });
 });

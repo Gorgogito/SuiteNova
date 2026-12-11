@@ -20,6 +20,7 @@ import {
   formatA1,
   formatRect,
   formatValue,
+  generalFit,
   functionRegistry,
   isDateFormat,
   isErr,
@@ -404,13 +405,31 @@ export class CalcDoc {
     const value = c?.value ?? null;
     if (this.showFormulas && c?.formula) return { text: `=${localizeFormula(c.formula.text, this.locale)}`, value, style };
     const f = formatValue(value, numFmt ?? style.numFmt, this.locale);
+    // General shows as many digits as the column has room for
+    if (typeof value === 'number' && !(numFmt ?? style.numFmt) && f.text.length > 4) {
+      const fit = generalFit(value, this.generalChars(sheetId, col, style), this.locale);
+      if (fit !== null) return { text: fit, color: f.color, value, style };
+    }
     return { text: f.text, color: f.color, value, style };
+  }
+
+  private isDateResult(sheetId: number, row: number, col: number): boolean {
+    return isDateFormat(this.wb.getStyle(sheetId, row, col).numFmt);
+  }
+
+  /** How many digits fit in a column, as Excel counts them for General (a character is 7 px of Calibri 11). */
+  private generalChars(sheetId: number, col: number, style: Style): number {
+    const px = this.wb.colWidth(sheetId, col);
+    const unit = 7 * ((style.fontSize ?? 11) / 11) * (style.bold ? 1.05 : 1);
+    return Math.max(1, Math.floor((px - 5) / unit));
   }
 
   /** Text shown in the formula bar / cell editor for a cell. */
   editText(sheetId: number, row: number, col: number): string {
     if (this.prot.formulaHidden(sheetId, row, col)) return '';
-    const c = this.wb.getCell(sheetId, row, col);
+    let c = this.wb.getCell(sheetId, row, col);
+    // every cell of a legacy array formula shows the formula of the range
+    if (c?.spillOf !== undefined && this.isLegacyArray(sheetId, row, col)) c = this.wb.getCell(sheetId, keyRow(c.spillOf), keyCol(c.spillOf));
     if (!c) return '';
     if (c.formula) return `=${localizeFormula(c.formula.text, this.locale)}`;
     const v = c.value;
@@ -657,7 +676,11 @@ export class CalcDoc {
     if (this.edit) return;
     const { row, col } = this.sel.active;
     const c = this.wb.getCell(this.activeSheetId, row, col);
-    if (c?.spillOf !== undefined) return; // spilled results are read-only
+    if (c?.spillOf !== undefined) {
+      // spilled results are read-only; a part of a legacy array formula says so, as Excel does
+      if (this.isLegacyArray(this.activeSheetId, row, col)) this.setNotice('No se puede cambiar parte de una matriz.');
+      return;
+    }
     if (!this.prot.canEdit([{ r1: row, c1: col, r2: row, c2: col }], this.activeSheetId)) return;
     const text = opts.text ?? this.editText(this.activeSheetId, row, col);
     this.edit = { sheetId: this.activeSheetId, row, col, text, mode: opts.mode ?? (opts.text === undefined ? 'edit' : 'enter'), fromBar: opts.fromBar ?? false };
@@ -804,9 +827,12 @@ export class CalcDoc {
   private widenForEntry(sheetId: number, row: number, col: number): Patch | null {
     const sheet = this.wb.sheet(sheetId);
     if (sheet.colWidths.has(col)) return null;
+    if (this.wb.getCell(sheetId, row, col)?.formula && !this.isDateResult(sheetId, row, col)) return null;
     const d = this.display(sheetId, row, col);
     if (typeof d.value !== 'number' || d.style.wrap) return null;
-    const needed = Math.round(d.text.length * (d.style.bold ? 7.4 : 6.8) * ((d.style.fontSize ?? 11) / 11) + 12);
+    // a General number is shown whole when the column grows (up to 11 digits); other formats need their own text
+    const text = d.style.numFmt ? d.text : formatValue(d.value, undefined, this.locale).text;
+    const needed = Math.round(text.length * (d.style.bold ? 7.4 : 6.8) * ((d.style.fontSize ?? 11) / 11) + 12);
     if (needed <= this.wb.colWidth(sheetId, col)) return null;
     return this.wb.editLayout(sheetId, (sh) => {
       sh.colWidths.set(col, Math.min(800, needed));
@@ -856,7 +882,11 @@ export class CalcDoc {
 
   /** Is the cell a legacy array formula (entered with Ctrl+Shift+Enter)? */
   isLegacyArray(sheetId: number, row: number, col: number): boolean {
-    return this.wb.getCell(sheetId, row, col)?.formula?.cse === true;
+    const c = this.wb.getCell(sheetId, row, col);
+    if (c?.formula) return c.formula.cse === true;
+    if (c?.spillOf === undefined) return false;
+    const anchor = this.wb.getCell(sheetId, keyRow(c.spillOf), keyCol(c.spillOf));
+    return anchor?.formula?.cse === true;
   }
 
   commitIfEditing(): void {
@@ -1138,6 +1168,13 @@ export class CalcDoc {
         if (st.color) css.push(`color:${st.color}`);
         if (st.bg) css.push(`background:${st.bg}`);
         if (st.hAlign && st.hAlign !== 'general') css.push(`text-align:${st.hAlign}`);
+        for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+          const b = st[side];
+          if (!b) continue;
+          const w = b.style === 'thick' ? '3px' : b.style === 'medium' ? '2px' : b.style === 'double' ? '3px' : '1px';
+          const kind = b.style === 'dashed' || b.style === 'dotted' || b.style === 'double' ? b.style : 'solid';
+          css.push(`border-${side}:${w} ${kind} ${b.color ?? '#000000'}`);
+        }
         if (st.fontName) css.push(`font-family:${st.fontName}`);
         if (st.fontSize) css.push(`font-size:${st.fontSize}pt`);
         const text = this.display(c.sheetId, c.rect.r1 + i, c.rect.c1 + j).text;
