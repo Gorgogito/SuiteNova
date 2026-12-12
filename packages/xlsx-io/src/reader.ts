@@ -1,4 +1,4 @@
-import { newOutline, normRect } from '@suitenova/calc-engine';
+import { newOutline, normRect, serialFromYMD } from '@suitenova/calc-engine';
 import { parseAudit } from './audit-io';
 import { parseDataTable, parseScenarios } from './whatif-io';
 import { parseSheetProtection, parseWorkbookProtection } from './protect-io';
@@ -196,7 +196,7 @@ interface SharedFormula {
 const extUnknown = new Map<number, string[]>();
 /** Slicers of the file being read: their definitions by sheet, where each sits in the drawing, and which table each table id of the file is. */
 const slicerImport = {
-  defs: new Map<number, { name: string; cache: string; caption: string; columns: number }[]>(),
+  defs: new Map<number, { name: string; cache: string; caption: string; columns: number; level?: number }[]>(),
   frames: new Map<string, { x: number; y: number; width: number; height: number }>(),
   tables: new Map<string, string>(),
   /** Pivot tables of the sheets: the part of each. */
@@ -250,8 +250,25 @@ async function importPivotTables(wbDoc: XNode, read: Reader, wbPath: string, war
 /** Slicers of tables (Excel 2010): the sheet's slicers, the cache that says which table column each filters, and the frame in the drawing. */
 async function importTableSlicers(sheets: Sheet[], read: Reader, wbPath: string, warnings: string[]): Promise<Set<number>> {
   const handled = new Set<number>();
-  const caches = new Map<string, { table?: string; column: number; source: string; pivot?: string; items?: { x: number; s: boolean }[] }>();
+  const caches = new Map<string, { table?: string; column: number; source: string; pivot?: string; items?: { x: number; s: boolean }[]; timeline?: { from?: number; to?: number } }>();
+  // a date as Excel writes it in a timeline (2023-03-01T00:00:00) is a serial
+  const serialOf = (v: string | undefined): number | undefined => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? '');
+    return m ? serialFromYMD(Number(m[1]), Number(m[2]), Number(m[3])) : undefined;
+  };
   for (const r of (await rawRelsOf(read, wbPath)).values()) {
+    if (r.type.endsWith('/timelineCache')) {
+      const doc = await read(r.path);
+      const def = doc?.timelineCacheDefinition;
+      const pv = findNode(def, 'pivotTable');
+      const state = findNode(def, 'state');
+      const sel = findNode(state, 'selection');
+      if (def && pv) {
+        const between = attr(state, 'filterType') === 'dateBetween';
+        caches.set(attr(def, 'name') ?? '', { column: 0, source: attr(def, 'sourceName') ?? '', pivot: attr(pv, 'name'), timeline: between ? { from: serialOf(attr(sel, 'startDate')), to: serialOf(attr(sel, 'endDate')) } : {} });
+      }
+      continue;
+    }
     if (!r.type.endsWith('/slicerCache')) continue;
     const doc = await read(r.path);
     const def = doc?.slicerCacheDefinition;
@@ -265,6 +282,22 @@ async function importTableSlicers(sheets: Sheet[], read: Reader, wbPath: string,
     const defs = slicerImport.defs.get(sheet.id) ?? [];
     for (const d of defs) {
       const cache = caches.get(d.cache);
+      if (cache?.pivot && cache.timeline) {
+        // a timeline of a pivot table: the range it keeps becomes a date range of the table
+        const owner = sheets.flatMap((sh) => sh.pivots).find((p) => p.name === cache.pivot);
+        const prect = slicerImport.frames.get(`${sheet.id}:${d.name}`);
+        if (!owner || !prect) {
+          skipped++;
+          continue;
+        }
+        const level = (['years', 'quarters', 'months', 'days'] as const)[d.level ?? 2] ?? 'months';
+        const { from, to } = cache.timeline;
+        const ranged = from !== undefined && to !== undefined;
+        sheet.slicers.push({ id: `sl-imp-${sheet.id}-${sheet.slicers.length + 1}`, name: d.name, caption: d.caption || cache.source, target: { kind: 'pivot', id: owner.id }, field: cache.source, selected: null, x: prect.x, y: prect.y, width: prect.width, height: prect.height, columns: 1, timeline: { level, ...(ranged ? { from, to } : {}) } });
+        if (ranged) owner.dateRanges = { ...(owner.dateRanges ?? {}), [cache.source]: { from: from!, to: to! } };
+        handled.add(sheet.id);
+        continue;
+      }
       if (cache?.pivot) {
         // a slicer of a pivot table: the items it keeps are the selected ones
         const owner = sheets.flatMap((sh) => sh.pivots).find((p) => p.name === cache.pivot);
@@ -577,7 +610,10 @@ async function loadSheetParts(
     if (r.type.endsWith('/comments')) notes = parseComments(await read(r.path));
     else if (r.type.endsWith('/threadedComment')) threads = parseThreaded(await read(r.path), persons);
     else if (r.type.endsWith('/pivotTable')) slicerImport.pivots.push({ sheet, path: r.path });
-    else if (r.type.endsWith('/slicer')) {
+    else if (r.type.endsWith('/timeline')) {
+      const list = asArray((await read(r.path))?.timelines?.timeline).map((s: XNode) => ({ name: attr(s, 'name') ?? '', cache: attr(s, 'cache') ?? '', caption: attr(s, 'caption') ?? '', columns: 1, level: Number(attr(s, 'level') ?? 2) }));
+      slicerImport.defs.set(sheet.id, [...(slicerImport.defs.get(sheet.id) ?? []), ...list]);
+    } else if (r.type.endsWith('/slicer')) {
       const list = asArray((await read(r.path))?.slicers?.slicer).map((s: XNode) => ({ name: attr(s, 'name') ?? '', cache: attr(s, 'cache') ?? '', caption: attr(s, 'caption') ?? '', columns: Number(attr(s, 'columnCount') ?? 1) || 1 }));
       slicerImport.defs.set(sheet.id, [...(slicerImport.defs.get(sheet.id) ?? []), ...list]);
     }
@@ -626,7 +662,7 @@ export async function loadDrawing(wb: Workbook, sheet: Sheet, drawingRef: XNode,
   let g = 0;
   for (const a of anchors) {
     const frame = a.graphicFrame ?? asArray(a.AlternateContent?.Choice)[0]?.graphicFrame;
-    const slicerRef = frame?.graphic?.graphicData?.slicer;
+    const slicerRef = frame?.graphic?.graphicData?.slicer ?? frame?.graphic?.graphicData?.timeslicer;
     if (slicerRef !== undefined) {
       const where = anchorToRect(sheet, a);
       const nm = attr(slicerRef, 'name');

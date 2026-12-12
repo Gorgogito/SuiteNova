@@ -26,8 +26,6 @@ const NUMFMT_IDS: Record<string, number> = { '0': 1, '0.00': 2, '#,##0': 3, '#,#
 
 /** Whether Excel can hold this pivot table as it is (what it cannot is kept only in the suite's own part). */
 export function nativePivot(def: PivotDef): boolean {
-  // the timeline (a date range kept apart from the fields) has no equivalent in the file
-  if (def.dateRanges && Object.keys(def.dateRanges).length) return false;
   if (def.values.some((v) => v.showAs && v.showAs !== 'normal' && !SHOW[v.showAs])) return false;
   return def.values.length > 0 || def.rows.length > 0 || def.cols.length > 0;
 }
@@ -62,10 +60,12 @@ export interface PivotParts {
   fieldNames: string[];
   /** The number the slicers use to find this cache. */
   slicerCacheId: number;
+  /** The first and last date of the fields a timeline filters (date serials). */
+  dateBounds: Record<string, { min: number; max: number }>;
 }
 
 /** The three parts of a native pivot table: cache definition, cache records and the table. Null when the source cannot be read. */
-export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: string): PivotParts | null {
+export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: string, dateFields: string[] = []): PivotParts | null {
   const data = wb.pivotData(def);
   if (!data) return null;
   const H = data.headers;
@@ -74,7 +74,19 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
   // shared items: for every field on an axis or with any text, the distinct values in first-appearance order
   const shared: Scalar[][] = H.map(() => []);
   const sharedIx: Map<string, number>[] = H.map(() => new Map());
-  const useShared = H.map((name, i) => onAxis.has(name) || (def.groups[name] !== undefined && def.groups[name]!.kind !== 'number') || data.rows.some((r) => kindOf(r[i] ?? null) === 's' || kindOf(r[i] ?? null) === 'b' || kindOf(r[i] ?? null) === 'e'));
+  // fields a timeline filters are dates in the cache (Excel needs it); they must hold only numbers and blanks
+  const timelineIx = new Set<number>();
+  const dateBounds: PivotParts['dateBounds'] = {};
+  for (const f of dateFields) {
+    const i = H.indexOf(f);
+    if (i < 0) continue;
+    const col = data.rows.map((r) => r[i] ?? null);
+    const nums = col.filter((v): v is number => typeof v === 'number');
+    if (!nums.length || col.some((v) => v !== null && v !== '' && typeof v !== 'number')) continue;
+    timelineIx.add(i);
+    dateBounds[f] = { min: Math.min(...nums), max: Math.max(...nums) };
+  }
+  const useShared = H.map((name, i) => timelineIx.has(i) || onAxis.has(name) || (def.groups[name] !== undefined && def.groups[name]!.kind !== 'number') || data.rows.some((r) => kindOf(r[i] ?? null) === 's' || kindOf(r[i] ?? null) === 'b' || kindOf(r[i] ?? null) === 'e'));
   data.rows.forEach((r) => H.forEach((_h, i) => {
     if (!useShared[i]) return;
     const v = r[i] ?? null;
@@ -165,6 +177,12 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
       const nums = data.rows.map((r) => r[i]).filter((v): v is number => typeof v === 'number');
       return `<cacheField name="${escapeXml(name)}" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1"${nums.every(Number.isInteger) ? ' containsInteger="1"' : ''} minValue="${Math.min(...nums)}" maxValue="${Math.max(...nums)}"/>${g.xml}</cacheField>`;
     }
+    if (timelineIx.has(i)) {
+      const items = shared[i]!;
+      const blank = items.some((v) => kindOf(v) === 'm');
+      const b = dateBounds[name]!;
+      return `<cacheField name="${escapeXml(name)}" numFmtId="14"><sharedItems containsSemiMixedTypes="${blank ? 1 : 0}" containsNonDate="0" containsDate="1" containsString="0"${blank ? ' containsBlank="1"' : ''} minDate="${iso(b.min)}" maxDate="${iso(b.max + 1)}" count="${items.length}">${items.map((v) => (typeof v === 'number' ? `<d v="${iso(v)}"/>` : '<m/>')).join('')}</sharedItems></cacheField>`;
+    }
     if (useShared[i]) {
       const items = shared[i]!;
       const kinds = new Set(items.map(kindOf));
@@ -219,7 +237,8 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
     if (def.sort[name]) a.push(`sortType="${def.sort[name] === 'desc' ? 'descending' : 'ascending'}"`);
     if (multi) a.push('multipleItemSelectionAllowed="1"');
     // a field only a slicer or a selection filters still lists its items, the hidden ones marked
-    if (!axis && !(sel && useShared[i])) return `<pivotField ${a.filter(Boolean).join(' ')}/>`;
+    if (timelineIx.has(i)) a.unshift('numFmtId="14"');
+    if (!axis && !(sel && useShared[i]) && !timelineIx.has(i)) return `<pivotField ${a.filter(Boolean).join(' ')}/>`;
     const items = itemOrder(i)
       .map((k) => {
         const hidden = sel && !sel.includes(String(shared[i]![k] ?? '')) && !(axis === 'axisPage' && sel.length === 1);
@@ -272,6 +291,11 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
   const pageRows = def.filters.length ? def.filters.length + 1 : 0;
   const top = def.row + pageRows;
   const ref = `${formatA1(top, def.col)}:${formatA1(top + Math.max(0, rows - pageRows - 1), def.col + Math.max(0, cols - 1))}`;
+  // a timeline keeps its range as a date filter of the table: this is what Excel applies when it refreshes
+  const dateFilters = Object.entries(def.dateRanges ?? {}).filter(([f]) => dateBounds[f] && H.includes(f));
+  const dateFiltersXml = dateFilters.length
+    ? `<filters count="${dateFilters.length}">${dateFilters.map(([f, r], n) => `<filter fld="${H.indexOf(f)}" type="dateBetween" evalOrder="-1" id="${n + 1}"><autoFilter ref="A1"><filterColumn colId="0"><customFilters and="1"><customFilter operator="greaterThanOrEqual" val="${r.from}"/><customFilter operator="lessThanOrEqual" val="${r.to}"/></customFilters></filterColumn></autoFilter></filter>`).join('')}</filters>`
+    : '';
   const table =
     HEAD +
     `<pivotTableDefinition xmlns="${NS}" name="${escapeXml(def.name)}" cacheId="${cacheId}" dataCaption="Valores" updatedVersion="8" minRefreshableVersion="3" createdVersion="8"${valuesInRows ? ' dataOnRows="1"' : ''}${def.grandRows ? '' : ' colGrandTotals="0"'}${def.grandCols ? '' : ' rowGrandTotals="0"'}${def.layout === 'compact' ? '' : ' compact="0"'}${def.layout === 'tabular' ? ' outline="0"' : ' outline="1"'}${def.repeatLabels ? ' fillDownLabels="1"' : ''}><location ref="${ref}" firstHeaderRow="${def.cols.length || def.values.length > 1 ? 1 : 0}" firstDataRow="${def.cols.length ? 2 : 1}" firstDataCol="1"${def.filters.length ? ` rowPageCount="${def.filters.length}" colPageCount="1"` : ''}/><pivotFields count="${totalFields}">${pivotFields}</pivotFields>` +
@@ -279,6 +303,6 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
     (colF.length ? `<colFields count="${colF.length}">${colF.join('')}</colFields>` : '') +
     (pageFields ? `<pageFields count="${def.filters.length}">${pageFields}</pageFields>` : '') +
     (dataFields ? `<dataFields count="${def.values.length}">${dataFields}</dataFields>` : '') +
-    `<pivotTableStyleInfo name="${escapeXml(def.style)}" showRowHeaders="${def.rowHeaders ? 1 : 0}" showColHeaders="${def.colHeaders ? 1 : 0}" showRowStripes="${def.rowStripes ? 1 : 0}" showColStripes="${def.colStripes ? 1 : 0}" showLastColumn="1"/></pivotTableDefinition>`;
-  return { cacheDefinition, cacheRecords, table, fieldLabels: shared.map((items) => items.map((v) => String(v ?? ''))), fieldNames: H, slicerCacheId: 600000000 + cacheId };
+    `<pivotTableStyleInfo name="${escapeXml(def.style)}" showRowHeaders="${def.rowHeaders ? 1 : 0}" showColHeaders="${def.colHeaders ? 1 : 0}" showRowStripes="${def.rowStripes ? 1 : 0}" showColStripes="${def.colStripes ? 1 : 0}" showLastColumn="1"/>${dateFiltersXml}</pivotTableDefinition>`;
+  return { cacheDefinition, cacheRecords, table, fieldLabels: shared.map((items) => items.map((v) => String(v ?? ''))), fieldNames: H, slicerCacheId: 600000000 + cacheId, dateBounds };
 }

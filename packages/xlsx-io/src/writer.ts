@@ -1,4 +1,4 @@
-import { cellKey, levelOf, maxLevel, outlineGroups } from '@suitenova/calc-engine';
+import { ymdFromSerial, cellKey, levelOf, maxLevel, outlineGroups } from '@suitenova/calc-engine';
 import { nativePivot, pivotParts } from './pivot-write';
 import { dataTableFormula, scenariosXml } from './whatif-io';
 import { auditXml } from './audit-io';
@@ -413,6 +413,8 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
   const slicerCaches: { rid: string; target: string; name: string; table?: boolean }[] = [];
   let slicerPartCount = 0;
   let slicerCacheCount = 0;
+  let timelineCount = 0;
+  const timelineCaches: { rid: string; target: string; name: string }[] = [];
   let mediaCount = 0;
   const mediaFile = new Map<string, string>();
   /** The originals and edits of the edited pictures, by the name of the file that shows them (Excel ignores them). */
@@ -431,7 +433,10 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     for (const def of sheet.pivots) {
       if (!nativePivot(def)) continue;
       const k = nativePivots.size + 1;
-      const parts = pivotParts(wb, def, k, 'rId1');
+      const tlFields = sheet.slicers.filter((sl) => sl.timeline && sl.target.kind === 'pivot' && sl.target.id === def.id).map((sl) => sl.field);
+      const parts = pivotParts(wb, def, k, 'rId1', tlFields);
+      // a date range Excel could not hold (the field is not made of dates) would be lost when it refreshes the table
+      if (parts && Object.keys(def.dateRanges ?? {}).some((f) => !parts.dateBounds[f])) continue;
       if (parts) nativePivots.set(def.id, { k, parts, name: def.name, tab: n });
     }
     // the slicers of pivot tables that went in as such become Excel's slicers; the rest stay in the suite's own part
@@ -443,7 +448,11 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       const pv = sl.target.kind === 'pivot' ? nativePivots.get(sl.target.id) : undefined;
       return !!pv && !sl.timeline && (pv.parts.fieldLabels[pv.parts.fieldNames.indexOf(sl.field)]?.length ?? 0) > 0;
     });
-    if (sheet.charts.length || sheet.images.length || sheet.shapes.length || nativeSlicers.length) {
+    const nativeTimelines = sheet.slicers.filter((sl) => {
+      const pv = sl.target.kind === 'pivot' ? nativePivots.get(sl.target.id) : undefined;
+      return !!sl.timeline && !!pv && !!pv.parts.dateBounds[sl.field];
+    });
+    if (sheet.charts.length || sheet.images.length || sheet.shapes.length || nativeSlicers.length || nativeTimelines.length) {
       const dn = ++drawingCount;
       sheet.charts.forEach((c, i) => {
         const k = ++chartCount;
@@ -553,6 +562,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
         items.push({ kind: 'group', group: members, rId: '', x: x1, y: y1, width: Math.max(...members.map((m) => m.x + m.width)) - x1, height: Math.max(...members.map((m) => m.y + m.height)) - y1, name: `Grupo ${++groupN}` });
       });
       nativeSlicers.forEach((sl) => items.push({ kind: 'slicer', rId: '', x: sl.x, y: sl.y, width: sl.width, height: sl.height, name: sl.name }));
+      nativeTimelines.forEach((sl) => items.push({ kind: 'timeline', rId: '', x: sl.x, y: sl.y, width: sl.width, height: sl.height, name: sl.name }));
       put(`xl/drawings/drawing${dn}.xml`, drawingXml(sheet, items, shapeAccent(wb.theme)));
       put(`xl/drawings/_rels/drawing${dn}.xml.rels`, relsXml(drawingRels));
       types.push(`<Override PartName="/xl/drawings/drawing${dn}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
@@ -649,6 +659,32 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       rels.push({ id: nextId(), type: 'http://schemas.microsoft.com/office/2007/relationships/slicer', target: `../slicers/slicer${sn}.xml` });
       slicerExt = `<ext uri="{A8765BA9-456A-4dab-B4F3-ACF838C121DE}" xmlns:x14="${NS14}"><x14:slicerList><x14:slicer r:id="${rels[rels.length - 1]!.id}"/></x14:slicerList></ext>`;
     }
+    if (nativeTimelines.length) {
+      const tn = ++slicerPartCount;
+      const NS15 = 'http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
+      const dt = (serial: number): string => {
+        const { y, m, d } = ymdFromSerial(serial);
+        return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}T00:00:00`;
+      };
+      const entries = nativeTimelines.map((sl) => {
+        const pv = nativePivots.get(sl.target.id)!;
+        const b = pv.parts.dateBounds[sl.field]!;
+        const m = ++timelineCount;
+        const cname = `NativeTimeline_${sl.field.replace(/[^\p{L}\p{N}_]/gu, '_')}${m > 1 ? `_${m}` : ''}`;
+        const level = ['years', 'quarters', 'months', 'days'].indexOf(sl.timeline!.level);
+        const from = sl.timeline!.from;
+        const to = sl.timeline!.to;
+        const ranged = from !== undefined && to !== undefined;
+        put(`xl/timelineCaches/timelineCache${m}.xml`, `${XML_HEAD}<timelineCacheDefinition xmlns="${NS15}" name="${escapeXml(cname)}" sourceName="${escapeXml(sl.field)}"><pivotTables><pivotTable tabId="${pv.tab}" name="${escapeXml(pv.name)}"/></pivotTables><state name="Timeline_${escapeXml(sl.field)}" pivotCacheId="${pv.parts.slicerCacheId}" minimalRefreshVersion="6" lastRefreshVersion="6" filterType="${ranged ? 'dateBetween' : 'unknown'}"><selection startDate="${dt(ranged ? from! : b.min)}" endDate="${dt(ranged ? to! : b.max + 1)}"/><bounds startDate="${dt(b.min)}" endDate="${dt(b.max + 1)}"/></state></timelineCacheDefinition>`);
+        types.push(`<Override PartName="/xl/timelineCaches/timelineCache${m}.xml" ContentType="application/vnd.ms-excel.timelineCache+xml"/>`);
+        timelineCaches.push({ rid: `rIdTl${m}`, target: `timelineCaches/timelineCache${m}.xml`, name: cname });
+        return `<timeline name="${escapeXml(sl.name)}" cache="${escapeXml(cname)}" caption="${escapeXml(sl.caption || sl.field)}" level="${level}" selectionLevel="${level}" scrollPosition="${dt(ranged ? from! : b.min)}" style="TimeSlicerStyleLight1"/>`;
+      });
+      put(`xl/timelines/timeline${tn}.xml`, `${XML_HEAD}<timelines xmlns="${NS15}">${entries.join('')}</timelines>`);
+      types.push(`<Override PartName="/xl/timelines/timeline${tn}.xml" ContentType="application/vnd.ms-excel.timeline+xml"/>`);
+      rels.push({ id: nextId(), type: 'http://schemas.microsoft.com/office/2011/relationships/timeline', target: `../timelines/timeline${tn}.xml` });
+      slicerExt += `<ext uri="{7E03D99C-DC04-49d9-9315-930204A7B6E9}" xmlns:x15="${NS15}"><x15:timelineRefs><x15:timelineRef r:id="${rels[rels.length - 1]!.id}"/></x15:timelineRefs></ext>`;
+    }
     const xml = sheetXml(st, sheet, { drawingRId, legacyRId, tableRIds, externalRel, extra: slicerExt });
     put(path, xml);
     if (rels.length) put(`xl/worksheets/_rels/sheet${n}.xml.rels`, relsXml(rels));
@@ -666,7 +702,8 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       .flatMap(({ sheet }, i) => [...sheet.names.values()].map((def) => `<definedName name="${escapeXml(def.name)}" localSheetId="${i}">${fileTexts(def.text)}</definedName>`))
       .join('') +
     sheetFiles.flatMap(({ sheet }, i) => printNames(sheet, i, quoteSheetName)).join('') +
-    slicerCaches.map((c) => `<definedName name="${escapeXml(c.name)}">#N/A</definedName>`).join('');
+    slicerCaches.map((c) => `<definedName name="${escapeXml(c.name)}">#N/A</definedName>`).join('') +
+    timelineCaches.map((c) => `<definedName name="${escapeXml(c.name)}">#N/A</definedName>`).join('');
   put(
     'xl/workbook.xml',
     XML_HEAD +
@@ -674,7 +711,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${sheet.state === 'veryHidden' ? ' state="veryHidden"' : hidden.has(sheet.name) || sheet.state === 'hidden' ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
-      calcPrXml(wb) + customWorkbookViewsXml(wb) + (pivotCaches.length ? `<pivotCaches>${pivotCaches.map((c) => `<pivotCache cacheId="${c.cacheId}" r:id="${c.rid}"/>`).join('')}</pivotCaches>` : '') + (slicerCaches.length ? `<extLst>${slicerCaches.some((c) => !c.table) ? `<ext uri="{BBE1A952-AA13-448e-AADC-164F8A28A991}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerCaches>${slicerCaches.filter((c) => !c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x14:slicerCaches></ext>` : ''}${slicerCaches.some((c) => c.table) ? `<ext uri="{46BE6895-7355-4a93-B00E-2C351335B9C9}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:slicerCaches xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">${slicerCaches.filter((c) => c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x15:slicerCaches></ext>` : ''}</extLst>` : '') + '</workbook>',
+      calcPrXml(wb) + customWorkbookViewsXml(wb) + (pivotCaches.length ? `<pivotCaches>${pivotCaches.map((c) => `<pivotCache cacheId="${c.cacheId}" r:id="${c.rid}"/>`).join('')}</pivotCaches>` : '') + ((slicerCaches.length || timelineCaches.length) ? `<extLst>${slicerCaches.some((c) => !c.table) ? `<ext uri="{BBE1A952-AA13-448e-AADC-164F8A28A991}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerCaches>${slicerCaches.filter((c) => !c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x14:slicerCaches></ext>` : ''}${timelineCaches.length ? `<ext uri="{D0CA8CA8-9F24-4464-BF8E-62219DCF47F9}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:timelineCacheRefs>${timelineCaches.map((c) => `<x15:timelineCacheRef r:id="${c.rid}"/>`).join('')}</x15:timelineCacheRefs></ext>` : ''}${slicerCaches.some((c) => c.table) ? `<ext uri="{46BE6895-7355-4a93-B00E-2C351335B9C9}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:slicerCaches xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">${slicerCaches.filter((c) => c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x15:slicerCaches></ext>` : ''}</extLst>` : '') + '</workbook>',
   );
 
   const n = sheetFiles.length;
@@ -689,6 +726,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     wbRels.push({ id: `rId${++relId}`, type: REL_PERSON, target: 'persons/person.xml' });
   }
   for (const c of pivotCaches) wbRels.push({ id: c.rid, type: `${NS_REL}/pivotCacheDefinition`, target: c.target });
+  for (const c of timelineCaches) wbRels.push({ id: c.rid, type: 'http://schemas.microsoft.com/office/2011/relationships/timelineCache', target: c.target });
   for (const c of slicerCaches) wbRels.push({ id: c.rid, type: 'http://schemas.microsoft.com/office/2007/relationships/slicerCache', target: c.target });
   if (st.usesDynamicArrays) wbRels.push({ id: `rId${++relId}`, type: `${NS_REL}/sheetMetadata`, target: 'metadata.xml' });
   if (pictureOrig.size) {
