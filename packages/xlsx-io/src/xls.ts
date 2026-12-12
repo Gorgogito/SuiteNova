@@ -1,4 +1,6 @@
-import type { Style } from '@suitenova/calc-engine';
+import type { Rect, Style } from '@suitenova/calc-engine';
+import { toValidation } from './binvalid';
+import { parseXlsDxfn, toCondFormat } from './binfmt';
 import { readCfbStream } from './cfb';
 import { decodePtg, isExp, type PtgContext } from './ptg';
 import type { ReadResult } from './reader';
@@ -218,6 +220,12 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
   }
   let formulas = 0;
   let lostFormulas = 0;
+  let lostRules = 0;
+  let cfPending = 0;
+  let cfSeq = 0;
+  let cfRanges: Rect[] = [];
+  let validations = 0;
+  let lostValidations = 0;
   // every sheet exists before the first formula is read: they refer to each other
   sheets.forEach((sh) => sink.addSheet(sh.name));
   sheets.forEach((sh, si) => {
@@ -311,6 +319,79 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
             pendingString = null;
           }
           break;
+        case 0x1b0: {
+          // conditional formatting header: how many rules follow and the ranges they cover
+          lostRules += cfPending;
+          cfPending = d.getUint16(0, true);
+          const n = d.getUint16(12, true);
+          cfRanges = [];
+          for (let k = 0; k < n; k++) cfRanges.push({ r1: d.getUint16(14 + k * 8, true), r2: d.getUint16(16 + k * 8, true), c1: d.getUint16(18 + k * 8, true), c2: Math.min(d.getUint16(20 + k * 8, true), 16383) });
+          break;
+        }
+        case 0x1b1: {
+          // a rule on the value of the cell or on a formula, with its format
+          if (cfPending > 0) cfPending--;
+          const ct = d.getUint8(0);
+          const cce1 = d.getUint16(2, true);
+          const cce2 = d.getUint16(4, true);
+          const fmtSize = d.byteLength - 6 - cce1 - cce2;
+          const base = cfRanges[0] ?? { r1: 0, c1: 0 };
+          const g = (from: number, n: number) => (n ? decodePtg(new Uint8Array(d.buffer, d.byteOffset + from, n), ctxOf(base.r1, base.c1)) : null);
+          const f1 = g(6 + fmtSize, cce1);
+          const f2 = g(6 + fmtSize + cce1, cce2);
+          const raw = {
+            iType: ct === 1 ? 1 : 2,
+            iTemplate: ct === 1 ? 0 : 1,
+            dxfId: -1,
+            priority: ++cfSeq,
+            param: d.getUint8(1),
+            stopIfTrue: false,
+            flags: 0,
+            formulas: [f1 ?? '', ...(f2 ? [f2] : [])],
+            ranges: cfRanges,
+            values: [],
+            colors: [],
+            format: parseXlsDxfn(d, 6, fmtSize, palette),
+          };
+          const rule = (ct === 1 || ct === 2) && f1 ? toCondFormat(raw) : null;
+          if (rule) sink.addCondFormat(si, rule);
+          else lostRules++;
+          break;
+        }
+        case 0x1be: {
+          // data validation: flags, four messages, two formulas and the ranges it covers
+          const c = new Chunks([d, ...r.cont]);
+          const flags = c.u32();
+          const promptTitle = c.string();
+          const errorTitle = c.string();
+          const prompt = c.string();
+          const error = c.string();
+          const rgceOf = () => {
+            const cce = c.u16();
+            c.skip(2);
+            const b = new Uint8Array(cce);
+            for (let k = 0; k < cce; k++) b[k] = c.u8();
+            return b;
+          };
+          const g1 = rgceOf();
+          const g2 = rgceOf();
+          const cref = c.u16();
+          const ranges: Rect[] = [];
+          for (let k = 0; k < cref; k++) {
+            const r1 = c.u16();
+            const r2 = c.u16();
+            const c1 = c.u16();
+            const c2 = c.u16();
+            ranges.push({ r1, c1, r2, c2: Math.min(c2, 16383) });
+          }
+          const base = ranges[0] ?? { r1: 0, c1: 0 };
+          const text = (b: Uint8Array) => (b.length ? decodePtg(b, ctxOf(base.r1, base.c1)) : null);
+          validations++;
+          const v = toValidation(validations, { flags, promptTitle, prompt, errorTitle, error, f1: text(g1), f2: text(g2), ranges }, ',');
+          if (v) sink.addValidation(si, v);
+          else lostValidations++;
+          break;
+        }
         case 0xe5: {
           const n = d.getUint16(0, true);
           for (let k = 0; k < n; k++) sink.merge(si, d.getUint16(2 + k * 8, true), d.getUint16(6 + k * 8, true), d.getUint16(4 + k * 8, true), d.getUint16(8 + k * 8, true));
@@ -336,7 +417,10 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
     }
     lostFormulas += lost;
   });
-  const warnings = ['Los gráficos, imágenes, formato condicional y validaciones de un archivo .xls no se importan.'];
+  lostRules += cfPending;
+  const warnings = ['Los gráficos y las imágenes de un archivo .xls no se importan.'];
+  if (lostRules) warnings.push(`${lostRules} regla(s) de formato condicional de un archivo .xls (escalas de color, barras de datos, conjuntos de iconos, primeros y últimos, texto, duplicados, fechas y similares) no se importan.`);
+  if (lostValidations) warnings.push(`${lostValidations} validación(es) de datos de un archivo .xls no se pudieron traducir.`);
   if (lostFormulas) warnings.push(`${lostFormulas} fórmula(s) de un archivo .xls (con nombres definidos, matrices u otros libros) se abren como su último valor.`);
   return { workbook: sink.wb, warnings };
 }

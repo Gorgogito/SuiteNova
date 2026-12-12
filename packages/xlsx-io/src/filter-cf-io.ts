@@ -102,7 +102,7 @@ const ICON_FILE: Record<IconSetName, string> = {
   '5Quarters': '5Quarters',
   '5Boxes': '5Boxes',
 };
-const ICON_FROM_FILE = new Map<string, IconSetName>([...Object.entries(ICON_FILE).map(([k, v]) => [v, k as IconSetName] as [string, IconSetName]), ['3TrafficLights', '3TrafficLights']]);
+export const ICON_FROM_FILE = new Map<string, IconSetName>([...Object.entries(ICON_FILE).map(([k, v]) => [v, k as IconSetName] as [string, IconSetName]), ['3TrafficLights', '3TrafficLights']]);
 
 const NS_X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
 const NS_XM = 'http://schemas.microsoft.com/office/excel/2006/main';

@@ -1,11 +1,13 @@
 import JSZip from 'jszip';
 import type { ReadResult } from './reader';
 import { decodePtg, isExp, type PtgContext } from './ptg';
-import type { Border, Style } from '@suitenova/calc-engine';
+import type { Border, CFFormat, Style } from '@suitenova/calc-engine';
 import { borderOf, brtColor, hAlignOf, textColor, vAlignOf } from './binstyle';
 import { DEFAULT_THEME } from './colors';
 import { builtinFormat, decodeRk, ERROR_CODES, Sink } from './sink';
 import { loadDrawing } from './reader';
+import { toValidation } from './binvalid';
+import { binCfvo, parseBinDxf, toCondFormat, type RawRule } from './binfmt';
 import { parser } from './xml';
 
 interface Rec {
@@ -95,6 +97,7 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const fmts = new Map<number, string>();
   const fonts: Style[] = [];
   const fills: (string | undefined)[] = [];
+  const dxfs: CFFormat[] = [];
   const borders: { top?: Border; right?: Border; bottom?: Border; left?: Border }[] = [];
   const stBin = await bin('xl/styles.bin');
   if (stBin) {
@@ -118,7 +121,8 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
         // flags, then for top, bottom, left and right: the style (2 bytes) and the colour (8)
         const side = (k: number) => borderOf(d.getUint16(1 + k * 10, true), brtColor(d, 3 + k * 10, DEFAULT_THEME));
         borders.push({ top: side(0), bottom: side(1), left: side(2), right: side(3) });
-      } else if (r.type === 617) inXfs = true;
+      } else if (r.type === 507) dxfs.push(parseBinDxf(d));
+      else if (r.type === 617) inXfs = true;
       else if (r.type === 618) inXfs = false;
       else if (r.type === 47 && inXfs) {
         const st: Style = { ...(fonts[d.getUint16(4, true)] ?? {}) };
@@ -151,6 +155,11 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const ctxOf = (row: number, col: number): PtgContext => ({ sheetNames: sink.names, xti, names: nameRecs.map((n) => n.name), wide: true, base: { row, col } });
   let formulas = 0;
   let lostFormulas = 0;
+  let cfRanges: { r1: number; r2: number; c1: number; c2: number }[] = [];
+  let cfRule: RawRule | null = null;
+  const lostRules = new Set<string>();
+  let validations = 0;
+  let lostValidations = 0;
   const drawWarnings: string[] = [];
   for (const info of sheetsInfo) sink.addSheet(info.name);
   for (const n of nameRecs) {
@@ -221,6 +230,111 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
           shared.push({ r1: d.getUint32(0, true), r2: d.getUint32(4, true), c1: d.getUint32(8, true), c2: d.getUint32(12, true), rgce: new Uint8Array(d.buffer, d.byteOffset + 20, cce) });
           break;
         }
+        case 64: {
+          // data validation: flags, ranges, four messages and two formulas
+          const flags = d.getUint32(0, true);
+          const n = d.getUint32(4, true);
+          const ranges: { r1: number; r2: number; c1: number; c2: number }[] = [];
+          for (let k = 0; k < n; k++) ranges.push({ r1: d.getUint32(8 + k * 16, true), r2: d.getUint32(12 + k * 16, true), c1: d.getUint32(16 + k * 16, true), c2: Math.min(d.getUint32(20 + k * 16, true), 16383) });
+          let p = 8 + n * 16;
+          const str = (): string => {
+            const len = d.getUint32(p, true);
+            if (len === 0xffffffff) {
+              p += 4;
+              return '';
+            }
+            const [s, q] = wide(d, p);
+            p = q;
+            return s;
+          };
+          const errorTitle = str();
+          const error = str();
+          const promptTitle = str();
+          const prompt = str();
+          const rgceOf = (): Uint8Array => {
+            const cce = d.getUint32(p, true);
+            const b = new Uint8Array(d.buffer, d.byteOffset + p + 4, Math.min(cce, d.byteLength - p - 4));
+            // the tokens are followed by the length of extra data (zero)
+            p += 4 + cce + 4;
+            return b;
+          };
+          const g1 = rgceOf();
+          const g2 = p + 4 <= d.byteLength ? rgceOf() : new Uint8Array(0);
+          const base = ranges[0] ?? { r1: 0, c1: 0 };
+          const text = (b: Uint8Array) => (b.length ? decodePtg(b, ctxOf(base.r1, base.c1)) : null);
+          validations++;
+          const v = toValidation(validations, { flags, promptTitle, prompt, errorTitle, error, f1: text(g1), f2: text(g2), ranges }, ',');
+          if (v) sink.addValidation(si, v);
+          else lostValidations++;
+          break;
+        }
+        case 461: {
+          // conditional formatting block: the ranges it covers
+          const n = d.getUint32(8, true);
+          cfRanges = [];
+          for (let k = 0; k < n; k++) cfRanges.push({ r1: d.getUint32(12 + k * 16, true), r2: d.getUint32(16 + k * 16, true), c1: d.getUint32(20 + k * 16, true), c2: Math.min(d.getUint32(24 + k * 16, true), 16383) });
+          break;
+        }
+        case 463: {
+          const cb1 = d.getUint32(30, true);
+          const cb2 = d.getUint32(34, true);
+          const cb3 = d.getUint32(38, true);
+          let p = 42;
+          const cch = d.getUint32(p, true);
+          p += cch === 0xffffffff ? 4 : 4 + cch * 2;
+          const base = cfRanges[0] ?? { r1: 0, c1: 0 };
+          const formulas: string[] = [];
+          for (const cb of [cb1, cb2, cb3]) {
+            if (!cb) continue;
+            // some rules keep a few zero bytes after the tokens
+            let g: Uint8Array = new Uint8Array(d.buffer, d.byteOffset + p + 4, cb);
+            let txt = decodePtg(g, ctxOf(base.r1, base.c1));
+            while (txt === null && g.length && g[g.length - 1] === 0) {
+              g = g.subarray(0, g.length - 1);
+              txt = decodePtg(g, ctxOf(base.r1, base.c1));
+            }
+            formulas.push(txt ?? '');
+            p += 4 + cb + 4;
+          }
+          const dxfId = d.getInt32(8, true);
+          const flags = d.getUint16(28, true);
+          cfRule = {
+            iType: d.getUint32(0, true),
+            iTemplate: d.getUint32(4, true),
+            dxfId,
+            priority: d.getUint32(12, true),
+            param: d.getInt32(16, true),
+            stopIfTrue: (flags & 2) !== 0,
+            flags,
+            formulas,
+            ranges: cfRanges,
+            values: [],
+            colors: [],
+            ...(dxfId >= 0 && dxfs[dxfId] ? { format: dxfs[dxfId] } : {}),
+          };
+          break;
+        }
+        case 471:
+          if (cfRule) cfRule.values.push(binCfvo(d));
+          break;
+        case 564:
+          if (cfRule) cfRule.colors.push(brtColor(d, 0, DEFAULT_THEME) ?? '#ffffff');
+          break;
+        case 465:
+          if (cfRule) cfRule.icon = { id: d.getUint32(0, true), reverse: (d.getUint16(4, true) & 4) !== 0, iconOnly: (d.getUint16(4, true) & 2) !== 0 };
+          break;
+        case 467:
+          if (cfRule) cfRule.barShowValue = (d.getUint8(2) & 1) !== 0;
+          break;
+        case 464: {
+          if (cfRule) {
+            const rule = toCondFormat(cfRule);
+            if (rule) sink.addCondFormat(si, rule);
+            else lostRules.add(`tipo ${cfRule.iType}/${cfRule.iTemplate}`);
+          }
+          cfRule = null;
+          break;
+        }
         case 550: // the drawing of the sheet (charts, pictures, shapes)
           drawingRid = wide(d, 0)[0];
           break;
@@ -255,7 +369,9 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
       else lostFormulas++;
     }
   }
-  const warnings = ['El formato condicional y las validaciones de un archivo .xlsb no se importan.', ...drawWarnings];
+  const warnings = [...drawWarnings];
+  if (lostRules.size) warnings.push(`Reglas de formato condicional de un archivo .xlsb que no se pudieron traducir (${[...lostRules].join(', ')}).`);
+  if (lostValidations) warnings.push(`${lostValidations} validación(es) de datos de un archivo .xlsb no se pudieron traducir.`);
   if (lostFormulas) warnings.push(`${lostFormulas} fórmula(s) de un archivo .xlsb (matrices, nombres de otros libros u otras construcciones) se abren como su último valor.`);
   return { workbook: sink.wb, warnings };
 }

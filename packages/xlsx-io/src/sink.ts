@@ -1,4 +1,4 @@
-import { BUILTIN_FORMATS, parseFormula, type Style, Workbook } from '@suitenova/calc-engine';
+import { BUILTIN_FORMATS, parseFormula, type CFRule, type DataValidation, type Style, Workbook } from '@suitenova/calc-engine';
 import { isEmptyStyle } from './binstyle';
 
 /** Where the binary readers (.xls, .xlsb) put what they find: values with their number format, merged cells, and the sheets by order. */
@@ -91,6 +91,14 @@ export class Sink {
     } catch {
       /* a name that does not parse is left out */
     }
+  }
+  /** A conditional formatting rule of a sheet. */
+  addCondFormat(sheet: number, r: CFRule): void {
+    this.sheetOf(sheet)?.condFormats.push(r);
+  }
+  /** A data validation of a sheet. */
+  addValidation(sheet: number, v: DataValidation): void {
+    this.sheetOf(sheet)?.validations.push(v);
   }
   merge(sheet: number, r1: number, c1: number, r2: number, c2: number): void {
     const id = this.ids[sheet];
