@@ -29,6 +29,8 @@ function parseRef(ref: string): { r1: number; c1: number; r2: number; c2: number
 export interface CacheInfo {
   fields: { name: string; items: string[] | null; /** A calculated field: its formula. */ formula?: string; /** A grouping made by Excel on a field (itself, for numbers, or the field it is based on, for dates). */ group?: { base: number; kind: PivotGroup['kind'] | null; start?: number; end?: number; step?: number } }[];
   source: PivotDef['source'] | null;
+  /** Calculated items: the field, the shared item that is the new one and the formula as the file writes it (`Region[N]-Region[S]`). */
+  calcItems: { field: number; item: number; formula: string }[];
 }
 
 export function parseCache(def: XNode): CacheInfo {
@@ -41,6 +43,12 @@ export function parseCache(def: XNode): CacheInfo {
     if (name) source = { table: name };
     else if (ref && sheet) source = { sheet, ref };
   }
+  const calcItems = asArray(def?.calculatedItems?.calculatedItem).flatMap((ci: XNode) => {
+    const ref = asArray(ci?.pivotArea?.references?.reference)[0];
+    const x = asArray(ref?.x)[0];
+    const formula = attr(ci, 'formula');
+    return ref && x && formula ? [{ field: Number(attr(ref, 'field')), item: Number(attr(x, 'v')), formula }] : [];
+  });
   const fields = asArray(def?.cacheFields?.cacheField).map((cf: XNode) => {
     const si = cf?.sharedItems;
     const tags = si && typeof si === 'object' ? Object.keys(si).filter((k) => !k.startsWith('@_')) : [];
@@ -66,7 +74,7 @@ export function parseCache(def: XNode): CacheInfo {
     }
     return out;
   });
-  return { fields, source };
+  return { fields, source, calcItems };
 }
 
 /** A pivot table of Excel as a definition SuiteNova can keep alive; null when it cannot be understood. */
@@ -94,6 +102,14 @@ export function parsePivotTable(doc: XNode, cache: CacheInfo): PivotDef | null {
   def.cols = axis(pt.colFields);
   def.filters = asArray(pt.pageFields?.pageField).flatMap((p: XNode) => nameOf(Number(attr(p, 'fld'))) ?? []);
 
+  // calculated items: the formula goes back to item names between quotes
+  for (const ci of cache.calcItems) {
+    const f = cache.fields[ci.field];
+    const name = f?.items?.[ci.item];
+    if (!f || !name) continue;
+    const formula = '=' + ci.formula.replace(/(?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_]*)\[([^\]]*)\]/gu, (_m, n: string) => `'${n}'`);
+    (def.calcItems ??= []).push({ field: f.name, name, formula });
+  }
   // calculated fields and groupings of the cache
   cache.fields.forEach((cf, i) => {
     if (cf.formula) (def.calcFields ??= []).push({ name: cf.name, formula: '=' + cf.formula });
@@ -117,7 +133,7 @@ export function parsePivotTable(doc: XNode, cache: CacheInfo): PivotDef | null {
       else if (st0 === 'descending') def.sort[name] = 'desc';
       return;
     }
-    const items = asArray(pf?.items?.item).filter((it: XNode) => attr(it, 't') === undefined || attr(it, 't') === 'data');
+    const items = asArray(pf?.items?.item).filter((it: XNode) => (attr(it, 't') === undefined || attr(it, 't') === 'data') && attr(it, 'f') !== '1');
     const labels = cache.fields[i]?.items;
     if (labels && items.some((it: XNode) => attr(it, 'h') === '1')) {
       const keep = items.filter((it: XNode) => attr(it, 'h') !== '1').flatMap((it: XNode) => labels[Number(attr(it, 'x'))] ?? []);

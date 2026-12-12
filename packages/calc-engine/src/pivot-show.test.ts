@@ -21,7 +21,7 @@ const DATA: string[][] = [
   ['S', 'c', '2023', '9'],
 ];
 
-function pivot(value: Partial<PivotValueField>, extra: Partial<PivotDef> = {}) {
+function pivot(value: Partial<PivotValueField>, extra: Partial<PivotDef> = {}, width = 3) {
   const w = new Workbook();
   w.pivotLabels = PIVOT_LABELS_EN;
   const id = w.sheets[0]!.id;
@@ -32,7 +32,7 @@ function pivot(value: Partial<PivotValueField>, extra: Partial<PivotDef> = {}) {
   const def: PivotDef = { ...newPivot('p1', 'TD1', { sheet: 'Datos', ref: 'A1:D11' }, p.row, p.col), rows: ['Region', 'Prod'], cols: ['Anio'], values: [{ field: 'Ventas', agg: 'sum', ...value }], ...extra };
   w.addPivot(out.id, def, PIVOT_LABELS_EN);
   // the body: rows N a b c S a b c Grand (after the two header rows), columns 2023, 2024, Grand Total
-  return Array.from({ length: 9 }, (_x, r) => Array.from({ length: 3 }, (_y, c) => w.getValue(out.id, 2 + r, 1 + c) as Scalar));
+  return Array.from({ length: 9 }, (_x, r) => Array.from({ length: width }, (_y, c) => w.getValue(out.id, 2 + r, 1 + c) as Scalar));
 }
 
 describe('pivot: show values as (figures measured in Excel)', () => {
@@ -97,5 +97,18 @@ describe('pivot: calculated fields', () => {
     expect(compileCalc('=Ventas/(', ['Ventas'])).toBeTypeOf('string');
     const div = compileCalc('=Ventas/Costo', ['Ventas', 'Costo']);
     if (typeof div === 'object') expect(div.run((f) => (f === 'Ventas' ? 1 : 0))).toBe(E.DIV0);
+  });
+});
+
+describe('pivot: calculated items', () => {
+  it('is a new item of the field worked out from the others and counted in the totals', () => {
+    const g = pivot({}, { rows: ['Region'], calcItems: [{ field: 'Region', name: 'Dif', formula: "='N'-'S'" }] });
+    // rows: Dif, N, S, Grand Total (Excel sorts the calculated item with the others and adds it to the totals)
+    expect(g.slice(0, 4)).toEqual([[-22, 27, 5], [35, 45, 80], [57, 18, 75], [70, 90, 160]]);
+  });
+  it('works on a column field and keeps the rows below it', () => {
+    const g = pivot({}, { rows: ['Region'], cols: ['Anio'], calcItems: [{ field: 'Anio', name: 'Cambio', formula: "='2024'-'2023'" }] }, 4);
+    // columns: 2023, 2024, Cambio, Grand Total (which adds the calculated item)
+    expect(g.slice(0, 3)).toEqual([[35, 45, 10, 90], [57, 18, -39, 36], [92, 63, -29, 126]]);
   });
 });

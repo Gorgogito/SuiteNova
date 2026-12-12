@@ -22,7 +22,7 @@ import { FormatPictureDialog } from '../images/FormatPictureDialog';
 import { RemoveBackgroundDialog } from '../images/RemoveBackgroundDialog';
 import { calcPictureHost } from './pichost';
 import { ProtectBookDialog, ProtectSheetDialog, UnprotectDialog } from './dlg-protect';
-import { PivotCalcFieldDialog, PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDialog } from './dlg-pivot';
+import { PivotCalcFieldDialog, PivotCalcItemDialog, PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDialog } from './dlg-pivot';
 import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
 import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
@@ -701,6 +701,8 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <TimelineDialog ui={ui} onClose={close} />;
     case 'recommendedCharts':
       return <RecommendedChartsDialog ui={ui} onClose={close} />;
+    case 'pivotCalcItem':
+      return <PivotCalcItemDialog ui={ui} pivotId={String(arg)} onClose={close} />;
     case 'pivotCalcField':
       return <PivotCalcFieldDialog ui={ui} pivotId={String(arg)} onClose={close} />;
     case 'pivotOptions':

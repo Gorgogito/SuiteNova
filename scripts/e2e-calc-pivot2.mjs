@@ -127,6 +127,30 @@ await check('pivot with calculated field and show-values-as through the field li
   assert.equal(await doc(`return d.wb.getValue(d.activeSheetId, 12, 2)`, null), 23);
 });
 
+await check('calculated item through the dialog, counted in the totals', async () => {
+  const id = await doc('return d.sheet.pivots[0].id', null);
+  await doc(`d.x.updatePivot(a, 'x', (p) => { p.rows = ['Region']; p.cols = []; p.values = [{ field: 'Ventas', agg: 'sum' }]; })`, id);
+  await doc(`d.selectCell(11, 1)`, null);
+  await page.getByRole('tab', { name: 'Tabla dinámica' }).click();
+  await page.getByRole('button', { name: 'Elemento calculado…' }).click();
+  await dlg().waitFor();
+  await page.getByLabel('Nombre', { exact: true }).fill('Dif');
+  await page.getByLabel('Fórmula', { exact: true }).fill("='N'-'S'");
+  await dlg().getByRole('button', { name: 'Agregar' }).click();
+  await shot('calc-item');
+  await dlg().getByRole('button', { name: 'Aceptar' }).click();
+  await dlg().waitFor({ state: 'detached' });
+  assert.deepEqual(await doc('return d.sheet.pivots[0].calcItems', null), [{ field: 'Region', name: 'Dif', formula: "='N'-'S'" }]);
+  // N = 23, S = 72: Dif = -49 (first, alphabetical) and the grand total adds it: 95 - 49 = 46
+  const col = await doc('const p=d.sheet.pivots[0]; return p.col + 1', null);
+  const row = await doc('const p=d.sheet.pivots[0]; return p.row', null);
+  const vals = await doc(`const p=d.sheet.pivots[0]; return Array.from({length: 5}, (_x, k) => [d.wb.getValue(d.activeSheetId, p.row + k, p.col), d.wb.getValue(d.activeSheetId, p.row + k, p.col + 1)])`, null);
+  assert.ok(vals.some((v) => v[0] === 'Dif' && v[1] === -49), JSON.stringify(vals));
+  assert.ok(vals.some((v) => /Total/.test(String(v[0])) && v[1] === 46), JSON.stringify(vals));
+  void col; void row;
+  await doc(`d.x.updatePivot(a, 'x', (p) => { p.calcItems = undefined; p.cols = ['Producto']; })`, id);
+});
+
 await check('PivotChart follows the pivot table', async () => {
   await doc(`d.x.updatePivot(a, 'x', (p) => { p.values = [{ field: 'Ventas', agg: 'sum' }]; })`, await doc('return d.sheet.pivots[0].id', null));
   await doc(`d.selectCell(11, 1)`, null);

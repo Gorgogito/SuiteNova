@@ -257,6 +257,7 @@ export function objectCommands(ui: CalcUI): CommandDef[] {
     d.touch();
   } });
   add({ id: 'calc.pivot.options', label: 'Opciones de tabla dinámica…', icon: 'tableProps', enabled: () => !!pivot(), run: () => pivot() && ui.openDialog('pivotOptions', pivot()!.id) });
+  add({ id: 'calc.pivot.calcItem', label: 'Elemento calculado…', icon: 'pivot', description: 'Crea un elemento nuevo de un campo de filas o columnas con una fórmula sobre los otros elementos del campo.', enabled: () => !!pivot(), run: () => pivot() && ui.openDialog('pivotCalcItem', pivot()!.id) });
   add({ id: 'calc.pivot.calcField', label: 'Campo calculado…', icon: 'pivot', description: 'Calcula un campo nuevo con una fórmula sobre los otros campos de la tabla dinámica.', enabled: () => !!pivot(), run: () => pivot() && ui.openDialog('pivotCalcField', pivot()!.id) });
   add({ id: 'calc.pivot.timeline', label: 'Insertar escala de tiempo', icon: 'slicer', description: 'Filtra la tabla dinámica por fechas con períodos (años, trimestres, meses o días) que se eligen con un clic.', enabled: () => !!x.pivotAtActive(), run: () => ui.openDialog('timeline') });
   add({ id: 'calc.pivot.chart', label: 'Gráfico dinámico', icon: 'chartColumn', description: 'Crea un gráfico con los valores de la tabla dinámica que se actualiza con ella.', enabled: () => !!x.pivotAtActive(), run: () => alertErr(d.insertPivotChart(x.pivotAtActive()!.pivot.id)) });

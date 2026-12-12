@@ -64,6 +64,7 @@ export type DialogKind =
   | 'pivotCreate'
   | 'pivotOptions'
   | 'pivotCalcField'
+  | 'pivotCalcItem'
   | 'recommendedCharts'
   | 'timeline'
   | 'pivotValue'

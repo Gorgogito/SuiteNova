@@ -684,6 +684,13 @@ export interface PivotValueField {
 }
 
 /** A field worked out from others (a formula over the sums of the fields of each cell of the pivot table). */
+/** An item of `field` worked out from its other items: `='Norte'+'Sur'`. Item names are written between single quotes. */
+export interface PivotCalcItem {
+  field: string;
+  name: string;
+  formula: string;
+}
+
 export interface PivotCalcField {
   name: string;
   formula: string;
@@ -710,6 +717,8 @@ export interface PivotDef {
   values: PivotValueField[];
   filters: string[];
   calcFields?: PivotCalcField[];
+  /** Calculated items: a new item of a row or column field that is a formula over the other items of the same field. */
+  calcItems?: PivotCalcItem[];
   /** Only the records whose date (in this field) falls in the range (a timeline control sets it): date serials, both ends included. */
   dateRanges?: Record<string, { from: number; to: number }>;
   /** Selected items of a field (filter fields and row/column fields); a field without an entry shows everything. */

@@ -107,6 +107,8 @@ interface Item {
 }
 
 const SEP = '\u0001';
+/** Start of the key of a calculated item. */
+const CI = '\u0005';
 /** "Show values as" kinds that go along a field (running total, rank, comparison with another item). */
 const ALONG = new Set<string>(['runningTotal', 'percentRunning', 'rankAsc', 'rankDesc', 'diff', 'percentOf', 'percentDiff']);
 
@@ -258,6 +260,8 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
     const c = compileCalc(cf.formula, data.headers);
     if (typeof c !== 'string') calcs.set(cf.name, c);
   }
+  const calcItemDefs = new Map<string, { field: string; name: string; formula: string }>();
+  for (const ci of def.calcItems ?? []) if (idx(ci.field) >= 0 && ci.name.trim()) calcItemDefs.set(CI + ci.name, ci);
   const V = def.values.filter((v) => idx(v.field) >= 0 || calcs.has(v.field));
   const F = def.filters.filter((f) => idx(f) >= 0);
   const captions = V.map((v) => valueCaption(v, labels));
@@ -332,10 +336,74 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
       }
     });
   }
+  // calculated items: new items of a field, after the others, whose cells are a formula over the cells of its other items
+  const calcTuples = (tuples: Map<string, Item[]>, fields: string[]): void => {
+    for (const [level, f] of fields.entries()) {
+      const mine = [...calcItemDefs.entries()].filter(([, c]) => c.field === f);
+      if (!mine.length) continue;
+      for (const t of [...tuples.values()]) {
+        mine.forEach(([key, c]) => {
+          const t2 = t.slice();
+          t2[level] = { key, label: c.name, sort: [1, c.name.toLowerCase()] };
+          tuples.set(t2.map((i) => i.key).join(SEP), t2);
+        });
+      }
+    }
+  };
+  calcTuples(rowTuples, R);
+  calcTuples(colTuples, C);
+  const compiledItems = new Map<string, ReturnType<typeof compileCalc>>();
+  const calcItemValue = (path: string, axis: 'row' | 'col', rp: string, cp: string, vi: number, skipRow = false): Scalar | undefined => {
+    const parts = path === '' ? [] : path.split(SEP);
+    const at = parts.findIndex((p) => p.startsWith(CI));
+    if (at < 0) return undefined;
+    const c = calcItemDefs.get(parts[at]!);
+    if (!c) return null;
+    const items = [...(allItems.get(c.field)?.values() ?? orderedItems(c.field))];
+    const byLabel = new Map(items.map((i) => [i.label, i.key]));
+    let comp = compiledItems.get(parts[at]!);
+    if (!comp) compiledItems.set(parts[at]!, (comp = compileCalc(c.formula, items.map((i) => i.label))));
+    if (typeof comp === 'string') return E.VALUE;
+    let any = false;
+    const r = comp.run((label) => {
+      const key = byLabel.get(label);
+      if (key === undefined) return 0;
+      const p2 = parts.slice();
+      p2[at] = key;
+      const joined = p2.join(SEP);
+      const x = axis === 'row' ? rawAt(joined, cp, vi, skipRow) : rawAt(rp, joined, vi, skipRow);
+      if (typeof x === 'number') any = true;
+      return typeof x === 'number' ? x : 0;
+    });
+    return any || r instanceof CalcError ? r : null;
+  };
   // the value of a cell before "show values as"
-  const rawAt = (rp: string, cp: string, vi: number): Scalar => {
+  const rawAt = (rp: string, cp: string, vi: number, skipRow = false): Scalar => {
     const v = V[vi];
     if (!v) return null;
+    const viaRow = calcItemValue(rp, 'row', rp, cp, vi, skipRow);
+    if (viaRow !== undefined) return viaRow;
+    const viaCol = calcItemValue(cp, 'col', rp, cp, vi, skipRow);
+    if (viaCol !== undefined) return viaCol;
+    const base = rawBase(rp, cp, vi);
+    // as in Excel, the totals of a sum add up the calculated items too
+    if (v.agg !== 'sum' || calcs.has(v.field) || !calcItemDefs.size) return base;
+    let extra = 0;
+    let any = false;
+    const add = (x: Scalar) => {
+      if (typeof x === 'number') {
+        extra += x;
+        any = true;
+      }
+    };
+    const rd = depthOf(rp);
+    if (!skipRow && rd < R.length) for (const [key, c] of calcItemDefs) if (c.field === R[rd]) add(rawAt(rp === '' ? key : rp + SEP + key, cp, vi));
+    const cd = depthOf(cp);
+    if (cd < C.length) for (const [key, c] of calcItemDefs) if (c.field === C[cd]) add(rawAt(rp, cp === '' ? key : cp + SEP + key, vi, true));
+    return any ? (typeof base === 'number' ? base : 0) + extra : base;
+  };
+  const rawBase = (rp: string, cp: string, vi: number): Scalar => {
+    const v = V[vi]!;
     const calc = calcs.get(v.field);
     if (!calc) return aggregate(acc.get(accKey(rp, cp, vi)), v.agg);
     if (!calc.refs.some((f) => acc.has(accKey(rp, cp, `c:${f}`)))) return null;

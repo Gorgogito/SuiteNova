@@ -85,6 +85,20 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
     }
   }));
 
+  // calculated items: one more shared item of their field, marked as such; no record uses it
+  const calcShared = new Set<string>();
+  const calcItemsXml: string[] = [];
+  for (const ci of def.calcItems ?? []) {
+    const i = idx(ci.field);
+    if (i < 0 || !useShared[i] || !ci.name.trim() || shared[i]!.includes(ci.name)) continue;
+    shared[i]!.push(ci.name);
+    const k = shared[i]!.length - 1;
+    calcShared.add(`${i}:${k}`);
+    const quote = (s: string) => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(s) ? s : `'${s.replace(/'/g, "''")}'`);
+    const formula = ci.formula.replace(/^=\s*/, '').replace(/'((?:[^']|'')*)'/g, (_m, n: string) => `${quote(ci.field)}[${n.replace(/''/g, "'")}]`);
+    calcItemsXml.push(`<calculatedItem formula="${escapeXml(formula)}"><pivotArea cacheIndex="1" outline="0" fieldPosition="0"><references count="1"><reference field="${i}" count="1"><x v="${k}"/></reference></references></pivotArea></calculatedItem>`);
+  }
+
   // grouped fields: dates by year, quarter, month or day get one more field of the cache (as Excel does); numbers are grouped in the field itself
   const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   const iso = (n: number): string => {
@@ -155,7 +169,7 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
       const items = shared[i]!;
       const kinds = new Set(items.map(kindOf));
       const attrs = [kinds.has('m') ? 'containsBlank="1"' : '', kinds.has('s') ? '' : 'containsString="0"', kinds.has('n') ? 'containsNumber="1"' : ''].filter(Boolean).join(' ');
-      return `<cacheField name="${escapeXml(name)}" numFmtId="0"><sharedItems${attrs ? ' ' + attrs : ''} count="${items.length}">${items.map(itemXml).join('')}</sharedItems></cacheField>`;
+      return `<cacheField name="${escapeXml(name)}" numFmtId="0"><sharedItems${attrs ? ' ' + attrs : ''} count="${items.length}">${items.map((v, k) => (calcShared.has(`${i}:${k}`) ? itemXml(v).replace('/>', ' f="1"/>') : itemXml(v))).join('')}</sharedItems></cacheField>`;
     }
     const nums = data.rows.map((r) => r[i]).filter((v): v is number => typeof v === 'number');
     const blank = data.rows.some((r) => kindOf(r[i] ?? null) === 'm');
@@ -167,7 +181,7 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
   const groupXml = grps.filter((g) => g.kind !== 'number').map((g) => `<cacheField name="${escapeXml(g.name)}" numFmtId="0" databaseField="0">${g.xml}</cacheField>`).join('');
   const src = 'table' in def.source ? `<worksheetSource name="${escapeXml(def.source.table)}"/>` : `<worksheetSource ref="${escapeXml(def.source.ref.replace(/\$/g, ''))}" sheet="${escapeXml(def.source.sheet)}"/>`;
   const cacheDefinition =
-    HEAD + `<pivotCacheDefinition xmlns="${NS}" xmlns:r="${NS_R}" r:id="${rid}" refreshOnLoad="1" refreshedBy="SuiteNova" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${data.rows.length}"><cacheSource type="worksheet">${src}</cacheSource><cacheFields count="${totalFields}">${fieldsXml}${calcXml}${groupXml}</cacheFields><extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition pivotCacheId="${600000000 + cacheId}"/></ext></extLst></pivotCacheDefinition>`;
+    HEAD + `<pivotCacheDefinition xmlns="${NS}" xmlns:r="${NS_R}" r:id="${rid}" refreshOnLoad="1" refreshedBy="SuiteNova" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${data.rows.length}"><cacheSource type="worksheet">${src}</cacheSource><cacheFields count="${totalFields}">${fieldsXml}${calcXml}${groupXml}</cacheFields>${calcItemsXml.length ? `<calculatedItems count="${calcItemsXml.length}">${calcItemsXml.join('')}</calculatedItems>` : ''}<extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition pivotCacheId="${600000000 + cacheId}"/></ext></extLst></pivotCacheDefinition>`;
   const records = data.rows
     .map((r) => '<r>' + H.map((_h, i) => (useShared[i] ? `<x v="${sharedIx[i]!.get(keyOf(r[i] ?? null))}"/>` : itemXml(r[i] ?? null))).join('') + '</r>')
     .join('');
@@ -209,7 +223,7 @@ export function pivotParts(wb: Workbook, def: PivotDef, cacheId: number, rid: st
     const items = itemOrder(i)
       .map((k) => {
         const hidden = sel && !sel.includes(String(shared[i]![k] ?? '')) && !(axis === 'axisPage' && sel.length === 1);
-        return `<item${hidden ? ' h="1"' : ''} x="${k}"/>`;
+        return `<item${hidden ? ' h="1"' : ''}${calcShared.has(`${i}:${k}`) ? ' f="1"' : ''} x="${k}"/>`;
       })
       .join('');
     return `<pivotField ${a.filter(Boolean).join(' ')}><items count="${shared[i]!.length + 1}">${items}<item t="default"/></items></pivotField>`;

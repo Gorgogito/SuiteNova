@@ -654,3 +654,129 @@ export function PivotCalcFieldDialog({ ui, pivotId, onClose }: { ui: CalcUI; piv
     </Modal>
   );
 }
+
+// -------------------------------------------------------------------------------------------- calculated items
+export function PivotCalcItemDialog({ ui, pivotId, onClose }: { ui: CalcUI; pivotId: string; onClose: () => void }) {
+  const d = ui.doc;
+  const found = d.x.pivotById(pivotId);
+  const data = useMemo(() => (found ? d.wb.pivotData(found.pivot) : null), [found, d]);
+  const fields = found ? [...found.pivot.rows, ...found.pivot.cols].filter((f) => !found.pivot.groups[f]) : [];
+  const [list, setList] = useState(found?.pivot.calcItems ?? []);
+  const [fieldName, setFieldName] = useState(fields[0] ?? '');
+  const [sel, setSel] = useState('');
+  const [name, setName] = useState('');
+  const [formula, setFormula] = useState('=');
+  const [error, setError] = useState('');
+  if (!found || !data) return null;
+  // the items of the field as the table shows them
+  const col = data.headers.indexOf(fieldName);
+  const items = col < 0 ? [] : [...new Set(data.rows.map((r) => r[col]).filter((v) => v !== null && v !== '').map((v) => String(v)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const mine = list.filter((c) => c.field === fieldName);
+  const save = () => {
+    const n = name.trim();
+    if (!n) return setError(t('Escribe un nombre para el elemento.'));
+    if (items.some((i) => i.toLowerCase() === n.toLowerCase())) return setError(t('Ya existe un elemento del campo con ese nombre.'));
+    const c = compileCalc(formula, items);
+    if (typeof c === 'string') return setError(t(c));
+    const text = formula.trim().startsWith('=') ? formula.trim() : `=${formula.trim()}`;
+    setList((l) => [...l.filter((x) => !(x.field === fieldName && (x.name === sel || x.name === n))), { field: fieldName, name: n, formula: text }]);
+    setSel(n);
+    setError('');
+  };
+  return (
+    <Modal
+      title={t('Insertar elemento calculado')}
+      onClose={onClose}
+      width={460}
+      actions={
+        <>
+          <Button onClick={onClose}>{t('Cancelar')}</Button>
+          <Button
+            appearance="primary"
+            onClick={() => {
+              const err = d.x.updatePivot(pivotId, 'Elemento calculado', (p) => {
+                p.calcItems = list.length ? list : undefined;
+              });
+              if (err) setError(err);
+              else onClose();
+            }}
+          >
+            {t('Aceptar')}
+          </Button>
+        </>
+      }
+    >
+      {!fields.length ? (
+        <p>{t('Ponga un campo en filas o columnas (sin agrupar) para crear elementos calculados.')}</p>
+      ) : (
+        <>
+          <div style={field}>
+            <label htmlFor="ci-field">{t('Campo')}</label>
+            <Select
+              id="ci-field"
+              value={fieldName}
+              onChange={(_e, x) => {
+                setFieldName(x.value);
+                setSel('');
+                setName('');
+                setFormula('=');
+              }}
+            >
+              {fields.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div style={field}>
+            <label htmlFor="ci-list">{t('Elementos calculados')}</label>
+            <Select
+              id="ci-list"
+              value={sel}
+              onChange={(_e, x) => {
+                setSel(x.value);
+                const c = mine.find((i) => i.name === x.value);
+                setName(c?.name ?? '');
+                setFormula(c?.formula ?? '=');
+              }}
+            >
+              <option value="">{t('(nuevo)')}</option>
+              {mine.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div style={field}>
+            <label htmlFor="ci-name">{t('Nombre')}</label>
+            <Input id="ci-name" value={name} onChange={(_e, x) => setName(x.value)} />
+          </div>
+          <div style={field}>
+            <label htmlFor="ci-formula">{t('Fórmula')}</label>
+            <Input id="ci-formula" value={formula} onChange={(_e, x) => setFormula(x.value)} />
+          </div>
+          <p style={{ margin: '4px 0' }}>
+            {t('Elementos')}: {items.join(', ')}. {t('Los nombres de elementos van entre comillas simples, por ejemplo =\'Norte\'+\'Sur\'. El resultado se suma a los totales, como en Excel.')}
+          </p>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <Button onClick={save}>{sel ? t('Modificar') : t('Agregar')}</Button>
+            <Button
+              disabled={!sel}
+              onClick={() => {
+                setList((l) => l.filter((c) => !(c.field === fieldName && c.name === sel)));
+                setSel('');
+                setName('');
+                setFormula('=');
+              }}
+            >
+              {t('Eliminar')}
+            </Button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert" style={{ color: 'var(--colorPaletteRedForeground1)' }}>{error}</p>}
+    </Modal>
+  );
+}
