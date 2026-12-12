@@ -21,6 +21,7 @@ import { FilterMenu } from './FilterMenu';
 import { FormulaBar } from './FormulaBar';
 import { calcPalette, readSystemColors } from './render';
 import { GridView } from './GridView';
+import { PageLayoutView } from './PageLayoutView';
 import './icons';
 import './messages';
 import './messages-cf';
@@ -33,6 +34,7 @@ import './messages-stat';
 import './messages-edit';
 import './messages-formulas';
 import './messages-data';
+import './messages-view';
 import './messages-shape';
 import '../wordart/messages';
 import '../math/messages';
@@ -432,11 +434,11 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
             </button>
           </div>
         )}
-        <FormulaBar doc={doc} />
+        {doc.showFormulaBar && <FormulaBar doc={doc} />}
         {doc.reader.visible && <ReadAloudBar ctrl={doc.reader.voice} onClose={() => doc.reader.stop()} showText prefix={(b) => doc.reader.label(b)} />}
         <div className="calc-body">
           <div className="calc-main">
-            <GridView
+            {doc.viewMode === 'pageLayout' ? <PageLayoutView doc={doc} ui={ui} /> : <GridView
               doc={doc}
               zoom={zoom / 100}
               dark={dark}
@@ -449,13 +451,13 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
                 const err = doc.x.followHyperlink(link, ui.openUrl);
                 if (err) window.alert(err);
               }}
-            />
+            />}
           </div>
           {doc.x.pivotPane && <PivotPane ui={ui} onDialog={(kind, arg) => ui.openDialog(kind, arg)} />}
           {doc.x.commentsPane && <CommentsPanel ui={ui} />}
           {doc.watchOpen && <WatchPanel ui={ui} />}
         </div>
-        <SheetTabs doc={doc} />
+        <SheetTabs doc={doc} ui={ui} />
       </div>
       {menu && (
         <ul className="calc-menu" style={{ left: Math.min(menu.x, window.innerWidth - 260), top: Math.min(menu.y, window.innerHeight - 380) }} role="menu" onPointerDown={(e) => e.stopPropagation()}>

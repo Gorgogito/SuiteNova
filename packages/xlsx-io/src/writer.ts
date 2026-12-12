@@ -327,8 +327,11 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
   }
 
   const f = sheet.freeze;
+  const sp = sheet.split;
   const pane =
-    f.rows || f.cols
+    sp && !f.rows && !f.cols
+      ? `<pane${sp.x ? ` xSplit="${sp.x * 15 + 390}"` : ''}${sp.y ? ` ySplit="${sp.y * 15 + 300}"` : ''} topLeftCell="${formatA1(Math.floor(sp.y / 20), Math.floor(sp.x / 64))}" activePane="${sp.x && sp.y ? 'bottomRight' : sp.y ? 'bottomLeft' : 'topRight'}" state="split"/>`
+      : f.rows || f.cols
       ? `<pane${f.cols ? ` xSplit="${f.cols}"` : ''}${f.rows ? ` ySplit="${f.rows}"` : ''} topLeftCell="${formatA1(f.rows, f.cols)}" activePane="${f.rows && f.cols ? 'bottomRight' : f.rows ? 'bottomLeft' : 'topRight'}" state="frozen"/>`
       : '';
   const colorDxf = (kind: 'cell' | 'font', color: string | null): number =>
@@ -350,13 +353,14 @@ function sheetXml(st: WriteState, sheet: Sheet, parts: SheetParts): string {
     `<worksheet xmlns="${NS_MAIN}" xmlns:r="${NS_REL}">` +
     (sheet.tabColor || page.sheetPr || outlinePr ? `<sheetPr>${sheet.tabColor ? `<tabColor rgb="${hex(sheet.tabColor)}"/>` : ''}${outlinePr}${page.sheetPr}</sheetPr>` : '') +
     dim +
-    `<sheetViews><sheetView${sheet.showGrid ? '' : ' showGridLines="0"'} workbookViewId="0">${pane}</sheetView></sheetViews>` +
+    `<sheetViews><sheetView${sheet.showGrid ? '' : ' showGridLines="0"'}${sheet.showHeadings === false ? ' showRowColHeaders="0"' : ''} workbookViewId="0">${pane}</sheetView></sheetViews>` +
     `<sheetFormatPr defaultRowHeight="15"${maxLevel(sheet, 'row') ? ` outlineLevelRow="${maxLevel(sheet, 'row')}"` : ''}${maxLevel(sheet, 'col') ? ` outlineLevelCol="${maxLevel(sheet, 'col')}"` : ''}/>` +
     (cols.length ? `<cols>${cols.join('')}</cols>` : '') +
     `<sheetData>${rows.join('')}</sheetData>` +
     sheetProtectionXml(sheet.protection) +
     scenariosXml(sheet) +
     autoFilter +
+    customSheetViewsXml(st.wb, sheet) +
     merges +
     condFormats +
     validationsXml(sheet) +
@@ -590,10 +594,10 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     'xl/workbook.xml',
     XML_HEAD +
       `<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><workbookPr/>${workbookProtectionXml(wb.protection)}<bookViews><workbookView/></bookViews><sheets>` +
-      sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${hidden.has(sheet.name) ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
+      sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${sheet.state === 'veryHidden' ? ' state="veryHidden"' : hidden.has(sheet.name) || sheet.state === 'hidden' ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
-      calcPrXml(wb) + '</workbook>',
+      calcPrXml(wb) + customWorkbookViewsXml(wb) + '</workbook>',
   );
 
   const n = sheetFiles.length;
@@ -673,6 +677,47 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
 }
 
 /** The calculation options of the book: manual or automatic, iteration. Excel recalculates on opening because the cached values are Nova's own. */
+/** A stable identifier for a view, so Excel and this suite agree on which is which. */
+export function viewGuid(name: string, sheetIndex: number): string {
+  let h = 2166136261;
+  const text = `${sheetIndex}:${name}`;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0;
+  const hex = (n: number) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  const a = hex(h);
+  const b = hex(Math.imul(h, 2654435761));
+  const c = hex(Math.imul(h, 40503));
+  const d = hex(Math.imul(h, 69069) + 1);
+  return `{${a}-${b.slice(0, 4)}-${b.slice(4)}-${c.slice(0, 4)}-${c.slice(4)}${d}}`;
+}
+
+/** The names of the custom views (Excel lists them from here; the rest of each view is in the suite part). */
+function customWorkbookViewsXml(wb: Workbook): string {
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const v of wb.customViews) {
+    const idx = wb.sheets.findIndex((s) => s.id === v.sheetId);
+    if (idx < 0) continue;
+    const guid = viewGuid(v.name, idx);
+    if (seen.has(guid)) continue;
+    seen.add(guid);
+    items.push(`<customWorkbookView name="${escapeXml(v.name)}" guid="${guid}" xWindow="26" yWindow="26" windowWidth="1808" windowHeight="1023" activeSheetId="${idx + 1}"/>`);
+  }
+  return items.length ? `<customWorkbookViews>${items.join('')}</customWorkbookViews>` : '';
+}
+
+function customSheetViewsXml(wb: Workbook, sheet: Sheet): string {
+  const idx = wb.sheets.indexOf(sheet);
+  const mine = wb.customViews.filter((v) => v.sheetId === sheet.id);
+  if (!mine.length) return '';
+  return `<customSheetViews>${mine
+    .map((v) => {
+      const a = v.sel.active;
+      const cell = formatA1(a.row, a.col);
+      return `<customSheetView guid="${viewGuid(v.name, idx)}" scale="${v.zoom}"${v.hiddenRows.length ? ' hiddenRows="1"' : ''}${v.hiddenCols.length ? ' hiddenColumns="1"' : ''}><selection activeCell="${cell}" sqref="${cell}"/></customSheetView>`;
+    })
+    .join('')}</customSheetViews>`;
+}
+
 function calcPrXml(wb: Workbook): string {
   const c = wb.calc;
   const mode = c.mode === 'manual' ? ' calcMode="manual"' : c.mode === 'autoNoTable' ? ' calcMode="autoNoTable"' : '';

@@ -4,6 +4,7 @@ import { t } from '@suitenova/core-ui';
 import { Axis } from './axis';
 import type { OutlineGroup } from '@suitenova/calc-engine';
 import type { CalcDoc } from './doc';
+import { layoutPrint, type PrintPage } from './print';
 import {
   activeListValidation,
   drawCommentMarker,
@@ -114,6 +115,13 @@ export interface Layout {
   gutterH: number;
   frozenRows: number;
   frozenCols: number;
+  /** Size (zoomed px) of the left and upper panes: the frozen part, or the panes of a split. */
+  paneW: number;
+  paneH: number;
+  /** Where the scrolling pane starts when scrolled to 0: the frozen size, or 0 in a split (whose panes overlap). */
+  baseX: number;
+  baseY: number;
+  split: boolean;
 }
 
 export function buildLayout(doc: CalcDoc, zoom: number, sheetId = doc.activeSheetId): Layout {
@@ -128,16 +136,26 @@ export function buildLayout(doc: CalcDoc, zoom: number, sheetId = doc.activeShee
   const lw = Math.round(OUTLINE_STEP * zoom);
   const gutterW = maxLevel(s, 'row') ? (maxLevel(s, 'row') + 1) * lw : 0;
   const gutterH = maxLevel(s, 'col') ? (maxLevel(s, 'col') + 1) * lw : 0;
+  const colAxis = new Axis(64, colSizes, MAX_COLS);
+  const rowAxis = new Axis(20, rowSizes, MAX_ROWS);
+  const sp = s.split && !s.freeze.rows && !s.freeze.cols ? s.split : null;
+  const fw = sp ? Math.round(sp.x * zoom) : colAxis.offset(s.freeze.cols) * zoom;
+  const fh = sp ? Math.round(sp.y * zoom) : rowAxis.offset(s.freeze.rows) * zoom;
   return {
-    colAxis: new Axis(64, colSizes, MAX_COLS),
-    rowAxis: new Axis(20, rowSizes, MAX_ROWS),
+    colAxis,
+    rowAxis,
+    paneW: fw,
+    paneH: fh,
+    baseX: sp ? 0 : fw,
+    baseY: sp ? 0 : fh,
+    split: !!sp,
     zoom,
-    headerW: Math.round((digits * 8 + 16) * zoom) + gutterW,
-    headerH: Math.round(HEADER_H * zoom) + gutterH,
+    headerW: (s.showHeadings === false ? 0 : Math.round((digits * 8 + 16) * zoom)) + gutterW,
+    headerH: (s.showHeadings === false ? 0 : Math.round(HEADER_H * zoom)) + gutterH,
     gutterW,
     gutterH,
-    frozenRows: s.freeze.rows,
-    frozenCols: s.freeze.cols,
+    frozenRows: sp ? 0 : s.freeze.rows,
+    frozenCols: sp ? 0 : s.freeze.cols,
   };
 }
 
@@ -147,6 +165,9 @@ export interface Viewport {
   /** Scroll offsets in zoomed px, relative to the first unfrozen row/column. */
   scrollX: number;
   scrollY: number;
+  /** Split only: where the left and upper panes are scrolled to (absolute zoomed px). */
+  leftX?: number;
+  topY?: number;
 }
 
 /** Zoomed absolute position of the start of a column/row (no scroll applied). */
@@ -170,26 +191,33 @@ export interface PaneGeometry {
 }
 
 export function panes(l: Layout, v: Viewport): PaneGeometry[] {
-  const fw = colX(l, l.frozenCols);
-  const fh = rowY(l, l.frozenRows);
+  const fw = l.paneW;
+  const fh = l.paneH;
+  const lx = v.leftX ?? 0;
+  const ty = v.topY ?? 0;
   const contentX = l.headerW;
   const contentY = l.headerH;
   const viewW = v.width - contentX;
   const viewH = v.height - contentY;
-  const firstCol = l.colAxis.indexAt((fw + v.scrollX) / l.zoom);
-  const firstRow = l.rowAxis.indexAt((fh + v.scrollY) / l.zoom);
-  const lastCol = l.colAxis.indexAt((fw + v.scrollX + viewW - fw) / l.zoom);
-  const lastRow = l.rowAxis.indexAt((fh + v.scrollY + viewH - fh) / l.zoom);
+  const firstCol = l.colAxis.indexAt((l.baseX + v.scrollX) / l.zoom);
+  const firstRow = l.rowAxis.indexAt((l.baseY + v.scrollY) / l.zoom);
+  const lastCol = l.colAxis.indexAt((l.baseX + v.scrollX + viewW - fw) / l.zoom);
+  const lastRow = l.rowAxis.indexAt((l.baseY + v.scrollY + viewH - fh) / l.zoom);
   const out: PaneGeometry[] = [];
-  const fr = l.frozenRows;
-  const fc = l.frozenCols;
-  const scrollCols = Math.max(firstCol, fc);
-  const scrollRows = Math.max(firstRow, fr);
+  const fr = l.split ? (fh > 0 ? 1 : 0) : l.frozenRows;
+  const fc = l.split ? (fw > 0 ? 1 : 0) : l.frozenCols;
+  // the pane before the split: rows/columns that start at its own scroll position
+  const leftC1 = l.split ? l.colAxis.indexAt(lx / l.zoom) : 0;
+  const leftC2 = l.split ? l.colAxis.indexAt((lx + fw) / l.zoom) : fc - 1;
+  const topR1 = l.split ? l.rowAxis.indexAt(ty / l.zoom) : 0;
+  const topR2 = l.split ? l.rowAxis.indexAt((ty + fh) / l.zoom) : fr - 1;
+  const scrollCols = l.split ? firstCol : Math.max(firstCol, fc);
+  const scrollRows = l.split ? firstRow : Math.max(firstRow, fr);
   // bottom-right (scrolling) pane
-  out.push({ r1: scrollRows, r2: lastRow, c1: scrollCols, c2: lastCol, x: contentX + fw, y: contentY + fh, w: viewW - fw, h: viewH - fh, ox: fw + v.scrollX - 0, oy: fh + v.scrollY - 0 });
-  if (fc > 0) out.push({ r1: scrollRows, r2: lastRow, c1: 0, c2: fc - 1, x: contentX, y: contentY + fh, w: fw, h: viewH - fh, ox: 0, oy: fh + v.scrollY });
-  if (fr > 0) out.push({ r1: 0, r2: fr - 1, c1: scrollCols, c2: lastCol, x: contentX + fw, y: contentY, w: viewW - fw, h: fh, ox: fw + v.scrollX, oy: 0 });
-  if (fr > 0 && fc > 0) out.push({ r1: 0, r2: fr - 1, c1: 0, c2: fc - 1, x: contentX, y: contentY, w: fw, h: fh, ox: 0, oy: 0 });
+  out.push({ r1: scrollRows, r2: lastRow, c1: scrollCols, c2: lastCol, x: contentX + fw, y: contentY + fh, w: viewW - fw, h: viewH - fh, ox: l.baseX + v.scrollX, oy: l.baseY + v.scrollY });
+  if (fc > 0) out.push({ r1: scrollRows, r2: lastRow, c1: leftC1, c2: leftC2, x: contentX, y: contentY + fh, w: fw, h: viewH - fh, ox: l.split ? lx : 0, oy: l.baseY + v.scrollY });
+  if (fr > 0) out.push({ r1: topR1, r2: topR2, c1: scrollCols, c2: lastCol, x: contentX + fw, y: contentY, w: viewW - fw, h: fh, ox: l.baseX + v.scrollX, oy: l.split ? ty : 0 });
+  if (fr > 0 && fc > 0) out.push({ r1: topR1, r2: topR2, c1: leftC1, c2: leftC2, x: contentX, y: contentY, w: fw, h: fh, ox: l.split ? lx : 0, oy: l.split ? ty : 0 });
   return out;
 }
 
@@ -211,20 +239,32 @@ export interface HitResult {
 }
 
 /** Screen x of the left edge of column c (viewport coordinates, zoomed). */
-export const screenX = (l: Layout, v: Viewport, c: number): number => l.headerW + colX(l, c) - (c >= l.frozenCols ? v.scrollX : 0);
-export const screenY = (l: Layout, v: Viewport, r: number): number => l.headerH + rowY(l, r) - (r >= l.frozenRows ? v.scrollY : 0);
+export const screenX = (l: Layout, v: Viewport, c: number): number => {
+  if (l.split) {
+    const a = colX(l, c);
+    return l.headerW + (a >= v.scrollX || !l.paneW ? l.paneW + a - v.scrollX : a - (v.leftX ?? 0));
+  }
+  return l.headerW + colX(l, c) - (c >= l.frozenCols ? v.scrollX : 0);
+};
+export const screenY = (l: Layout, v: Viewport, r: number): number => {
+  if (l.split) {
+    const a = rowY(l, r);
+    return l.headerH + (a >= v.scrollY || !l.paneH ? l.paneH + a - v.scrollY : a - (v.topY ?? 0));
+  }
+  return l.headerH + rowY(l, r) - (r >= l.frozenRows ? v.scrollY : 0);
+};
 
 /** Map a screen point to the grid. */
 export function hitTest(l: Layout, v: Viewport, x: number, y: number, fillHandle?: { x: number; y: number } | null): HitResult {
-  const fw = colX(l, l.frozenCols);
-  const fh = rowY(l, l.frozenRows);
+  const fw = l.paneW;
+  const fh = l.paneH;
   const toCol = (px: number) => {
     const rel = px - l.headerW;
-    return l.colAxis.indexAt((rel < fw ? rel : rel + v.scrollX) / l.zoom);
+    return l.colAxis.indexAt((rel < fw ? rel + (v.leftX ?? 0) : rel - fw + l.baseX + v.scrollX) / l.zoom);
   };
   const toRow = (py: number) => {
     const rel = py - l.headerH;
-    return l.rowAxis.indexAt((rel < fh ? rel : rel + v.scrollY) / l.zoom);
+    return l.rowAxis.indexAt((rel < fh ? rel + (v.topY ?? 0) : rel - fh + l.baseY + v.scrollY) / l.zoom);
   };
   if (fillHandle && Math.abs(x - fillHandle.x) <= 5 && Math.abs(y - fillHandle.y) <= 5) return { kind: 'cell', row: toRow(y), col: toCol(x), fill: true };
   if (x < l.gutterW || y < l.gutterH) return { kind: 'none', row: 0, col: 0 };
@@ -561,17 +601,17 @@ export function drawGrid(o: DrawOptions): void {
 
   drawHeaders(o, geoms);
   // separators for frozen panes
-  const fw = colX(l, l.frozenCols);
-  const fh = rowY(l, l.frozenRows);
+  const fw = l.paneW;
+  const fh = l.paneH;
   ctx.strokeStyle = p.headerBorder;
-  ctx.lineWidth = 2;
-  if (l.frozenCols) {
+  ctx.lineWidth = l.split ? 4 : 2;
+  if (fw > 0) {
     ctx.beginPath();
     ctx.moveTo(l.headerW + fw, l.headerH);
     ctx.lineTo(l.headerW + fw, v.height);
     ctx.stroke();
   }
-  if (l.frozenRows) {
+  if (fh > 0) {
     ctx.beginPath();
     ctx.moveTo(l.headerW, l.headerH + fh);
     ctx.lineTo(v.width, l.headerH + fh);
@@ -1022,6 +1062,7 @@ function drawOverlays(o: DrawOptions, g: PaneGeometry, px: (c: number) => number
   }
 
   drawTraceArrows(o, rectOf, visible);
+  if (doc.viewMode === 'pageBreak') drawPageBreakPreview(o, rectOf);
 
   // selection
   const sel = doc.sel;
@@ -1082,6 +1123,13 @@ function drawOverlays(o: DrawOptions, g: PaneGeometry, px: (c: number) => number
 
 function drawHeaders(o: DrawOptions, geoms: PaneGeometry[]): void {
   const { ctx, layout: l, viewport: v, palette: p, doc } = o;
+  if (doc.sheet.showHeadings === false) {
+    ctx.fillStyle = p.headerBg;
+    ctx.fillRect(0, 0, v.width, l.headerH);
+    ctx.fillRect(0, 0, l.headerW, v.height);
+    if (l.gutterW || l.gutterH) drawOutline(o);
+    return;
+  }
   const sel = doc.sel;
   ctx.save();
   ctx.font = `${12 * l.zoom}px ${FONT_STACK}`;
@@ -1273,6 +1321,65 @@ function drawOutline(o: DrawOptions): void {
       ctx.stroke();
     }
     ctx.restore();
+  }
+  ctx.restore();
+}
+
+let pageCache: { version: number; sheetId: number; pages: PrintPage[] } | null = null;
+
+/** Page Break Preview: the print area against a grey background, page borders in blue (solid where a break was inserted) and the page number. */
+function drawPageBreakPreview(o: DrawOptions, rectOf: (r: Rect) => { x: number; y: number; w: number; h: number }): void {
+  const { ctx, doc, layout: l, viewport: v } = o;
+  const version = doc.getVersion();
+  if (!pageCache || pageCache.version !== version || pageCache.sheetId !== doc.activeSheetId) {
+    pageCache = { version, sheetId: doc.activeSheetId, pages: layoutPrint(doc, 'sheet').pages };
+  }
+  const pages = pageCache.pages;
+  const pr = doc.sheet.print;
+  ctx.save();
+  // grey outside the pages
+  ctx.beginPath();
+  ctx.rect(l.headerW, l.headerH, v.width, v.height);
+  const rects = pages.map((pg) => {
+    const rows = pg.rows.filter((r) => !(pr.titleRows && pg.number > 1 && r >= pr.titleRows.r1 && r <= pr.titleRows.r2 && pg.area.r1 > pr.titleRows.r2));
+    const cols = pg.cols;
+    return { pg, rect: { r1: Math.min(...rows), r2: Math.max(...rows), c1: Math.min(...cols), c2: Math.max(...cols) } };
+  });
+  for (const { rect } of rects) {
+    const rc = rectOf(rect);
+    ctx.rect(rc.x, rc.y, rc.w, rc.h);
+  }
+  ctx.fillStyle = 'rgba(128,128,128,0.28)';
+  ctx.fill('evenodd');
+  ctx.font = `bold ${Math.max(18, 48 * l.zoom)}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const { pg, rect } of rects) {
+    const rc = rectOf(rect);
+    // blue border: solid next to a manual break, dashed elsewhere
+    const manualBottom = pr.rowBreaks.includes(rect.r2);
+    const manualRight = pr.colBreaks.includes(rect.c2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#2f6fd1';
+    ctx.setLineDash(manualBottom ? [] : [6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(rc.x, rc.y + rc.h);
+    ctx.lineTo(rc.x + rc.w, rc.y + rc.h);
+    ctx.stroke();
+    ctx.setLineDash(manualRight ? [] : [6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(rc.x + rc.w, rc.y);
+    ctx.lineTo(rc.x + rc.w, rc.y + rc.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeRect(rc.x, rc.y, 0, 0);
+    ctx.fillStyle = 'rgba(100,100,100,0.35)';
+    // the label sits in the part of the page that is on screen
+    const vx1 = Math.max(rc.x, l.headerW);
+    const vx2 = Math.min(rc.x + rc.w, v.width);
+    const vy1 = Math.max(rc.y, l.headerH);
+    const vy2 = Math.min(rc.y + rc.h, v.height);
+    if (vx2 > vx1 && vy2 > vy1) ctx.fillText(t('Página {n}', { n: pg.number }), (vx1 + vx2) / 2, (vy1 + vy2) / 2);
   }
   ctx.restore();
 }

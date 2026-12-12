@@ -1,4 +1,4 @@
-import type { PivotDef, SlicerDef, Workbook } from '@suitenova/calc-engine';
+import type { PivotDef, SavedView, SlicerDef, Workbook } from '@suitenova/calc-engine';
 
 /**
  * What Excel has no place for goes in one extra part of the package (customXml): pivot table definitions with every option of
@@ -11,6 +11,8 @@ export interface SuitePart {
   macros: { name: string; code: string }[];
   /** The text read from the pictures (OCR), by the key of the picture in the media store (which comes from its content). */
   ocr?: Record<string, unknown>;
+  /** Custom views, with the parts Excel's own file has no room for (which rows are hidden). */
+  views?: (Omit<SavedView, 'sheetId'> & { sheet: number })[];
 }
 
 export function buildSuitePart(wb: Workbook): string | undefined {
@@ -22,7 +24,12 @@ export function buildSuitePart(wb: Workbook): string | undefined {
   const ocr: Record<string, unknown> = {};
   for (const [key, m] of wb.media) if (m.ocr) ocr[key] = m.ocr;
   if (Object.keys(ocr).length) part.ocr = ocr;
-  if (!part.pivots.length && !part.slicers.length && !part.macros.length && !part.ocr) return undefined;
+  const views = wb.customViews.flatMap((v) => {
+    const sheet = wb.sheets.findIndex((s) => s.id === v.sheetId);
+    return sheet < 0 ? [] : [{ ...v, sheet }];
+  });
+  if (views.length) part.views = views.map(({ sheetId: _s, ...rest }) => rest);
+  if (!part.pivots.length && !part.slicers.length && !part.macros.length && !part.ocr && !part.views) return undefined;
   return JSON.stringify(part);
 }
 
@@ -42,6 +49,10 @@ export function applySuitePart(wb: Workbook, json: string, warnings: string[]): 
   for (const p of part.slicers ?? []) {
     const s = wb.sheets[p.sheet];
     if (s) s.slicers.push(p.def);
+  }
+  for (const v of part.views ?? []) {
+    const s = wb.sheets[v.sheet];
+    if (s && v.name) wb.customViews.push({ ...v, sheetId: s.id });
   }
   wb.macros = (part.macros ?? []).map((m) => ({ name: String(m.name), code: String(m.code) }));
   for (const [key, ocr] of Object.entries(part.ocr ?? {})) {

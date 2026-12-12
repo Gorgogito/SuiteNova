@@ -57,6 +57,7 @@ import {
   type Sheet,
   type Style,
   type AdvancedFilter,
+  type SavedView,
   type DataTableDef,
   type Scenario,
   type OutlineGroup,
@@ -124,6 +125,9 @@ export interface SheetView {
   sel: Selection;
   scrollX: number;
   scrollY: number;
+  /** Split: where the left and upper panes are scrolled to (absolute px at 100%). */
+  leftX?: number;
+  topY?: number;
 }
 
 export interface EditState {
@@ -208,6 +212,17 @@ export interface FindHit {
   text: string;
 }
 
+export interface CustomView {
+  name: string;
+  sheetId: number;
+  hiddenRows: number[];
+  hiddenCols: number[];
+  autoFilter?: Sheet['autoFilter'];
+  print: Sheet['print'];
+  sel: Selection;
+  zoom: number;
+}
+
 export class CalcDoc {
   wb: Workbook;
   activeSheetId: number;
@@ -218,6 +233,16 @@ export class CalcDoc {
   dirty = false;
   locale: FormulaLocale = 'es';
   showFormulas = false;
+  /** View > Normal / Page Break Preview. */
+  viewMode: 'normal' | 'pageBreak' | 'pageLayout' = 'normal';
+  showFormulaBar = true;
+  /** Custom views of this session (not saved in the file). */
+  get customViews(): SavedView[] {
+    return this.wb.customViews;
+  }
+  set customViews(v: SavedView[]) {
+    this.wb.customViews = v;
+  }
   clip: ClipData | null = null;
   /** Id of the chart that has focus (instead of a cell range). */
   selectedChart: string | null = null;
@@ -561,6 +586,7 @@ export class CalcDoc {
   activateSheet(id: number): void {
     if (!this.wb.sheets.some((s) => s.id === id)) return;
     this.commitIfEditing();
+    if (this.group.size && !this.group.has(id)) this.group = new Set();
     if (id !== this.activeSheetId) {
       this.activeSheetId = id;
       // what was selected or open belongs to the sheet that was left
@@ -828,6 +854,12 @@ export class CalcDoc {
     const before = { sheetId: this.activeSheetId, sel: cloneSel(this.sel) };
     const result = fn();
     const list: Patch[] = result === undefined ? [] : result.length > 0 && Array.isArray(result[0]) ? (result as Patch[]) : [result as Patch];
+    // grouped sheets: the same change in every sheet of the group (what happens to the sheets themselves is not repeated)
+    const others = this.groupIds().filter((id) => id !== this.activeSheetId);
+    if (others.length && this.groupIds().includes(this.activeSheetId) && !/hoja|pestaña|Inmovilizar|Tema|Vista/i.test(label)) {
+      const ops = list.flat();
+      if (ops.some((o) => o.k === 'cell' || o.k === 'meta')) list.push(this.wb.mirrorPatch(ops, this.activeSheetId, others));
+    }
     // the results of the data tables follow the cells they depend on (one step of undo with the change)
     if (list.some((p) => p.length > 0) && this.wb.calc.mode === 'auto' && this.wb.sheets.some((x) => x.dataTables?.length)) list.push(this.wb.refreshDataTables());
     const patches = list.filter((p) => p.length > 0);
@@ -1425,6 +1457,7 @@ export class CalcDoc {
 
   freezePanes(mode: 'none' | 'top' | 'first' | 'cursor'): void {
     const { row, col } = this.sel.active;
+    delete this.sheet.split;
     this.run('Inmovilizar paneles', () =>
       this.wb.editLayout(this.activeSheetId, (s) => {
         if (mode === 'none') s.freeze = { rows: 0, cols: 0 };
@@ -2095,6 +2128,159 @@ export class CalcDoc {
     return null;
   }
 
+  get visibleSheets(): Sheet[] {
+    return this.wb.sheets.filter((s) => !s.state);
+  }
+
+  hideSheet(id: number): string | null {
+    if (!this.prot.structureOpen()) return MSG_BOOK;
+    if (this.visibleSheets.length <= 1) return t('El libro necesita al menos una hoja visible.');
+    const idx = this.visibleSheets.findIndex((s) => s.id === id);
+    this.wb.sheet(id).state = 'hidden';
+    if (this.activeSheetId === id) this.activeSheetId = this.visibleSheets[Math.max(0, idx - 1)]!.id;
+    this.dirty = true;
+    this.touch();
+    return null;
+  }
+
+  unhideSheet(id: number): void {
+    if (!this.prot.structureOpen()) return;
+    const s = this.wb.sheet(id);
+    if (s.state === 'veryHidden') return;
+    s.state = undefined;
+    this.activeSheetId = id;
+    this.dirty = true;
+    this.touch();
+  }
+
+  /** Move or Copy Sheet: `before` is the sheet it goes in front of (null: at the end). */
+  moveCopySheet(id: number, before: number | null, copy: boolean): void {
+    if (!this.prot.structureOpen()) return;
+    if (copy) this.duplicateSheet(id);
+    const moving = copy ? this.activeSheetId : id;
+    const sheets = this.wb.sheets.filter((s) => s.id !== moving);
+    const at = before === null ? sheets.length : sheets.findIndex((s) => s.id === before);
+    this.moveSheet(moving, at < 0 ? sheets.length : at);
+    this.activateSheet(moving);
+  }
+
+  /** Grouped sheets (Ctrl or Shift on the tabs): what is typed or formatted in one is done in all of them. */
+  group = new Set<number>();
+
+  /** The ids of the sheets of the group that exist and are shown (empty when there is no group). */
+  groupIds(): number[] {
+    const ids = this.wb.sheets.filter((s) => this.group.has(s.id) && !s.state).map((s) => s.id);
+    return ids.length > 1 ? ids : [];
+  }
+
+  get isGrouped(): boolean {
+    return this.groupIds().includes(this.activeSheetId);
+  }
+
+  toggleGroup(id: number): void {
+    const cur = new Set(this.groupIds().length ? this.groupIds() : [this.activeSheetId]);
+    if (cur.has(id)) {
+      if (id !== this.activeSheetId) cur.delete(id);
+    } else cur.add(id);
+    this.group = cur.size > 1 ? cur : new Set();
+    this.touch();
+  }
+
+  groupRange(id: number): void {
+    const list = this.wb.sheets.filter((s) => !s.state).map((s) => s.id);
+    const a = list.indexOf(this.activeSheetId);
+    const b = list.indexOf(id);
+    if (a < 0 || b < 0) return;
+    this.group = new Set(list.slice(Math.min(a, b), Math.max(a, b) + 1));
+    if (this.group.size < 2) this.group = new Set();
+    this.touch();
+  }
+
+  groupAll(): void {
+    const list = this.wb.sheets.filter((s) => !s.state).map((s) => s.id);
+    this.group = list.length > 1 ? new Set(list) : new Set();
+    this.touch();
+  }
+
+  ungroup(): void {
+    this.group = new Set();
+    this.touch();
+  }
+
+  /** View > Split: panes of the given size in px at 100% (null removes the split). Freezing and splitting exclude each other. */
+  setSplit(sp: { x: number; y: number } | null): void {
+    const s = this.sheet;
+    if (sp) s.freeze = { rows: 0, cols: 0 };
+    if (sp) s.split = { x: Math.max(0, Math.round(sp.x)), y: Math.max(0, Math.round(sp.y)) };
+    else delete s.split;
+    this.view.leftX = 0;
+    this.view.topY = 0;
+    this.layoutVersion++;
+    this.dirty = true;
+    this.touch();
+  }
+
+  toggleHeadings(): void {
+    const s = this.sheet;
+    s.showHeadings = s.showHeadings === false ? true : false;
+    this.layoutVersion++;
+    this.dirty = true;
+    this.touch();
+  }
+
+  setViewMode(mode: 'normal' | 'pageBreak' | 'pageLayout'): void {
+    this.viewMode = mode;
+    this.layoutVersion++;
+    this.touch();
+  }
+
+  toggleFormulaBar(): void {
+    this.showFormulaBar = !this.showFormulaBar;
+    this.touch();
+  }
+
+  // ------------------------------------------------------------------------------------------ custom views
+  saveCustomView(name: string, zoom: number): string | null {
+    const nm = name.trim();
+    if (!nm) return t('Escribe un nombre para la vista.');
+    const s = this.sheet;
+    const view: SavedView = {
+      name: nm,
+      sheetId: s.id,
+      hiddenRows: [...s.hiddenRows],
+      hiddenCols: [...s.hiddenCols],
+      autoFilter: structuredClone(s.autoFilter),
+      print: structuredClone(s.print),
+      sel: cloneSel(this.sel),
+      zoom,
+    };
+    this.customViews = [...this.customViews.filter((v) => !(v.name.toLowerCase() === nm.toLowerCase() && v.sheetId === s.id)), view];
+    this.touch();
+    return null;
+  }
+
+  showCustomView(name: string, sheetId: number): number | null {
+    const v = this.customViews.find((x) => x.name === name && x.sheetId === sheetId);
+    if (!v || !this.wb.sheets.some((s) => s.id === sheetId)) return null;
+    this.activateSheet(sheetId);
+    this.run('Vista personalizada', () =>
+      this.wb.editLayout(sheetId, (s) => {
+        s.hiddenRows = new Set(v.hiddenRows);
+        s.hiddenCols = new Set(v.hiddenCols);
+        s.autoFilter = structuredClone(v.autoFilter);
+        s.print = structuredClone(v.print);
+        applyAutoFilter(this.wb, s);
+      }),
+    );
+    this.selectRange(v.sel.ranges[v.sel.ranges.length - 1]!, v.sel.active);
+    return v.zoom;
+  }
+
+  deleteCustomView(name: string, sheetId: number): void {
+    this.customViews = this.customViews.filter((v) => !(v.name === name && v.sheetId === sheetId));
+    this.touch();
+  }
+
   deleteSheet(id: number): void {
     if (!this.prot.structureOpen()) return;
     if (this.wb.sheets.length <= 1) return;
@@ -2127,6 +2313,15 @@ export class CalcDoc {
     copy.merges = src.merges.map((m) => ({ ...m }));
     copy.freeze = { ...src.freeze };
     copy.tabColor = src.tabColor;
+    copy.hiddenRows = new Set(src.hiddenRows);
+    copy.hiddenCols = new Set(src.hiddenCols);
+    copy.condFormats = structuredClone(src.condFormats);
+    copy.validations = structuredClone(src.validations);
+    copy.hyperlinks = structuredClone(src.hyperlinks);
+    copy.print = structuredClone(src.print);
+    copy.showGrid = src.showGrid;
+    copy.showHeadings = src.showHeadings;
+    if (src.outline) copy.outline = { ...src.outline, rows: new Map(src.outline.rows), cols: new Map(src.outline.cols) };
     this.activeSheetId = copy.id;
     this.layoutVersion++;
     this.dirty = true;

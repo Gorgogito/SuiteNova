@@ -203,7 +203,13 @@ function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xf
   const view = asArray(ws.sheetViews?.sheetView)[0];
   if (view) {
     if (attr(view, 'showGridLines') === '0' || attr(view, 'showGridLines') === 'false') sheet.showGrid = false;
+    if (attr(view, 'showRowColHeaders') === '0' || attr(view, 'showRowColHeaders') === 'false') sheet.showHeadings = false;
     const pane = asArray(view.pane)[0];
+    if (pane && attr(pane, 'state') === 'split') {
+      const x = Number(attr(pane, 'xSplit') ?? 0) > 0 ? Math.round((Number(attr(pane, 'xSplit')) - 390) / 15) : 0;
+      const y = Number(attr(pane, 'ySplit') ?? 0) > 0 ? Math.round((Number(attr(pane, 'ySplit')) - 300) / 15) : 0;
+      if (x > 0 || y > 0) sheet.split = { x: Math.max(0, x), y: Math.max(0, y) };
+    }
     if (pane && (attr(pane, 'state') === 'frozen' || attr(pane, 'state') === 'frozenSplit')) {
       sheet.freeze = { rows: Number(attr(pane, 'ySplit') ?? 0) | 0, cols: Number(attr(pane, 'xSplit') ?? 0) | 0 };
     }
@@ -800,6 +806,8 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     const sheet = first ? wb.sheets[0]! : wb.addSheet(name);
     if (first) wb.renameSheet(sheet.id, name);
     first = false;
+    const vis = attr(def, 'state');
+    if (vis === 'hidden' || vis === 'veryHidden') sheet.state = vis;
     if (!target) {
       warnings.push(`No se encontró el contenido de la hoja "${name}".`);
       continue;

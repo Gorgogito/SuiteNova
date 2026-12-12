@@ -27,6 +27,7 @@ import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
 import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
 import { SplitDialog } from './dlg-split';
+import { CustomViewsDialog, MoveCopyDialog, UnhideSheetDialog, ZoomDialog } from './dlg-view';
 import { ConsolidateDialog, DataTableDialog, ForecastDialog, GoalSeekDialog, ScenarioDialog } from './dlg-whatif';
 import { AdvancedFilterDialog, GroupAxisDialog, SubtotalDialog } from './dlg-outline';
 import { CalcOptionsDialog, CheckOptionsDialog, ErrorCheckDialog, EvaluateDialog } from './dlg-formulas';
@@ -585,6 +586,14 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <DataTableDialog ui={ui} onClose={close} />;
     case 'scenarios':
       return <ScenarioDialog ui={ui} onClose={close} />;
+    case 'customViews':
+      return <CustomViewsDialog ui={ui} onClose={close} />;
+    case 'zoom':
+      return <ZoomDialog ui={ui} onClose={close} />;
+    case 'unhideSheet':
+      return <UnhideSheetDialog ui={ui} onClose={close} />;
+    case 'moveCopySheet':
+      return <MoveCopyDialog ui={ui} onClose={close} />;
     case 'goalSeek':
       return <GoalSeekDialog ui={ui} onClose={close} />;
     case 'consolidate':

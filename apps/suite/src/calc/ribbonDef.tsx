@@ -684,12 +684,45 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
   });
   view.groups.unshift(
     {
+      id: 'bookViews',
+      label: 'Vistas del libro',
+      icon: 'gridlines',
+      items: [
+        { kind: 'button', command: 'calc.view.normal', size: 'small', keytip: 'N' },
+        { kind: 'button', command: 'calc.view.pageLayout', size: 'small', keytip: 'A' },
+        { kind: 'button', command: 'calc.view.pageBreak', size: 'small', keytip: 'B' },
+        { kind: 'button', command: 'calc.view.custom', size: 'small', keytip: 'U' },
+      ],
+    },
+    {
+      id: 'sheetsView',
+      label: 'Hojas',
+      icon: 'eye',
+      items: [
+        { kind: 'button', command: 'calc.sheet.hide', size: 'small', keytip: 'J' },
+        { kind: 'button', command: 'calc.sheet.unhide', size: 'small', keytip: 'K' },
+        { kind: 'button', command: 'calc.sheet.moveCopy', size: 'small', keytip: 'M' },
+      ],
+    },
+    {
+      id: 'zoomMore',
+      label: 'Ampliar',
+      icon: 'zoomIn',
+      items: [
+        { kind: 'button', command: 'calc.view.zoom', size: 'small', keytip: 'Z' },
+        { kind: 'button', command: 'calc.view.zoomSelection', size: 'small', keytip: 'S' },
+        { kind: 'button', command: 'calc.view.split', size: 'small', keytip: 'D' },
+      ],
+    },
+    {
       id: 'show',
       label: 'Mostrar',
       icon: 'gridlines',
       items: [
         { kind: 'button', command: 'calc.gridlines', size: 'small', keytip: 'G' },
         { kind: 'button', command: 'calc.showFormulas', size: 'small', keytip: 'F' },
+        { kind: 'button', command: 'calc.view.headings', size: 'small', keytip: 'H' },
+        { kind: 'button', command: 'calc.view.formulaBar', size: 'small', keytip: 'X' },
       ],
     },
     {

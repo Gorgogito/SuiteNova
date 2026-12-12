@@ -84,7 +84,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
   };
   const [resizeGuide, setResizeGuide] = useState<{ axis: 'col' | 'row'; pos: number } | null>(null);
   const [cursor, setCursor] = useState('cell');
-  const drag = useRef<null | { kind: 'select' | 'cols' | 'rows' | 'fill' | 'resizeCol' | 'resizeRow' | 'point'; src?: Rect; start?: number; index?: number; pointStart?: number; pointEnd?: number }>(null);
+  const drag = useRef<null | { kind: 'select' | 'cols' | 'rows' | 'fill' | 'resizeCol' | 'resizeRow' | 'point' | 'splitX' | 'splitY'; src?: Rect; start?: number; index?: number; pointStart?: number; pointEnd?: number }>(null);
   const pointer = useRef({ x: 0, y: 0 });
   const wantVisible = useRef(false);
   const [hoverCell, setHoverCell] = useState<{ row: number; col: number } | null>(null);
@@ -93,8 +93,10 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
   const rowDigits = String(Math.max(99, doc.sheet.maxRow + 1)).length;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo(() => buildLayout(doc, zoom), [doc, zoom, doc.layoutVersion, sheetId, rowDigits]);
-  const fw = colX(layout, layout.frozenCols);
-  const fh = rowY(layout, layout.frozenRows);
+  // what the native scroller does not cover: the frozen part, nothing in a split (whose scrolling pane overlaps the others, so it needs extra room)
+  const fw = layout.split ? -layout.paneW : layout.baseX;
+  const fh = layout.split ? -layout.paneH : layout.baseY;
+  const [paneScroll, setPaneScroll] = useState({ x: 0, y: 0 });
 
   // virtual scrolling: browsers cap element heights, so very tall sheets map scrollTop proportionally
   const totalW = layout.colAxis.total * zoom;
@@ -106,7 +108,7 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
   const ratioX = totalW - fw + layout.headerW + 40 > MAX_SPACER ? (totalW - fw + layout.headerW + 40 - clientW) / Math.max(1, spacerW - clientW) : 1;
   const ratioY = totalH - fh + layout.headerH + 40 > MAX_SPACER ? (totalH - fh + layout.headerH + 40 - clientH) / Math.max(1, spacerH - clientH) : 1;
 
-  const viewport: Viewport = useMemo(() => ({ width: size.w, height: size.h, scrollX: scroll.x * ratioX, scrollY: scroll.y * ratioY }), [size, scroll, ratioX, ratioY]);
+  const viewport: Viewport = useMemo(() => ({ width: size.w, height: size.h, scrollX: scroll.x * ratioX, scrollY: scroll.y * ratioY, ...(layout.split ? { leftX: paneScroll.x * zoom, topY: paneScroll.y * zoom } : {}) }), [size, scroll, ratioX, ratioY, layout.split, paneScroll, zoom]);
 
   // ---- size observation
   useLayoutEffect(() => {
@@ -127,8 +129,42 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     el.scrollLeft = v.scrollX / ratioX;
     el.scrollTop = v.scrollY / ratioY;
     setScroll({ x: el.scrollLeft, y: el.scrollTop });
+    setPaneScroll({ x: v.leftX ?? 0, y: v.topY ?? 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheetId]);
+
+  // the upper and left panes of a split scroll on their own: the wheel over them moves them, not the sheet
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onWheelPanes = (e: WheelEvent) => {
+      if (e.ctrlKey || !layout.split) return;
+      const r = root.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      const inTop = layout.paneH > 0 && y > layout.headerH && y < layout.headerH + layout.paneH && x > layout.headerW + layout.paneW;
+      const inLeft = layout.paneW > 0 && x > layout.headerW && x < layout.headerW + layout.paneW && y > layout.headerH + layout.paneH;
+      const inCorner = layout.paneW > 0 && layout.paneH > 0 && x > layout.headerW && x < layout.headerW + layout.paneW && y > layout.headerH && y < layout.headerH + layout.paneH;
+      const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+      const dy = horizontal ? 0 : e.deltaY;
+      const dx = horizontal ? (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) : 0;
+      if ((inTop || inCorner) && dy) {
+        e.preventDefault();
+        const max = Math.max(0, layout.rowAxis.total - 1);
+        const next = Math.max(0, Math.min(max, (doc.view.topY ?? 0) + dy / zoom));
+        doc.view.topY = next;
+        setPaneScroll((p) => ({ ...p, y: next }));
+      } else if ((inLeft || inCorner) && dx) {
+        e.preventDefault();
+        const max = Math.max(0, layout.colAxis.total - 1);
+        const next = Math.max(0, Math.min(max, (doc.view.leftX ?? 0) + dx / zoom));
+        doc.view.leftX = next;
+        setPaneScroll((p) => ({ ...p, x: next }));
+      }
+    };
+    root.addEventListener('wheel', onWheelPanes, { passive: false });
+    return () => root.removeEventListener('wheel', onWheelPanes);
+  }, [layout, doc, zoom]);
 
   const onScroll = useCallback(() => {
     const el = scrollerRef.current;
@@ -175,22 +211,26 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       const v = { width: size.w, height: size.h, scrollX: el.scrollLeft * ratioX, scrollY: el.scrollTop * ratioY };
       const m = doc.sheet.merges.find((mm) => row >= mm.r1 && row <= mm.r2 && col >= mm.c1 && col <= mm.c2);
       const r = m ?? { r1: row, c1: col, r2: row, c2: col };
-      if (col >= l.frozenCols) {
-        const left = colX(l, r.c1) - colX(l, l.frozenCols);
-        const right = colX(l, r.c2 + 1) - colX(l, l.frozenCols);
-        const viewW = size.w - l.headerW - colX(l, l.frozenCols);
+      const lx = (doc.view.leftX ?? 0) * zoom;
+      const ty = (doc.view.topY ?? 0) * zoom;
+      const inLeft = l.split && l.paneW > 0 && colX(l, r.c1) >= lx && colX(l, r.c2 + 1) <= lx + l.paneW && colX(l, r.c1) < v.scrollX;
+      const inTop = l.split && l.paneH > 0 && rowY(l, r.r1) >= ty && rowY(l, r.r2 + 1) <= ty + l.paneH && rowY(l, r.r1) < v.scrollY;
+      if (!inLeft && (l.split || col >= l.frozenCols)) {
+        const left = colX(l, r.c1) - l.baseX;
+        const right = colX(l, r.c2 + 1) - l.baseX;
+        const viewW = size.w - l.headerW - l.paneW;
         if (left < v.scrollX) el.scrollLeft = left / ratioX;
         else if (right > v.scrollX + viewW) el.scrollLeft = (right - viewW) / ratioX;
       }
-      if (row >= l.frozenRows) {
-        const top = rowY(l, r.r1) - rowY(l, l.frozenRows);
-        const bottom = rowY(l, r.r2 + 1) - rowY(l, l.frozenRows);
-        const viewH = size.h - l.headerH - rowY(l, l.frozenRows);
+      if (!inTop && (l.split || row >= l.frozenRows)) {
+        const top = rowY(l, r.r1) - l.baseY;
+        const bottom = rowY(l, r.r2 + 1) - l.baseY;
+        const viewH = size.h - l.headerH - l.paneH;
         if (top < v.scrollY) el.scrollTop = top / ratioY;
         else if (bottom > v.scrollY + viewH) el.scrollTop = (bottom - viewH) / ratioY;
       }
     },
-    [doc, layout, size, ratioX, ratioY],
+    [doc, layout, size, ratioX, ratioY, zoom],
   );
   const activeKey = `${doc.sel.active.row}:${doc.sel.active.col}:${sheetId}`;
   useEffect(() => {
@@ -262,6 +302,16 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       else doc.showOutlineLevel(og.axis, og.level);
       e.preventDefault();
       return;
+    }
+    // the bars of a split can be dragged
+    if (layout.split) {
+      const nearX = layout.paneW > 0 && Math.abs(x - (layout.headerW + layout.paneW)) <= 4;
+      const nearY = layout.paneH > 0 && Math.abs(y - (layout.headerH + layout.paneH)) <= 4;
+      if (nearX || nearY) {
+        drag.current = { kind: nearX ? 'splitX' : 'splitY' };
+        e.preventDefault();
+        return;
+      }
     }
     const hit = hitTest(layout, viewport, x, y, fillHandlePos());
     wantVisible.current = false;
@@ -376,13 +426,19 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
       pointer.current = { x, y };
+      if (d.kind === 'splitX' || d.kind === 'splitY') {
+        const sp = doc.sheet.split ?? { x: 0, y: 0 };
+        if (d.kind === 'splitX') doc.setSplit({ x: Math.max(20, Math.min((scroller.clientWidth - layout.headerW) / zoom - 20, (x - layout.headerW) / zoom)), y: sp.y });
+        else doc.setSplit({ x: sp.x, y: Math.max(20, Math.min((scroller.clientHeight - layout.headerH) / zoom - 20, (y - layout.headerH) / zoom)) });
+        return;
+      }
       // auto-scroll near the edges while selecting
       if (d.kind === 'select' || d.kind === 'cols' || d.kind === 'rows' || d.kind === 'fill' || d.kind === 'point') {
         const margin = 18;
         if (x > scroller.clientWidth - margin) scroller.scrollLeft += 30;
-        else if (x < layout.headerW + fw + margin && scroller.scrollLeft > 0) scroller.scrollLeft -= 30;
+        else if (x < layout.headerW + layout.paneW + margin && scroller.scrollLeft > 0) scroller.scrollLeft -= 30;
         if (y > scroller.clientHeight - margin) scroller.scrollTop += 30;
-        else if (y < layout.headerH + fh + margin && scroller.scrollTop > 0) scroller.scrollTop -= 30;
+        else if (y < layout.headerH + layout.paneH + margin && scroller.scrollTop > 0) scroller.scrollTop -= 30;
       }
       const hit = hitTest(layout, { ...viewport, scrollX: scroller.scrollLeft * ratioX, scrollY: scroller.scrollTop * ratioY }, Math.max(layout.headerW + 1, x), Math.max(layout.headerH + 1, y));
       if (d.kind === 'select' && hit.kind === 'cell') doc.selectCell(hit.row, hit.col, { extend: true });
@@ -447,6 +503,10 @@ export function GridView({ doc, zoom, dark, palette, onZoomChange, onContextMenu
     if (drag.current) return;
     const { x, y } = relPoint(e);
     if (onScrollbar(x, y)) return setCursor('default');
+    if (layout.split) {
+      if (layout.paneW > 0 && Math.abs(x - (layout.headerW + layout.paneW)) <= 4) return setCursor('col-resize');
+      if (layout.paneH > 0 && Math.abs(y - (layout.headerH + layout.paneH)) <= 4) return setCursor('row-resize');
+    }
     const hit = hitTest(layout, viewport, x, y, fillHandlePos());
     const over = hit.kind === 'cell' && doc.sheet.comments.length ? { row: hit.row, col: hit.col } : null;
     setHoverCell((prev) => (prev?.row === over?.row && prev?.col === over?.col ? prev : over));

@@ -57,6 +57,18 @@ export interface CellData {
   spillOf?: number;
 }
 
+/** A custom view of one sheet: what View > Custom Views saves. */
+export interface SavedView {
+  name: string;
+  sheetId: number;
+  hiddenRows: number[];
+  hiddenCols: number[];
+  autoFilter?: AutoFilter;
+  print: PrintSettings;
+  sel: { ranges: Rect[]; active: { row: number; col: number }; anchor: { row: number; col: number } };
+  zoom: number;
+}
+
 export interface Sheet {
   id: number;
   name: string;
@@ -80,6 +92,12 @@ export interface Sheet {
   freeze: { rows: number; cols: number };
   charts: ChartDef[];
   tabColor?: string;
+  /** View > Split: the size in px (at 100%) of the upper and left panes, which scroll on their own (0 = no split on that axis). */
+  split?: { x: number; y: number };
+  /** Hidden from the tabs (`veryHidden` can only be undone from code, as in Excel). */
+  state?: 'hidden' | 'veryHidden';
+  /** Row numbers and column letters shown (default). */
+  showHeadings?: boolean;
   showGrid: boolean;
   maxRow: number;
   maxCol: number;
@@ -261,6 +279,8 @@ export class Workbook implements EvalHost {
   pivotLabels: PivotLabels = PIVOT_LABELS_ES;
   /** Code modules (Nova Basic) saved with the workbook; the engine only keeps them. */
   macros: { name: string; code: string }[] = [];
+  /** Custom views (View > Custom Views). */
+  customViews: SavedView[] = [];
   /** Pictures of the workbook, by key; sheets refer to them. */
   media = new Map<string, MediaItem>();
   /** Protección de la estructura del libro. */
@@ -604,6 +624,30 @@ export class Workbook implements EvalHost {
       this.emit();
     }
     return patch;
+  }
+
+  /**
+   * Grouped sheets: writes what a patch did to cells (value, formula, style) and to the size, hiding and merging of rows and columns
+   * of sheet `from` to the sheets `to` as well. Returns the patch of what changed there.
+   */
+  mirrorPatch(patch: Patch, from: number, to: number[]): Patch {
+    return this.transact(() => {
+      for (const op of patch) {
+        if (op.k === 'cell' && op.sheetId === from) {
+          for (const id of to) this.writeCell(id, op.key, op.after);
+        } else if (op.k === 'meta' && op.sheetId === from) {
+          for (const id of to) {
+            this.editLayout(id, (s) => {
+              s.colWidths = new Map(op.after.colWidths);
+              s.rowHeights = new Map(op.after.rowHeights);
+              s.hiddenCols = new Set(op.after.hiddenCols);
+              s.hiddenRows = new Set(op.after.hiddenRows);
+              s.merges = op.after.merges.map((m) => ({ ...m }));
+            });
+          }
+        }
+      }
+    });
   }
 
   /** Apply a patch (or its inverse) as produced by `transact`. Returns the inverse patch. */

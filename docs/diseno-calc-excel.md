@@ -184,3 +184,11 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Tabla de datos y escenarios: `datatable.ts`, `Workbook.refreshDataTables` (gancho en `CalcDoc.run`), `whatif-io.ts` (`f t="dataTable"` y `scenarios`); Excel 16 abre el archivo con `=TABLA(A1,A2)`, el escenario y los valores.
 - Interfaz: `dlg-outline.tsx`, `dlg-whatif.tsx`, `commands-data.ts`, `messages-data.ts`; cinta Datos: Esquema, Previsión (Análisis de hipótesis, Hoja de previsión), Texto en columnas, Relleno rápido, Consolidar, Importar texto, Filtro avanzado.
 - Verificado: apps/suite 830 pruebas, calc-engine 337, xlsx-io 105; tipos limpios; e2e de Calc, uso diario, edición, fórmulas, objetos, comentarios, protección y `e2e-calc-data.mjs` (13 comprobaciones con capturas).
+
+### Fase 6 — Vista y hojas (hecha, sin commit)
+
+- `Sheet.state`/`showHeadings` (xlsx `state`, `showRowColHeaders`); `CalcDoc`: `hideSheet/unhideSheet/moveCopySheet`, `viewMode`, vistas personalizadas, `duplicateSheet` ampliado.
+- Dibujo: `drawPageBreakPreview` en `render.ts` (usa `layoutPrint`), `Layout` sin encabezados.
+- Interfaz: `dlg-view.tsx`, `commands-view.ts`, `messages-view.ts`, menú de pestañas; cinta Vista: Vistas del libro, Hojas, Ampliar, Mostrar.
+- Verificado: apps/suite 831 pruebas, calc-engine 337, xlsx-io 106; e2e de Calc y `e2e-calc-view.mjs` (7 comprobaciones con capturas).
+- Cierre de «lo que faltaba»: Dividir (`Sheet.split`, `Layout.paneW/baseX`, paneles con desplazamiento propio, barras arrastrables, xlsx `<pane state="split">` comprobado en Excel 16), Agrupar hojas (`CalcDoc.group`, `Workbook.mirrorPatch`), Diseño de página (`PageLayoutView`, solo lectura), vistas personalizadas en el archivo (`customWorkbookViews`/`customSheetViews` + parte propia). Sigue sin hacerse En paralelo (ver LIMITACIONES).

@@ -976,6 +976,20 @@ Diferencias que quedan:
 - Escenarios: el resumen es una hoja de valores (no una tabla dinámica) y no hay combinación de escenarios de otros libros ni protección por escenario.
 - No se hacen (acordado): Power Query, modelo de datos, tipos de datos vinculados, Solver propio de Excel.
 
+### Vista y hojas de Calc (tercera ronda, fase 6)
+
+Hecho: **Vista previa de salto de página** (área de impresión sobre fondo gris, bordes de página en azul —continuos donde hay un salto manual—, número de página), **Diseño de página** (la hoja página por página con márgenes, encabezados y pies, las mismas páginas de la vista previa de impresión), **Dividir** (paneles que se desplazan por separado: la rueda sobre el panel superior o izquierdo lo mueve solo; las barras se arrastran; Excel 16 lo abre como división, no como inmovilización), **Agrupar hojas** (Ctrl o Mayús + clic en las pestañas, o «Seleccionar todas las hojas»; lo que se escribe, pega, borra o da formato, y el ancho, alto, ocultar y combinar de filas y columnas, se repite en todas; Deshacer lo revierte de una vez), **Vistas personalizadas** (se guardan en el archivo: Excel 16 lista sus nombres; las filas ocultas, el filtro y la impresión de cada vista los guarda esta suite en su parte propia), **Encabezados** y **Barra de fórmulas**, **Zoom…** y **Ampliar selección**, **Ocultar y Mostrar hoja** (también hojas «muy ocultas» de un archivo), **Mover o copiar hoja** (la copia trae formato condicional, validaciones, vínculos, filas y columnas ocultas, esquema e impresión). Nueva ventana ya existía.
+
+Diferencias que quedan:
+
+- **En paralelo, Organizar todo y Desplazamiento sincrónico** no se hacen: cada ventana de esta suite es otra instancia del módulo con su propio libro, y no hay un libro compartido entre ventanas, de modo que «Nueva ventana» abre un libro nuevo y no otra vista del mismo.
+- **Diseño de página es de solo lectura:** no se edita, no tiene reglas y las celdas no muestran líneas de cuadrícula; se cambia desde «Configurar página…» y se vuelve a Normal para editar. Las celdas no se ven con sus líneas de cuadrícula.
+- **Dividir:** no se quita una sola barra con doble clic (el botón Dividir quita ambas); la rueda sobre el panel superior solo se desplaza en vertical y sobre el izquierdo en horizontal (con Mayús). Dividir e Inmovilizar paneles se excluyen entre sí. Al leer un archivo, la posición de la división sale de su tamaño en el archivo, no de la celda superior izquierda guardada.
+- **Agrupar hojas:** no repite insertar ni eliminar filas o columnas, ordenar ni los objetos (gráficos, imágenes, tablas); las operaciones sobre las hojas mismas (cambiar nombre, mover, eliminar) no se repiten, como en Excel. El grupo no se guarda en el archivo.
+- Arrastrar los saltos de página azules no se puede (se insertan y quitan con «Insertar o quitar salto de página»).
+- Mover o copiar a otro libro no es posible; copiar una hoja no duplica tablas, tablas dinámicas, segmentaciones, gráficos ni imágenes.
+- Ocultar/mostrar hoja, encabezados, barra de fórmulas y dividir no entran en Deshacer.
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

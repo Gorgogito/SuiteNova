@@ -11,6 +11,7 @@ import { ICON_LABELS, SCALE_PRESETS } from './cfDialogs';
 import { objectCommands } from './commands-objects';
 import { formulaCommands } from './commands-formulas';
 import { dataCommands } from './commands-data';
+import { viewCommands } from './commands-view';
 import { ocrCommands } from './commands-ocr';
 import { voiceCommands } from './commands-voice';
 import type { CalcDoc } from './doc';
@@ -21,6 +22,10 @@ export type DialogKind =
   | 'importText'
   | 'subtotal'
   | 'goalSeek'
+  | 'customViews'
+  | 'zoom'
+  | 'unhideSheet'
+  | 'moveCopySheet'
   | 'dataTable'
   | 'scenarios'
   | 'consolidate'
@@ -512,5 +517,5 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.unfreeze', label: 'Movilizar paneles', icon: 'freeze', enabled: () => d.sheet.freeze.rows > 0 || d.sheet.freeze.cols > 0, run: () => d.freezePanes('none') });
   add({ id: 'calc.gridlines', label: 'Líneas de cuadrícula', icon: 'gridlines', checked: () => d.sheet.showGrid, run: () => d.toggleGridlines() });
 
-  return [...cmds, ...objectCommands(ui), ...formulaCommands(ui), ...dataCommands(ui), ...ocrCommands(ui), ...voiceCommands(ui)];
+  return [...cmds, ...objectCommands(ui), ...formulaCommands(ui), ...dataCommands(ui), ...viewCommands(ui), ...ocrCommands(ui), ...voiceCommands(ui)];
 }
