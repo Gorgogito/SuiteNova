@@ -31,6 +31,8 @@ registerMessages('en', {
   Suma: 'Sum',
   'calc.suggest': 'Function suggestions',
   'El archivo se abrió, pero:': 'The file was opened, but:',
+  'La contraseña no es correcta. Escriba la contraseña de "{name}":': 'The password is not correct. Enter the password of "{name}":',
+  'El libro "{name}" tiene contraseña. Escríbala:': 'The workbook "{name}" has a password. Enter it:',
   'No se pudo abrir "{name}": {error}': 'Could not open "{name}": {error}',
   'No se pudo guardar: {error}': 'Could not save: {error}',
   'Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?': 'There are unsaved changes. Open another file and discard them?',

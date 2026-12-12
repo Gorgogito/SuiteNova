@@ -22,6 +22,10 @@ export class Sink {
   }
   /** Cell styles of the file by their number (XF), made by the reader. */
   xfStyles: Style[] = [];
+  /** The sheet that has the given position, to put objects on it. */
+  sheetAt(sheet: number) {
+    return this.sheetOf(sheet);
+  }
   private sheetOf(sheet: number) {
     const id = this.ids[sheet];
     return id === undefined ? undefined : this.wb.sheets.find((s) => s.id === id);

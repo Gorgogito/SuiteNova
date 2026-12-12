@@ -410,7 +410,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
   const pivotCaches: { cacheId: number; rid: string; target: string }[] = [];
   // pivot tables written as Excel's own (their parts are made first: the slicers of the sheet refer to them), and the slicer parts
   const nativePivots = new Map<string, { k: number; parts: ReturnType<typeof pivotParts> & object; name: string; tab: number }>();
-  const slicerCaches: { rid: string; target: string; name: string }[] = [];
+  const slicerCaches: { rid: string; target: string; name: string; table?: boolean }[] = [];
   let slicerPartCount = 0;
   let slicerCacheCount = 0;
   let mediaCount = 0;
@@ -436,6 +436,10 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     }
     // the slicers of pivot tables that went in as such become Excel's slicers; the rest stay in the suite's own part
     const nativeSlicers = sheet.slicers.filter((sl) => {
+      if (sl.target.kind === 'table') {
+        const t = sheet.tables.find((x) => x.id === sl.target.id);
+        return !!t && !sl.timeline && t.columns.some((c) => c.name === sl.field);
+      }
       const pv = sl.target.kind === 'pivot' ? nativePivots.get(sl.target.id) : undefined;
       return !!pv && !sl.timeline && (pv.parts.fieldLabels[pv.parts.fieldNames.indexOf(sl.field)]?.length ?? 0) > 0;
     });
@@ -574,8 +578,10 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     }
 
     const tableRIds: string[] = [];
+    const tableNumber = new Map<string, number>();
     for (const t of sheet.tables) {
       const k = ++tableCount;
+      tableNumber.set(t.id, k);
       put(`xl/tables/table${k}.xml`, tableXml(t, k));
       types.push(`<Override PartName="/xl/tables/table${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`);
       rels.push({ id: nextId(), type: `${NS_REL}/table`, target: `../tables/table${k}.xml` });
@@ -616,6 +622,17 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       const sn = ++slicerPartCount;
       const NS14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
       const entries = nativeSlicers.map((sl) => {
+        if (sl.target.kind === 'table') {
+          // a slicer of a table: the cache names the table and the column; the items kept are the filter of the table
+          const t = sheet.tables.find((x) => x.id === sl.target.id)!;
+          const m = ++slicerCacheCount;
+          const cname = `Slicer_${m}_${sl.field.replace(/[^\p{L}\p{N}_]/gu, '_')}`;
+          const col = t.columns.findIndex((c) => c.name === sl.field) + 1;
+          put(`xl/slicerCaches/slicerCache${m}.xml`, `${XML_HEAD}<slicerCacheDefinition xmlns="${NS14}" xmlns:x="${NS_MAIN}" name="${escapeXml(cname)}" sourceName="${escapeXml(sl.field)}"><extLst><x:ext uri="{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:tableSlicerCache tableId="${tableNumber.get(t.id)}" column="${col}"/></x:ext></extLst></slicerCacheDefinition>`);
+          types.push(`<Override PartName="/xl/slicerCaches/slicerCache${m}.xml" ContentType="application/vnd.ms-excel.slicerCache+xml"/>`);
+          slicerCaches.push({ rid: `rIdSc${m}`, target: `slicerCaches/slicerCache${m}.xml`, name: cname, table: true });
+          return `<slicer name="${escapeXml(sl.name)}" cache="${escapeXml(cname)}" caption="${escapeXml(sl.caption || sl.field)}"${sl.columns > 1 ? ` columnCount="${sl.columns}"` : ''} rowHeight="241300"/>`;
+        }
         const pv = nativePivots.get(sl.target.id)!;
         const fi = pv.parts.fieldNames.indexOf(sl.field);
         const labels = pv.parts.fieldLabels[fi]!;
@@ -657,7 +674,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${sheet.state === 'veryHidden' ? ' state="veryHidden"' : hidden.has(sheet.name) || sheet.state === 'hidden' ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
-      calcPrXml(wb) + customWorkbookViewsXml(wb) + (pivotCaches.length ? `<pivotCaches>${pivotCaches.map((c) => `<pivotCache cacheId="${c.cacheId}" r:id="${c.rid}"/>`).join('')}</pivotCaches>` : '') + (slicerCaches.length ? `<extLst><ext uri="{BBE1A952-AA13-448e-AADC-164F8A28A991}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerCaches>${slicerCaches.map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x14:slicerCaches></ext></extLst>` : '') + '</workbook>',
+      calcPrXml(wb) + customWorkbookViewsXml(wb) + (pivotCaches.length ? `<pivotCaches>${pivotCaches.map((c) => `<pivotCache cacheId="${c.cacheId}" r:id="${c.rid}"/>`).join('')}</pivotCaches>` : '') + (slicerCaches.length ? `<extLst>${slicerCaches.some((c) => !c.table) ? `<ext uri="{BBE1A952-AA13-448e-AADC-164F8A28A991}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerCaches>${slicerCaches.filter((c) => !c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x14:slicerCaches></ext>` : ''}${slicerCaches.some((c) => c.table) ? `<ext uri="{46BE6895-7355-4a93-B00E-2C351335B9C9}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:slicerCaches xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">${slicerCaches.filter((c) => c.table).map((c) => `<x14:slicerCache r:id="${c.rid}"/>`).join('')}</x15:slicerCaches></ext>` : ''}</extLst>` : '') + '</workbook>',
   );
 
   const n = sheetFiles.length;

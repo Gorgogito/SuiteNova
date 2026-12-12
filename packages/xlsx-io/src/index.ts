@@ -10,3 +10,4 @@ export { readXls } from './xls';
 export { toFileFormula } from './fileformula';
 export { writeXlsx } from './writer';
 export { applySuitePart, buildSuitePart, type SuitePart } from './suite-part';
+export { PasswordError } from './crypt';

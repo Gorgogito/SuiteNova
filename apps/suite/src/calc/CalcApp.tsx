@@ -4,7 +4,7 @@ import { uriBytes } from '../icons/raster';
 import { useImageSources } from '../images/useSources';
 import { ReadAloudBar } from '../voice/ReadAloudBar';
 import { Workbook, filterCounts, formatA1, formatRect, parseA1, type Scalar } from '@suitenova/calc-engine';
-import { readWorkbook, writeXlsx } from '@suitenova/xlsx-io';
+import { PasswordError, readWorkbook, writeXlsx } from '@suitenova/xlsx-io';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { helpTab, zoomCommands } from '../common';
 import { pickAndRead, readPath, saveBytes } from '../fileio';
@@ -187,7 +187,19 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
           doc.load(wb, file.name.replace(/\.[^.]+$/, '') + '.xlsx', null);
           return;
         }
-        const { workbook, warnings, kind, vba } = await readWorkbook(file.data);
+        let opened: Awaited<ReturnType<typeof readWorkbook>> | null = null;
+        let password: string | undefined;
+        for (let attempt = 0; !opened; attempt++) {
+          try {
+            opened = await readWorkbook(file.data, password);
+          } catch (e) {
+            if (!(e instanceof PasswordError) || attempt >= 3) throw e;
+            const asked = window.prompt(t(e.wrong ? 'La contraseña no es correcta. Escriba la contraseña de "{name}":' : 'El libro "{name}" tiene contraseña. Escríbala:', { name: file.name }), '');
+            if (asked === null) return;
+            password = asked;
+          }
+        }
+        const { workbook, warnings, kind, vba } = opened;
         const asXlsx = kind === 'xlsx' && !/\.(xlsm|xltx|xltm)$/.test(lower);
         // other formats are saved as .xlsx, in a new file: the original is never overwritten
         doc.load(workbook, asXlsx ? file.name : file.name.replace(/\.[^.]+$/, '') + '.xlsx', asXlsx ? file.path : null);

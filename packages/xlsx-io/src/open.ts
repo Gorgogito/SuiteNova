@@ -19,9 +19,9 @@ export async function sniffWorkbook(data: Uint8Array): Promise<WorkbookKind> {
 }
 
 /** Opens a workbook of any format SuiteNova reads: .xlsx/.xlsm/.xltx, .xlsb, .xls and .ods. */
-export async function readWorkbook(data: Uint8Array): Promise<ReadResult & { kind: WorkbookKind; vba?: Uint8Array }> {
+export async function readWorkbook(data: Uint8Array, password?: string): Promise<ReadResult & { kind: WorkbookKind; vba?: Uint8Array }> {
   const kind = await sniffWorkbook(data);
-  const r = kind === 'xlsx' ? await readXlsx(data) : kind === 'xlsb' ? await readXlsb(data) : kind === 'xls' ? await readXls(data) : await readOds(data);
+  const r = kind === 'xlsx' ? await readXlsx(data) : kind === 'xlsb' ? await readXlsb(data) : kind === 'xls' ? await readXls(data, password) : await readOds(data);
   let vba: Uint8Array | undefined;
   if (kind === 'xlsx') {
     const f = (await JSZip.loadAsync(data)).file('xl/vbaProject.bin');

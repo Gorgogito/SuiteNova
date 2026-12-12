@@ -2,6 +2,7 @@ import { Workbook } from '@suitenova/calc-engine';
 import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
 import { OdsStyles } from './odsstyle';
+import { loadOdsFrames, type OdsFrame } from './ods-draw';
 import type { ReadResult } from './reader';
 
 type ONode = Record<string, unknown>;
@@ -108,6 +109,8 @@ export async function readOds(data: Uint8Array | ArrayBuffer): Promise<ReadResul
   for (const [ti, tab] of tabs.entries()) {
     const sheet = made[ti]!;
     let row = 0;
+    const frames: OdsFrame[] = [];
+    for (const sh of kids(tab).filter((n) => tagOf(n) === 'table:shapes')) for (const fr of kids(sh)) if (tagOf(fr) === 'draw:frame') frames.push({ node: fr });
     // columns: widths and the style their empty cells have
     const colStyle: (string | undefined)[] = [];
     {
@@ -149,6 +152,7 @@ export async function readOds(data: Uint8Array | ArrayBuffer): Promise<ReadResul
           for (const cn of kids(rn)) {
             const ct = tagOf(cn);
             if (ct !== 'table:table-cell' && ct !== 'table:covered-table-cell') continue;
+            for (const fr of kids(cn)) if (tagOf(fr) === 'draw:frame') frames.push({ node: fr, row, col });
             const crep = Math.min(Number(at(cn, 'table:number-columns-repeated') ?? 1), 1024);
             const vt = at(cn, 'office:value-type');
             if (ct === 'table:table-cell' && vt) {
@@ -221,8 +225,9 @@ export async function readOds(data: Uint8Array | ArrayBuffer): Promise<ReadResul
       };
       walk(kids(tab));
     });
+    if (frames.length) await loadOdsFrames(wb, sheet, frames, zip, warnings);
   }
   if (skippedFormulas) warnings.push(`${skippedFormulas} fórmula(s) de OpenDocument no se pudieron traducir; se conservó su valor.`);
-  warnings.push('Los gráficos, imágenes y el formato condicional de un archivo .ods no se importan.');
+  warnings.push('El formato condicional de un archivo .ods no se importa.');
   return { workbook: wb, warnings } as ReadResult;
 }

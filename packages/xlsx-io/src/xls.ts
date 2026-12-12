@@ -1,4 +1,6 @@
 import type { Rect, Style } from '@suitenova/calc-engine';
+import { anchorRect, parseBlips, parseShapes, parseXlsChart, type ChartRec, type XlsAnchor } from './xls-draw';
+import { decryptXls } from './xls-crypt';
 import { toValidation } from './binvalid';
 import { parseXlsDxfn, toCondFormat } from './binfmt';
 import { readCfbStream } from './cfb';
@@ -88,9 +90,10 @@ class Chunks {
 }
 
 /** Opens a workbook of Excel 97–2003 (.xls): values, text, dates, errors, number formats, merged cells and sheet names. Formulas are kept as their last value. */
-export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResult> {
+export async function readXls(data: Uint8Array | ArrayBuffer, password?: string): Promise<ReadResult> {
   const file = data instanceof Uint8Array ? data : new Uint8Array(data);
-  const wbk = readCfbStream(file, ['Workbook', 'Book']);
+  const raw = readCfbStream(file, ['Workbook', 'Book']);
+  const wbk = raw && decryptXls(raw, password);
   if (!wbk) throw new Error('El archivo .xls no tiene datos de libro (¿es de una versión de Excel anterior a 97?).');
   const sink = new Sink();
   const sheets: { name: string; pos: number }[] = [];
@@ -105,11 +108,23 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
   const xfRecords: DataView[] = [];
   const nameRecs: { name: string; hidden: boolean; builtin: boolean; itab: number; rgce: Uint8Array }[] = [];
 
+  let blips: ReturnType<typeof parseBlips> = [];
+  const joined = (r: Rec): Uint8Array => {
+    const parts = [r.data, ...r.cont];
+    const out = new Uint8Array(parts.reduce((n, x) => n + x.byteLength, 0));
+    let o = 0;
+    for (const x of parts) {
+      out.set(new Uint8Array(x.buffer, x.byteOffset, x.byteLength), o);
+      o += x.byteLength;
+    }
+    return out;
+  };
+  let lostDrawings = 0;
   // the global part: from the first record to the first EOF
   for (const r of records(wbk)) {
     const d = r.data;
-    if (r.type === 0x2f) throw new Error('El libro está protegido con contraseña; quite la contraseña en Excel y vuelva a abrirlo.');
     if (r.type === 0x0a) break;
+    if (r.type === 0xeb) blips = parseBlips(joined(r));
     if (r.type === 0x22) sink.date1904 = d.getUint16(0, true) === 1;
     else if (r.type === 0x85) {
       const cch = d.getUint8(6);
@@ -233,17 +248,51 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
     const fcells: { row: number; col: number; rgce: Uint8Array }[] = [];
     const shared: { r1: number; r2: number; c1: number; c2: number; rgce: Uint8Array }[] = [];
     let depth = 0;
+    let shape: { pib?: number; anchor?: XlsAnchor } | undefined;
+    let pendingChart: XlsAnchor | null = null;
+    let chartRecs: ChartRec[] | null = null;
+    let drawn = 0;
     for (const r of records(wbk, sh.pos)) {
       const d = r.data;
       if (r.type === 0x809) {
         depth++;
+        if (depth === 2 && pendingChart) chartRecs = [];
         continue;
       }
       if (r.type === 0x0a) {
         if (--depth <= 0) break;
+        if (depth === 1 && chartRecs && pendingChart) {
+          const def = parseXlsChart(chartRecs, (g) => decodePtg(g, ctxOf(0, 0)));
+          const sheetObj = sink.sheetAt(si);
+          const rect = sheetObj && anchorRect(sheetObj, pendingChart);
+          if (def && sheetObj && rect) sheetObj.charts.push({ ...def, id: `chart-xls-${sheetObj.id}-${++drawn}`, ...rect } as never);
+          else lostDrawings++;
+          chartRecs = null;
+          pendingChart = null;
+        }
+        continue;
+      }
+      if (depth >= 2) {
+        chartRecs?.push({ type: r.type, data: d });
         continue;
       }
       switch (r.type) {
+        case 0xec:
+          shape = parseShapes(joined(r)).filter((s) => s.anchor).pop() ?? shape;
+          break;
+        case 0x5d: {
+          // an object: the kind tells what the last drawing record was
+          const ot = d.byteLength >= 6 && d.getUint16(0, true) === 0x15 ? d.getUint16(4, true) : 0;
+          const sheetObj = sink.sheetAt(si);
+          if (ot === 8 && shape && sheetObj) {
+            const blip = shape.pib ? blips[shape.pib - 1] : null;
+            const rect = shape.anchor && anchorRect(sheetObj, shape.anchor);
+            if (blip && rect) sheetObj.images.push({ id: `img-xls-${sheetObj.id}-${++drawn}`, media: sink.wb.addMedia(blip.mime, blip.data), ...rect });
+            else lostDrawings++;
+          } else if (ot === 5 && shape?.anchor) pendingChart = shape.anchor;
+          else if (ot === 5) lostDrawings++;
+          break;
+        }
         case 0xfd: // text from the shared strings
           sink.put(si, d.getUint16(0, true), d.getUint16(2, true), sst[d.getUint32(6, true)] ?? '', d.getUint16(4, true));
           break;
@@ -418,7 +467,8 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
     lostFormulas += lost;
   });
   lostRules += cfPending;
-  const warnings = ['Los gráficos y las imágenes de un archivo .xls no se importan.'];
+  const warnings: string[] = [];
+  if (lostDrawings) warnings.push(`${lostDrawings} gráfico(s) o imagen(es) de un archivo .xls no se pudieron importar (formatos de imagen vectoriales o gráficos con un diseño que Nova no dibuja).`);
   if (lostRules) warnings.push(`${lostRules} regla(s) de formato condicional de un archivo .xls (escalas de color, barras de datos, conjuntos de iconos, primeros y últimos, texto, duplicados, fechas y similares) no se importan.`);
   if (lostValidations) warnings.push(`${lostValidations} validación(es) de datos de un archivo .xls no se pudieron traducir.`);
   if (lostFormulas) warnings.push(`${lostFormulas} fórmula(s) de un archivo .xls (con nombres definidos, matrices u otros libros) se abren como su último valor.`);
