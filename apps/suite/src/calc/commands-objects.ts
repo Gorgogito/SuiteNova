@@ -257,6 +257,9 @@ export function objectCommands(ui: CalcUI): CommandDef[] {
     d.touch();
   } });
   add({ id: 'calc.pivot.options', label: 'Opciones de tabla dinámica…', icon: 'tableProps', enabled: () => !!pivot(), run: () => pivot() && ui.openDialog('pivotOptions', pivot()!.id) });
+  add({ id: 'calc.pivot.calcField', label: 'Campo calculado…', icon: 'pivot', description: 'Calcula un campo nuevo con una fórmula sobre los otros campos de la tabla dinámica.', enabled: () => !!pivot(), run: () => pivot() && ui.openDialog('pivotCalcField', pivot()!.id) });
+  add({ id: 'calc.pivot.timeline', label: 'Insertar escala de tiempo', icon: 'slicer', description: 'Filtra la tabla dinámica por fechas con períodos (años, trimestres, meses o días) que se eligen con un clic.', enabled: () => !!x.pivotAtActive(), run: () => ui.openDialog('timeline') });
+  add({ id: 'calc.pivot.chart', label: 'Gráfico dinámico', icon: 'chartColumn', description: 'Crea un gráfico con los valores de la tabla dinámica que se actualiza con ella.', enabled: () => !!x.pivotAtActive(), run: () => alertErr(d.insertPivotChart(x.pivotAtActive()!.pivot.id)) });
   add({ id: 'calc.pivot.slicer', label: 'Insertar segmentación', icon: 'slicer', enabled: () => !!x.pivotAtActive(), run: () => ui.openDialog('slicer') });
   add({ id: 'calc.pivot.delete', label: 'Eliminar tabla dinámica', icon: 'trash', enabled: () => !!x.pivotAtActive(), run: () => {
     const p = x.pivotAtActive()?.pivot;
@@ -329,6 +332,7 @@ export function objectCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.macroEnable', label: 'Habilitar contenido', icon: 'run', enabled: () => !d.contentEnabled, description: 'Permite que las macros y funciones del archivo se ejecuten.', run: () => d.enableContent() });
 
   // ---- charts: one command per kind
+  add({ id: 'calc.chart.recommended', label: 'Gráficos recomendados…', icon: 'chartColumn', description: 'Muestra los gráficos que mejor sirven a los datos seleccionados, con una vista previa de cada uno.', run: () => ui.openDialog('recommendedCharts') });
   for (const p of CHART_PRESETS) {
     add({
       id: `calc.chart.${p.id}`,

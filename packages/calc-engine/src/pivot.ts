@@ -1,5 +1,6 @@
 import { ymdFromSerial } from './dates';
 import type { PivotAgg, PivotDef, PivotGroup, PivotValueField } from './objects';
+import { compileCalc, type CompiledCalc } from './pivotcalc';
 import { CalcError, E, isErr, type Scalar } from './values';
 
 /** Words the output uses; the application passes the ones for the interface language. */
@@ -106,6 +107,8 @@ interface Item {
 }
 
 const SEP = '\u0001';
+/** "Show values as" kinds that go along a field (running total, rank, comparison with another item). */
+const ALONG = new Set<string>(['runningTotal', 'percentRunning', 'rankAsc', 'rankDesc', 'diff', 'percentOf', 'percentDiff']);
 
 export function valueCaption(v: PivotValueField, labels: PivotLabels): string {
   return v.name && v.name.trim() ? v.name : labels.agg[v.agg].replace('{0}', v.field);
@@ -249,7 +252,13 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
   const idx = (name: string) => data.headers.findIndex((h) => h === name);
   const R = def.rows.filter((f) => idx(f) >= 0);
   const C = def.cols.filter((f) => idx(f) >= 0);
-  const V = def.values.filter((v) => idx(v.field) >= 0);
+  // calculated fields: a formula over the sums of other fields
+  const calcs = new Map<string, CompiledCalc>();
+  for (const cf of def.calcFields ?? []) {
+    const c = compileCalc(cf.formula, data.headers);
+    if (typeof c !== 'string') calcs.set(cf.name, c);
+  }
+  const V = def.values.filter((v) => idx(v.field) >= 0 || calcs.has(v.field));
   const F = def.filters.filter((f) => idx(f) >= 0);
   const captions = V.map((v) => valueCaption(v, labels));
 
@@ -267,6 +276,10 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
   const passing: Scalar[][] = [];
   for (const rec of data.rows) {
     let ok = true;
+    for (const [f, rg] of Object.entries(def.dateRanges ?? {})) {
+      const raw = idx(f) >= 0 ? rec[idx(f)] : undefined;
+      if (typeof raw !== 'number' || raw < rg.from || raw >= rg.to + 1) ok = false;
+    }
     const its = new Map<string, Item>();
     for (const f of fieldNames) {
       const it = itemOf(f, rec);
@@ -294,7 +307,7 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
   const acc = new Map<string, Acc>();
   const rowTuples = new Map<string, Item[]>();
   const colTuples = new Map<string, Item[]>();
-  const accKey = (rp: string, cp: string, vi: number) => `${rp}\u0002${cp}\u0002${vi}`;
+  const accKey = (rp: string, cp: string, vi: number | string) => `${rp}\u0002${cp}\u0002${vi}`;
   for (const rec of passing) {
     const rt = R.map((f) => itemOf(f, rec));
     const ct = C.map((f) => itemOf(f, rec));
@@ -305,31 +318,133 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
     if (R.length) rowTuples.set(rowPaths[R.length]!, rt);
     if (C.length) colTuples.set(colPaths[C.length]!, ct);
     V.forEach((v, vi) => {
-      const value = rec[idx(v.field)] ?? null;
-      for (const rp of rowPaths) {
-        for (const cp of colPaths) {
-          const k = accKey(rp, cp, vi);
-          let a = acc.get(k);
-          if (!a) acc.set(k, (a = newAcc()));
-          addTo(a, value);
+      // a calculated field keeps the sum of each field it uses; the others keep their own accumulator
+      const feeds: [number | string, Scalar][] = calcs.has(v.field) ? calcs.get(v.field)!.refs.map((f) => [`c:${f}`, rec[idx(f)] ?? null] as [string, Scalar]) : [[vi, rec[idx(v.field)] ?? null]];
+      for (const [slot, value] of feeds) {
+        for (const rp of rowPaths) {
+          for (const cp of colPaths) {
+            const k = accKey(rp, cp, slot);
+            let a = acc.get(k);
+            if (!a) acc.set(k, (a = newAcc()));
+            addTo(a, value);
+          }
         }
       }
     });
   }
+  // the value of a cell before "show values as"
+  const rawAt = (rp: string, cp: string, vi: number): Scalar => {
+    const v = V[vi];
+    if (!v) return null;
+    const calc = calcs.get(v.field);
+    if (!calc) return aggregate(acc.get(accKey(rp, cp, vi)), v.agg);
+    if (!calc.refs.some((f) => acc.has(accKey(rp, cp, `c:${f}`)))) return null;
+    const r = calc.run((f) => aggregate(acc.get(accKey(rp, cp, `c:${f}`)), 'sum') as number | null ?? 0);
+    return r;
+  };
+  const SEPC = SEP;
+  const depthOf = (p: string) => (p === '' ? 0 : p.split(SEPC).length);
+  const parentOf = (p: string) => p.split(SEPC).slice(0, -1).join(SEPC);
+  // siblings of every path of each axis, in the order shown
+  const siblings = { row: new Map<string, string[]>(), col: new Map<string, string[]>() };
+  const rowItemLabels = new Map<string, string>();
+  const colItemLabels = new Map<string, string>();
+  const noteSiblings = (axis: 'row' | 'col', nodes: Node[]): void => {
+    const paths = nodes.map((n) => n.path);
+    for (const n of nodes) {
+      siblings[axis].set(n.path, paths);
+      (axis === 'row' ? rowItemLabels : colItemLabels).set(n.path, n.item.label);
+      noteSiblings(axis, n.children);
+    }
+  };
+  const num = (x: Scalar): number | null => (typeof x === 'number' ? x : null);
   const valueAt = (rp: string, cp: string, vi: number): Scalar => {
     const v = V[vi];
     if (!v) return null;
-    const raw = aggregate(acc.get(accKey(rp, cp, vi)), v.agg);
     const show = v.showAs ?? 'normal';
+    if (ALONG.has(show)) return valueAlong(rp, cp, vi);
+    const raw = rawAt(rp, cp, vi);
     if (show === 'normal' || typeof raw !== 'number') return raw;
-    const base =
-      show === 'percentOfGrand'
-        ? aggregate(acc.get(accKey('', '', vi)), v.agg)
-        : show === 'percentOfCol'
-          ? aggregate(acc.get(accKey('', cp, vi)), v.agg)
-          : aggregate(acc.get(accKey(rp, '', vi)), v.agg);
-    if (typeof base !== 'number') return E.DIV0;
-    return base === 0 ? E.DIV0 : raw / base;
+    const ratio = (base: Scalar): Scalar => (typeof base !== 'number' || base === 0 ? E.DIV0 : raw / base);
+    switch (show) {
+      case 'percentOfGrand':
+        return ratio(rawAt('', '', vi));
+      case 'percentOfCol':
+        return ratio(rawAt('', cp, vi));
+      case 'percentOfRow':
+        return ratio(rawAt(rp, '', vi));
+      case 'percentOfParentRow':
+        return ratio(rawAt(rp, parentOf(cp), vi));
+      case 'percentOfParentCol':
+        return ratio(rawAt(parentOf(rp), cp, vi));
+      case 'index': {
+        const grand = num(rawAt('', '', vi));
+        const rowT = num(rawAt(rp, '', vi));
+        const colT = num(rawAt('', cp, vi));
+        if (grand === null || !rowT || !colT) return E.DIV0;
+        return (raw * grand) / (rowT * colT);
+      }
+    }
+    return null;
+  };
+  // what goes along a field: running totals, ranks and comparisons with another item
+  const alongAxis = (vi: number): { axis: 'row' | 'col'; level: number } | null => {
+    const v = V[vi];
+    if (!v) return null;
+    const base = v.baseField ?? R[R.length - 1] ?? C[C.length - 1];
+    const ri = base ? R.indexOf(base) : -1;
+    if (ri >= 0) return { axis: 'row', level: ri + 1 };
+    const ci = base ? C.indexOf(base) : -1;
+    return ci >= 0 ? { axis: 'col', level: ci + 1 } : null;
+  };
+  const valueAlong = (rp: string, cp: string, vi: number): Scalar => {
+    const v = V[vi]!;
+    const show = v.showAs!;
+    const along = alongAxis(vi);
+    if (!along) return null;
+    const here = along.axis === 'row' ? rp : cp;
+    if (depthOf(here) !== along.level) return null;
+    const sibs = siblings[along.axis].get(here) ?? [];
+    const at = (p: string): Scalar => (along.axis === 'row' ? rawAt(p, cp, vi) : rawAt(rp, p, vi));
+    const has = (p: string): boolean => typeof at(p) === 'number';
+    const cur = at(here);
+    const pos = sibs.indexOf(here);
+    if (show === 'runningTotal' || show === 'percentRunning') {
+      let run = 0;
+      for (let k = 0; k <= pos; k++) run += num(at(sibs[k]!)) ?? 0;
+      if (show === 'runningTotal') return run;
+      const parent = parentOf(here);
+      const tot = num(along.axis === 'row' ? rawAt(parent, cp, vi) : rawAt(rp, parent, vi));
+      return tot ? run / tot : E.DIV0;
+    }
+    if (show === 'rankAsc' || show === 'rankDesc') {
+      if (typeof cur !== 'number') return null;
+      let rank = 1;
+      for (const s of sibs) {
+        const x = num(at(s));
+        if (x !== null && (show === 'rankAsc' ? x < cur : x > cur)) rank++;
+      }
+      return rank;
+    }
+    // difference / percentage of / percentage difference from another item of the field
+    const want = v.baseItem ?? '(previous)';
+    let other: string | undefined;
+    if (want === '(previous)') other = pos > 0 ? sibs[pos - 1] : undefined;
+    else if (want === '(next)') other = pos >= 0 && pos < sibs.length - 1 ? sibs[pos + 1] : undefined;
+    else {
+      const label = (p: string) => (p.split(SEPC).pop() ?? '');
+      const items = along.axis === 'row' ? rowItemLabels : colItemLabels;
+      other = sibs.find((s) => (items.get(s) ?? label(s)).toLowerCase() === want.toLowerCase());
+      if (other === here) return null;
+    }
+    // Excel shows the first item of "percentage of" as 100% (it is compared with itself)
+    if (show === 'percentOf' && want === '(previous)' && pos === 0) return typeof cur === 'number' ? 1 : null;
+    if (other === undefined || !has(other)) return null;
+    const ref = num(at(other))!;
+    if (show === 'diff') return (num(cur) ?? 0) - ref;
+    if (typeof cur !== 'number') return E.NULL;
+    if (show === 'percentOf') return ref === 0 ? E.DIV0 : cur / ref;
+    return ref === 0 ? E.DIV0 : (cur - ref) / ref;
   };
 
   // ---- trees
@@ -337,6 +452,8 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
   const colDir = (l: number): 1 | -1 => (def.sort[C[l]!] === 'desc' ? -1 : 1);
   const rowTree = R.length ? buildTree([...rowTuples.values()], R.length, '', rowDir) : [];
   const colTree = C.length ? buildTree([...colTuples.values()], C.length, '', colDir) : [];
+  noteSiblings('row', rowTree);
+  noteSiblings('col', colTree);
 
   // ---- row lines
   const lines: Line[] = [];
@@ -461,7 +578,10 @@ export function computePivot(def: PivotDef, data: PivotData, labels: PivotLabels
   const numFmtOf = (vi: number): string | undefined => {
     const v = V[vi];
     if (!v) return undefined;
-    if (v.showAs && v.showAs !== 'normal') return '0.00%';
+    const k = v.showAs ?? 'normal';
+    if (k === 'index') return '0.00';
+    if (k === 'rankAsc' || k === 'rankDesc') return '0';
+    if (k !== 'normal' && k !== 'runningTotal' && k !== 'diff') return '0.00%';
     return v.numFmt;
   };
 

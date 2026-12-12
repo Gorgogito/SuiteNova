@@ -501,6 +501,7 @@ export function calcTabs(ui: CalcUI, context: boolean | Partial<ContextFlags> = 
             keytip: 'C',
             entries: chartEntries('calc.chart.'),
           },
+          { kind: 'button', command: 'calc.chart.recommended', size: 'large', keytip: 'GR' },
         ],
       },
       ...insertAll.slice(2),

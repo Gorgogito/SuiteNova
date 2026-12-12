@@ -18,6 +18,7 @@ import {
   hasActiveFilter,
   newRuleId,
   colOffsetPx,
+  pivotChartRefs,
   rowOffsetPx,
   suggestChart,
   E,
@@ -3006,6 +3007,48 @@ export class CalcDoc {
   insertChart(kind: ChartType | string): string | null {
     if (!this.prot.allowed('objects')) return this.notice;
     this.commitIfEditing();
+    const chart = this.draftChart(kind);
+    if (typeof chart === 'string') return chart;
+    this.run('Insertar gráfico', () => this.wb.editCharts(this.activeSheetId, (cs) => cs.push(chart)));
+    this.selectedChart = chart.id;
+    this.touch();
+    return null;
+  }
+
+  /** A chart of a pivot table (PivotChart): its series are the value columns of the table and follow it when it changes. */
+  insertPivotChart(pivotId: string, kind: ChartType | string = 'column'): string | null {
+    if (!this.prot.allowed('objects')) return this.notice;
+    const found = this.wb.pivotById(pivotId);
+    if (!found) return 'La tabla dinámica ya no existe.';
+    const out = this.wb.pivotOutput(found.pivot);
+    const preset = presetById(kind);
+    if (!out || !preset) return 'No se pudo crear el gráfico dinámico.';
+    const refs = pivotChartRefs(found.sheet.name, found.pivot.row, found.pivot.col, out.cells);
+    if (!refs.series.length) return 'La tabla dinámica no tiene valores que representar.';
+    const type: ChartType = preset.type === 'stock' || preset.type === 'surface' || preset.type === 'radar' ? 'line' : preset.type === 'doughnut' ? 'pie' : preset.type;
+    const sheet = found.sheet;
+    const base: ChartDef = {
+      id: `chart-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`,
+      type,
+      legend: refs.series.length > 1 || type === 'pie',
+      series: refs.series.map((s) => ({ values: s.values, ...(refs.categories ? { categories: refs.categories } : {}), ...(s.nameRef ? { nameRef: s.nameRef } : {}) })),
+      pivotId,
+      x: colOffsetPx(sheet, Math.min(found.pivot.col + out.cols + 1, MAX_COLS - 1)),
+      y: rowOffsetPx(sheet, found.pivot.row),
+      width: 480,
+      height: 288,
+    };
+    const applied = applyPreset(base, preset);
+    if (typeof applied === 'string') return applied;
+    const chart = { ...applied, pivotId };
+    this.run('Insertar gráfico dinámico', () => this.wb.editCharts(sheet.id, (cs) => cs.push(chart)));
+    this.selectedChart = chart.id;
+    this.touch();
+    return null;
+  }
+
+  /** The chart that Insert would make for the selection (not inserted yet), or why it cannot be made. */
+  draftChart(kind: ChartType | string): ChartDef | string {
     const preset = presetById(kind) ?? presetById(kind === 'column' ? 'column' : kind);
     if (!preset) return 'Tipo de gráfico desconocido.';
     // charts that need a special arrangement of the data start from a plain line chart of the selection
@@ -3026,13 +3069,7 @@ export class CalcDoc {
       width: 480,
       height: 288,
     };
-    const applied = applyPreset(made, preset);
-    if (typeof applied === 'string') return applied;
-    const chart = applied;
-    this.run('Insertar gráfico', () => this.wb.editCharts(id, (cs) => cs.push(chart)));
-    this.selectedChart = chart.id;
-    this.touch();
-    return null;
+    return applyPreset(made, preset);
   }
 
   /** El gráfico elegido con sus propios datos (rejilla y gráfico), para el portapapeles. */

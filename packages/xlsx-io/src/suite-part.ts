@@ -13,6 +13,8 @@ export interface SuitePart {
   ocr?: Record<string, unknown>;
   /** Custom views, with the parts Excel's own file has no room for (which rows are hidden). */
   views?: (Omit<SavedView, 'sheetId'> & { sheet: number })[];
+  /** Charts that show a pivot table (by their place in the sheet's charts). */
+  pivotCharts?: { sheet: number; index: number; pivotId: string }[];
 }
 
 export function buildSuitePart(wb: Workbook): string | undefined {
@@ -29,7 +31,9 @@ export function buildSuitePart(wb: Workbook): string | undefined {
     return sheet < 0 ? [] : [{ ...v, sheet }];
   });
   if (views.length) part.views = views.map(({ sheetId: _s, ...rest }) => rest);
-  if (!part.pivots.length && !part.slicers.length && !part.macros.length && !part.ocr && !part.views) return undefined;
+  const pivotCharts = wb.sheets.flatMap((s, i) => s.charts.flatMap((c, j) => (c.pivotId ? [{ sheet: i, index: j, pivotId: c.pivotId }] : [])));
+  if (pivotCharts.length) part.pivotCharts = pivotCharts;
+  if (!part.pivots.length && !part.slicers.length && !part.macros.length && !part.ocr && !part.views && !part.pivotCharts) return undefined;
   return JSON.stringify(part);
 }
 
@@ -49,6 +53,10 @@ export function applySuitePart(wb: Workbook, json: string, warnings: string[]): 
   for (const p of part.slicers ?? []) {
     const s = wb.sheets[p.sheet];
     if (s) s.slicers.push(p.def);
+  }
+  for (const pc of part.pivotCharts ?? []) {
+    const c = wb.sheets[pc.sheet]?.charts[pc.index];
+    if (c && typeof pc.pivotId === 'string') c.pivotId = pc.pivotId;
   }
   for (const v of part.views ?? []) {
     const s = wb.sheets[v.sheet];

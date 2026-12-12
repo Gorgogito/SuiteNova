@@ -14,7 +14,7 @@ export { CalcError, E, isErr, isLambda, isRefs, type LambdaVal, type RefsVal, ty
 export { DEFAULT_COL_WIDTH, resolveThemeRef, shapeAccent, DEFAULT_ROW_HEIGHT, Workbook, type ArrayLikeValue, type CalcOptions, type CellData, type CellSnap, type Op, type Patch, type Sheet } from './workbook';
 export { ES_FUNCTIONS, canonicalFormula, canonicalFunctionName, localizeFormula, localizedFunctionName, type FormulaLocale } from './locale';
 export type { PrintOptions } from './formula';
-export { adjustChartRefs, colAtPx, colOffsetPx, rangeText, readRangeValues, renameChartRefs, resolveRangeText, rowAtPx, rowOffsetPx, suggestChart, DEFAULT_3D, SERIES_TYPES, STOCK_SERIES, type Chart3D, type ChartAxis, type ChartDef, type ChartSeries, type ChartType, type SeriesType, type StockKind } from './charts';
+export { pivotChartRefs, adjustChartRefs, colAtPx, colOffsetPx, rangeText, readRangeValues, renameChartRefs, resolveRangeText, rowAtPx, rowOffsetPx, suggestChart, DEFAULT_3D, SERIES_TYPES, STOCK_SERIES, type Chart3D, type ChartAxis, type ChartDef, type ChartSeries, type ChartType, type SeriesType, type StockKind } from './charts';
 export { chartSource } from './chart-source';
 export { CFEvaluator, CF_PERIODS, ICON_COUNTS, adjustCFRules, defaultIconThresholds, newRuleId, nextPriority, shiftRect, type CFFormat, type CFKind, type CFOperator, type CFResult, type CFRule, type CFValue, type IconSetName } from './cf';
 export { applyAutoFilter, cellKeyText, columnValues, filterCounts, hasActiveFilter, isRowHidden, rowPasses, type AutoFilter, type ColumnFilter, type ColumnValue, type DynamicFilter, type FilterCondition, type FilterOp } from './filter';
@@ -47,6 +47,7 @@ export {
   type PivotGroup,
   type PivotShowAs,
   type PivotValueField,
+  type PivotCalcField,
   type PrintSettings,
   type SheetImage,
   type SheetMath,
@@ -87,6 +88,8 @@ export {
   type TableStyleLook,
   type TableTotal,
 } from './tables';
+export { timelinePeriods, type TimelineLevel, type TimelinePeriod } from './timeline';
+export { compileCalc, type CompiledCalc } from './pivotcalc';
 export { PIVOT_LABELS_EN, PIVOT_LABELS_ES, computePivot, pivotCovers, sourceHeaders, valueCaption, type PivotCell, type PivotCellKind, type PivotData, type PivotLabels, type PivotOutput } from './pivot';
 export { captureObjects, applyObjects, type ObjectsSnap } from './workbook';
 export type { TableArea } from './ast';

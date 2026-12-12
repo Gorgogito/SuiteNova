@@ -990,6 +990,19 @@ Diferencias que quedan:
 - Mover o copiar a otro libro no es posible; copiar una hoja no duplica tablas, tablas dinámicas, segmentaciones, gráficos ni imágenes.
 - Ocultar/mostrar hoja, encabezados, barra de fórmulas y dividir no entran en Deshacer.
 
+### Gráficos y tablas dinámicas de Calc (tercera ronda, fase 7)
+
+Hecho: **Gráficos recomendados** (Insertar; hasta 8 tipos según la forma de los datos —series, categorías, fechas, valores positivos— cada uno con su vista previa real), **Gráfico dinámico** (sus series siguen a la tabla cuando cambia; se guarda en el archivo como gráfico normal sobre las celdas y la parte propia recuerda de qué tabla es), **Escala de tiempo** (segmentación de fechas con períodos de años, trimestres, meses o días; Mayús + clic amplía el rango; filtra la tabla por fechas, también cuando ese campo está agrupado), **Campos calculados** (fórmula sobre las sumas de los campos de cada celda, con `+ - * / ^`, comparaciones, `IF`, `ABS`, `SQRT`, `ROUND`, `MAX`, `MIN`, `SUM`, `AVERAGE`), **Mostrar valores como** ampliado (% del total de la fila o columna principal, total en, % del total en, clasificar de menor a mayor y de mayor a menor, índice, diferencia de, % de, % de diferencia de, con campo y elemento base): las cifras se compararon con las que da Excel 16 con los mismos datos. **Segmentaciones de tablas** de Excel se importan al abrir el archivo (columna, lugar y elementos elegidos; Excel 16 las generó para probarlo).
+
+Diferencias que quedan:
+
+- **Segmentaciones de tablas dinámicas de Excel:** no se importan (hace falta leer las tablas dinámicas nativas: fase 8); se avisa al abrir. Los gráficos dinámicos y las escalas de tiempo de Excel tampoco.
+- **Gráfico dinámico:** no lleva botones de campo en el gráfico ni se filtra desde él (se filtra la tabla); con varios campos de fila el gráfico muestra todas las filas con valores, incluidos los subtotales; en el archivo es un gráfico normal (Excel no lo reconoce como dinámico).
+- **Escala de tiempo:** no se guarda en el archivo para Excel (solo en la parte propia de esta suite); una escala por campo de fecha del origen; el filtro de fechas no se refleja en el filtro de informe.
+- **Campos calculados:** solo sobre campos del origen (no sobre otros calculados), sin elementos calculados; el valor se calcula con las sumas, como Excel, no registro a registro.
+- **Mostrar valores como:** no está «% del total de elementos principales» con campo base elegido (solo % de la fila o columna principal), ni «% de diferencia» respecto a un elemento con otro nivel distinto del campo base.
+- **Gráficos recomendados:** solo para gráficos de un conjunto de celdas, sin pestaña «Todos los gráficos» (el desplegable de Insertar gráfico ya los lista); no recomienda tablas dinámicas.
+
 ## Empaquetado e instalación (Windows)
 - **Verificado:** se generan el instalador NSIS y los MSI; el ejecutable de producción arranca en una **ventana real de Tauri**, responde, usa el tema oscuro del sistema y, al pasarle un archivo como argumento, abre directamente su módulo con el documento cargado (probado con un `.novaforms`). Las pruebas de Rust (21) incluyen la asignación de extensiones a módulos y la codificación de rutas.
 - **No verificado:** la **instalación y desinstalación** en sí (no se instaló en este equipo para no modificar el sistema), la asociación de archivos tras instalar, los accesos directos, y cualquier prueba en un Windows distinto del de desarrollo (por ejemplo sin WebView2). Los instaladores **no están firmados**, por lo que SmartScreen avisará. No hay instaladores para macOS ni Linux (no se pueden generar desde Windows) ni actualizaciones automáticas.

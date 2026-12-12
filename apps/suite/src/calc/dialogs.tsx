@@ -22,11 +22,13 @@ import { FormatPictureDialog } from '../images/FormatPictureDialog';
 import { RemoveBackgroundDialog } from '../images/RemoveBackgroundDialog';
 import { calcPictureHost } from './pichost';
 import { ProtectBookDialog, ProtectSheetDialog, UnprotectDialog } from './dlg-protect';
-import { PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDialog } from './dlg-pivot';
+import { PivotCalcFieldDialog, PivotCreateDialog, PivotFieldDialog, PivotOptionsDialog, ValueFieldDialog } from './dlg-pivot';
 import { FindPanel } from '../find';
 import { calcFindHost } from './find-host';
 import { CellsDialog, GoToSpecialDialog, PasteSpecialDialog, SeriesDialog } from './dlg-edit';
 import { SplitDialog } from './dlg-split';
+import { RecommendedChartsDialog } from './dlg-recommend';
+import { TimelineDialog } from './dlg-timeline';
 import { CustomViewsDialog, MoveCopyDialog, UnhideSheetDialog, ZoomDialog } from './dlg-view';
 import { ConsolidateDialog, DataTableDialog, ForecastDialog, GoalSeekDialog, ScenarioDialog } from './dlg-whatif';
 import { AdvancedFilterDialog, GroupAxisDialog, SubtotalDialog } from './dlg-outline';
@@ -695,6 +697,12 @@ export function DialogHost({ ui, registry, kind, arg, onClose }: { ui: CalcUI; r
       return <SlicerDialog ui={ui} onClose={close} />;
     case 'pivotCreate':
       return <PivotCreateDialog ui={ui} onClose={close} />;
+    case 'timeline':
+      return <TimelineDialog ui={ui} onClose={close} />;
+    case 'recommendedCharts':
+      return <RecommendedChartsDialog ui={ui} onClose={close} />;
+    case 'pivotCalcField':
+      return <PivotCalcFieldDialog ui={ui} pivotId={String(arg)} onClose={close} />;
     case 'pivotOptions':
       return <PivotOptionsDialog ui={ui} pivotId={String(arg)} onClose={close} />;
     case 'pivotValue': {

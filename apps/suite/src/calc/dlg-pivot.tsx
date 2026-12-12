@@ -1,11 +1,12 @@
 import { Button, Checkbox, Input, Select } from '@fluentui/react-components';
-import { PIVOT_STYLE_NAMES, type PivotAgg, type PivotDef, type PivotGroup, type PivotShowAs, type PivotValueField } from '@suitenova/calc-engine';
+import { compileCalc, PIVOT_STYLE_NAMES, type PivotAgg, type PivotDef, type PivotGroup, type PivotShowAs, type PivotValueField } from '@suitenova/calc-engine';
 import { t } from '@suitenova/core-ui';
 import { ArrowDown, ArrowUp, Filter, Settings2, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { CalcUI } from './commands';
 import { parseRangeText, rectText } from './dlg-table';
 import { Modal, field } from './modal';
+import './messages-pivot';
 
 type Area = 'filters' | 'cols' | 'rows' | 'values';
 const AREAS: [Area, string][] = [
@@ -34,7 +35,20 @@ const SHOW_AS: [PivotShowAs, string][] = [
   ['percentOfGrand', '% del total general'],
   ['percentOfCol', '% del total de la columna'],
   ['percentOfRow', '% del total de la fila'],
+  ['percentOfParentRow', '% del total de la fila principal'],
+  ['percentOfParentCol', '% del total de la columna principal'],
+  ['runningTotal', 'Total en'],
+  ['percentRunning', '% del total en'],
+  ['rankAsc', 'Clasificar de menor a mayor'],
+  ['rankDesc', 'Clasificar de mayor a menor'],
+  ['index', 'Índice'],
+  ['diff', 'Diferencia de'],
+  ['percentOf', '% de'],
+  ['percentDiff', '% de diferencia de'],
 ];
+/** The kinds that go along one field (and so ask which). */
+const ALONG: PivotShowAs[] = ['runningTotal', 'percentRunning', 'rankAsc', 'rankDesc', 'diff', 'percentOf', 'percentDiff'];
+const COMPARES: PivotShowAs[] = ['diff', 'percentOf', 'percentDiff'];
 
 // -------------------------------------------------------------------------------------------- create
 export function PivotCreateDialog({ ui, onClose }: { ui: CalcUI; onClose: () => void }) {
@@ -112,6 +126,10 @@ export function ValueFieldDialog({ ui, pivotId, index, onClose }: { ui: CalcUI; 
   const [name, setName] = useState(v?.name ?? '');
   const [agg, setAgg] = useState<PivotAgg>(v?.agg ?? 'sum');
   const [show, setShow] = useState<PivotShowAs>(v?.showAs ?? 'normal');
+  const axes = found ? [...found.pivot.rows, ...found.pivot.cols] : [];
+  const [baseField, setBaseField] = useState(v?.baseField ?? axes[found?.pivot.rows.length ? found.pivot.rows.length - 1 : 0] ?? '');
+  const [baseItem, setBaseItem] = useState(v?.baseItem ?? '(previous)');
+  const baseItems = useMemo(() => (found && baseField ? (d.wb.pivotOutput({ ...found.pivot, selection: {} })?.items(baseField) ?? []) : []), [found, baseField, d]);
   const [fmt, setFmt] = useState(v?.numFmt ?? '');
   const [error, setError] = useState('');
   if (!found || !v) return null;
@@ -131,6 +149,8 @@ export function ValueFieldDialog({ ui, pivotId, index, onClose }: { ui: CalcUI; 
                 item.name = name.trim() || undefined;
                 item.agg = agg;
                 item.showAs = show === 'normal' ? undefined : show;
+                item.baseField = ALONG.includes(show) ? baseField : undefined;
+                item.baseItem = COMPARES.includes(show) && baseItem !== '(previous)' ? baseItem : undefined;
                 item.numFmt = fmt.trim() || undefined;
               });
               if (err) setError(err);
@@ -169,6 +189,32 @@ export function ValueFieldDialog({ ui, pivotId, index, onClose }: { ui: CalcUI; 
           ))}
         </Select>
       </div>
+      {ALONG.includes(show) && (
+        <div style={field}>
+          <label htmlFor="vf-base">{t('Campo base')}</label>
+          <Select id="vf-base" value={baseField} onChange={(_e, x) => { setBaseField(x.value); setBaseItem('(previous)'); }}>
+            {axes.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
+      {COMPARES.includes(show) && (
+        <div style={field}>
+          <label htmlFor="vf-item">{t('Elemento base')}</label>
+          <Select id="vf-item" value={baseItem} onChange={(_e, x) => setBaseItem(x.value)}>
+            <option value="(previous)">{t('(anterior)')}</option>
+            <option value="(next)">{t('(siguiente)')}</option>
+            {baseItems.map((i) => (
+              <option key={i.key} value={i.label}>
+                {i.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
       <div style={field}>
         <label htmlFor="vf-fmt">{t('Formato de número (código, por ejemplo #,##0.00)')}</label>
         <Input id="vf-fmt" value={fmt} disabled={show !== 'normal'} onChange={(_e, x) => setFmt(x.value)} />
@@ -385,6 +431,8 @@ export function PivotPane({ ui, onDialog }: { ui: CalcUI; onDialog: (kind: 'pivo
   const update = (label: string, fn: (x: PivotDef) => void) => setError(d.x.updatePivot(p.id, label, fn) ?? '');
   const placed = (name: string): Area | null => (p.rows.includes(name) ? 'rows' : p.cols.includes(name) ? 'cols' : p.filters.includes(name) ? 'filters' : null);
   const inValues = (name: string) => p.values.some((v) => v.field === name);
+  const calcNames = (p.calcFields ?? []).map((c) => c.name);
+  const isCalc = (name: string) => calcNames.includes(name);
 
   const remove = (x: PivotDef, area: Area, name: string, index?: number) => {
     if (area === 'values') x.values.splice(index ?? x.values.findIndex((v) => v.field === name), 1);
@@ -393,7 +441,7 @@ export function PivotPane({ ui, onDialog }: { ui: CalcUI; onDialog: (kind: 'pivo
   };
   const add = (x: PivotDef, area: Area, name: string) => {
     if (area === 'values') {
-      x.values.push({ field: name, agg: isNumericField(data.rows, data.headers.indexOf(name)) ? 'sum' : 'count' });
+      x.values.push({ field: name, agg: isCalc(name) || isNumericField(data.rows, data.headers.indexOf(name)) ? 'sum' : 'count' });
     } else if (!x[area].includes(name)) {
       // a field is in one of rows, columns, filters at a time
       for (const a of ['rows', 'cols', 'filters'] as const) x[a] = x[a].filter((n) => n !== name);
@@ -402,7 +450,7 @@ export function PivotPane({ ui, onDialog }: { ui: CalcUI; onDialog: (kind: 'pivo
   };
   const toggleField = (name: string, on: boolean) =>
     update(on ? 'Agregar campo' : 'Quitar campo', (x) => {
-      if (on) add(x, isNumericField(data.rows, data.headers.indexOf(name)) ? 'values' : 'rows', name);
+      if (on) add(x, isCalc(name) || isNumericField(data.rows, data.headers.indexOf(name)) ? 'values' : 'rows', name);
       else {
         x.rows = x.rows.filter((n) => n !== name);
         x.cols = x.cols.filter((n) => n !== name);
@@ -447,13 +495,16 @@ export function PivotPane({ ui, onDialog }: { ui: CalcUI; onDialog: (kind: 'pivo
       </header>
       <p className="calc-pane__hint">{p.name} — {t('Elija los campos para agregar al informe:')}</p>
       <div className="calc-pane__fields" role="group" aria-label={t('Campos')}>
-        {data.headers.map((h) => (
+        {[...data.headers, ...calcNames].map((h) => (
           <label key={h} draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `field|${h}`)}>
             <input type="checkbox" checked={!!placed(h) || inValues(h)} onChange={(e) => toggleField(h, e.target.checked)} />
-            <span>{h}</span>
+            <span>{isCalc(h) ? `ƒ ${h}` : h}</span>
           </label>
         ))}
       </div>
+      <button type="button" className="calc-pane__link" onClick={() => ui.openDialog('pivotCalcField', p.id)}>
+        {t('Campo calculado…')}
+      </button>
       <p className="calc-pane__hint">{t('Arrastre campos entre las áreas o use los botones:')}</p>
       <div className="calc-pane__areas">
         {AREAS.map(([area, label]) => (
@@ -497,5 +548,109 @@ export function PivotPane({ ui, onDialog }: { ui: CalcUI; onDialog: (kind: 'pivo
       </div>
       {error && <p role="alert" className="calc-pane__err">{error}</p>}
     </aside>
+  );
+}
+
+// -------------------------------------------------------------------------------------------- calculated fields
+export function PivotCalcFieldDialog({ ui, pivotId, onClose }: { ui: CalcUI; pivotId: string; onClose: () => void }) {
+  const d = ui.doc;
+  const found = d.x.pivotById(pivotId);
+  const data = useMemo(() => (found ? d.wb.pivotData(found.pivot) : null), [found, d]);
+  const [list, setList] = useState(found?.pivot.calcFields ?? []);
+  const [sel, setSel] = useState('');
+  const [name, setName] = useState('');
+  const [formula, setFormula] = useState('=');
+  const [error, setError] = useState('');
+  if (!found || !data) return null;
+  const validate = (): string | null => {
+    const n = name.trim();
+    if (!n) return t('Escribe un nombre para el campo.');
+    if (data.headers.some((h) => h.toLowerCase() === n.toLowerCase())) return t('Ya existe un campo de los datos con ese nombre.');
+    // a calculated field uses the fields of the data (as in Excel it cannot use other calculated fields)
+    const c = compileCalc(formula, data.headers);
+    return typeof c === 'string' ? t(c) : null;
+  };
+  const save = () => {
+    const err = validate();
+    if (err) return setError(err);
+    const n = name.trim();
+    const text = formula.trim().startsWith('=') ? formula.trim() : `=${formula.trim()}`;
+    setList((l) => [...l.filter((c) => c.name !== sel && c.name !== n), { name: n, formula: text }]);
+    setSel(n);
+    setError('');
+  };
+  return (
+    <Modal
+      title={t('Insertar campo calculado')}
+      onClose={onClose}
+      width={460}
+      actions={
+        <>
+          <Button onClick={onClose}>{t('Cancelar')}</Button>
+          <Button
+            appearance="primary"
+            onClick={() => {
+              const err = d.x.updatePivot(pivotId, 'Campo calculado', (p) => {
+                p.calcFields = list.length ? list : undefined;
+                const keep = new Set(list.map((c) => c.name));
+                // values that used a calculated field that no longer exists go away
+                p.values = p.values.filter((v) => data.headers.includes(v.field) || keep.has(v.field));
+              });
+              if (err) setError(err);
+              else onClose();
+            }}
+          >
+            {t('Aceptar')}
+          </Button>
+        </>
+      }
+    >
+      <div style={field}>
+        <label htmlFor="cf-list">{t('Campos calculados')}</label>
+        <Select
+          id="cf-list"
+          value={sel}
+          onChange={(_e, x) => {
+            setSel(x.value);
+            const c = list.find((i) => i.name === x.value);
+            setName(c?.name ?? '');
+            setFormula(c?.formula ?? '=');
+          }}
+        >
+          <option value="">{t('(nuevo)')}</option>
+          {list.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div style={field}>
+        <label htmlFor="cf-name">{t('Nombre')}</label>
+        <Input id="cf-name" value={name} onChange={(_e, x) => setName(x.value)} />
+      </div>
+      <div style={field}>
+        <label htmlFor="cf-formula">{t('Fórmula')}</label>
+        <Input id="cf-formula" value={formula} onChange={(_e, x) => setFormula(x.value)} />
+      </div>
+      <p style={{ margin: '4px 0' }}>
+        {t('Campos')}: {data.headers.join(', ')}. {t('Los nombres con espacios van entre comillas simples. Se calcula con las sumas de los campos de cada celda de la tabla.')}
+      </p>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <Button onClick={save}>{sel ? t('Modificar') : t('Agregar')}</Button>
+        <Button
+          disabled={!sel}
+          onClick={() => {
+            setList((l) => l.filter((c) => c.name !== sel));
+            setSel('');
+            setName('');
+            setFormula('=');
+          }}
+        >
+          {t('Eliminar')}
+        </Button>
+      </div>
+      {error && <p role="alert" style={{ color: 'var(--colorPaletteRedForeground1)' }}>{error}</p>}
+    </Modal>
   );
 }

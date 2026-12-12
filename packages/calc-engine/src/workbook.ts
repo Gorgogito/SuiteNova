@@ -9,7 +9,8 @@ import type { AdvancedFilter } from './advfilter';
 import { computeDataTable, type DataTableDef, type Scenario } from './datatable';
 import type { OutlineData } from './outline';
 import { applyAutoFilter, columnValues, type AutoFilter } from './filter';
-import { adjustChartRefs, renameChartRefs } from './charts';
+import { adjustChartRefs, pivotChartRefs, renameChartRefs } from './charts';
+import { timelinePeriods, type TimelinePeriod } from './timeline';
 import { adjustForStructure, mapNode, printFormula, renameSheetRefs, shiftRefs, walk, type StructureChange } from './formula';
 import {
   adjustSheetObjects,
@@ -1996,6 +1997,69 @@ export class Workbook implements EvalHost {
     return { headers, rows };
   }
 
+  /** The fields of the data of a pivot table that hold dates (numbers written with a date format), for a timeline. */
+  pivotDateFields(def: PivotDef): string[] {
+    const data = this.pivotData(def);
+    if (!data) return [];
+    let sheet: Sheet | undefined;
+    let first: { r: number; c: number } | null = null;
+    if ('table' in def.source) {
+      const found = this.tableByName(def.source.table);
+      if (found) {
+        sheet = found.sheet;
+        const ref = normRect(found.table.ref);
+        first = { r: ref.r1 + 1, c: ref.c1 };
+      }
+    } else {
+      sheet = this.sheetByName(def.source.sheet);
+      const p = parseFormula(def.source.ref.replace(/\$/g, '').split(':')[0]!);
+      if (p.t === 'ref') first = { r: p.a.row + 1, c: p.a.col };
+    }
+    if (!sheet || !first) return [];
+    const src = sheet;
+    const at = first;
+    return data.headers.filter((_h, i) => {
+      const fmt = this.styles.get(src.cells.get(cellKey(at.r, at.c + i))?.style ?? 0).numFmt ?? '';
+      const numeric = data.rows.some((r) => typeof r[i] === 'number');
+      return numeric && /[dmy]/i.test(fmt.replace(/"[^"]*"|\[[^\]]*\]/g, ''));
+    });
+  }
+
+  /** The periods a timeline shows (from the first to the last date of its field) and which of them are inside its range. */
+  timelinePeriods(sl: SlicerDef): (TimelinePeriod & { selected: boolean })[] {
+    if (!sl.timeline || sl.target.kind !== 'pivot') return [];
+    const found = this.pivotById(sl.target.id);
+    const data = found ? this.pivotData(found.pivot) : null;
+    const i = data ? data.headers.indexOf(sl.field) : -1;
+    if (!data || i < 0) return [];
+    const dates = data.rows.map((r) => r[i]).filter((v): v is number => typeof v === 'number');
+    if (!dates.length) return [];
+    const L = this.pivotLabels;
+    const periods = timelinePeriods(Math.min(...dates), Math.max(...dates), sl.timeline.level, L.months, L.quarter);
+    const { from, to } = sl.timeline;
+    return periods.map((p) => ({ ...p, selected: from === undefined || to === undefined ? true : p.to >= from && p.from <= to }));
+  }
+
+  /** Set what a timeline keeps (null keeps every date) and filter the pivot table to match. */
+  setTimelineRange(sheetId: number, slicerId: string, range: { from: number; to: number } | null): Patch {
+    return this.transact(() => {
+      const sheet = this.sheet(sheetId);
+      const sl = sheet.slicers.find((x) => x.id === slicerId);
+      const found = sl?.timeline && sl.target.kind === 'pivot' ? this.pivotById(sl.target.id) : undefined;
+      if (!sl || !sl.timeline || !found) return;
+      const before = this.metaOf(sheet);
+      sl.timeline = range ? { ...sl.timeline, from: range.from, to: range.to } : { level: sl.timeline.level };
+      const p = found.pivot;
+      if (range) p.dateRanges = { ...(p.dateRanges ?? {}), [sl.field]: { ...range } };
+      else if (p.dateRanges) {
+        delete p.dateRanges[sl.field];
+        if (!Object.keys(p.dateRanges).length) delete p.dateRanges;
+      }
+      this.record({ k: 'meta', sheetId, before, after: this.metaOf(sheet) });
+      this.renderPivot(found.sheet.id, p.id);
+    });
+  }
+
   pivotAt(sheetId: number, row: number, col: number): PivotDef | undefined {
     return this.byId.get(sheetId)?.pivots.find((p) => pivotCovers(p, row, col));
   }
@@ -2113,6 +2177,17 @@ export class Workbook implements EvalHost {
       };
       for (const cell of out.cells) this.writeCell(sheetId, cellKey(def.row + cell.row, def.col + cell.col), { value: cell.value, style: styleFor(cell) });
       def.size = { rows: out.rows, cols: out.cols };
+      // the pivot charts of this table follow what it shows now
+      for (const ch of sheet.charts) {
+        if (ch.pivotId !== def.id) continue;
+        const refs = pivotChartRefs(sheet.name, def.row, def.col, out.cells);
+        if (!refs.series.length) continue;
+        ch.series = refs.series.map((s, i) => {
+          const model = ch.series[i] ?? ch.series[ch.series.length - 1];
+          const { color, name: _n, nameRef: _r, ...style } = model ?? { values: '' };
+          return { ...style, ...(ch.series[i] && color ? { color } : {}), values: s.values, ...(refs.categories ? { categories: refs.categories } : {}), ...(s.nameRef ? { nameRef: s.nameRef } : {}) };
+        });
+      }
       this.record({ k: 'meta', sheetId, before, after: this.metaOf(sheet) });
     });
   }

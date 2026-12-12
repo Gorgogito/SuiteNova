@@ -21,11 +21,32 @@ export interface ChartDef extends ChartSpec {
   height: number;
   /** The chart part as another program saved it: it is written back with the changes merged in, so what Nova does not model survives. */
   rawXml?: string;
+  /** Pivot chart: the pivot table whose output the chart shows (its series follow the table when it changes). */
+  pivotId?: string;
 }
 
 export interface ResolvedRange {
   sheetId: number;
   rect: Rect;
+}
+
+/** Where the data of a pivot chart is, in the output of a pivot table placed at (row, col): categories, and one series per column of values. */
+export function pivotChartRefs(sheetName: string, row0: number, col0: number, cells: { row: number; col: number; kind: string }[]): { categories?: string; series: { values: string; nameRef?: string }[] } {
+  const isValue = (k: string) => k === 'value' || k === 'subtotalValue';
+  const valueCells = cells.filter((c) => isValue(c.kind));
+  if (!valueCells.length) return { series: [] };
+  const r1 = Math.min(...valueCells.map((c) => c.row));
+  const r2 = Math.max(...valueCells.map((c) => c.row));
+  const cols = [...new Set(valueCells.map((c) => c.col))].sort((a, b) => a - b);
+  const labelCols = cells.filter((c) => (c.kind === 'rowLabel' || c.kind === 'subtotalLabel') && c.row >= r1 && c.row <= r2).map((c) => c.col);
+  const catCol = labelCols.length ? Math.max(...labelCols) : undefined;
+  return {
+    ...(catCol !== undefined ? { categories: rangeText(sheetName, { r1: row0 + r1, c1: col0 + catCol, r2: row0 + r2, c2: col0 + catCol }) } : {}),
+    series: cols.map((c) => ({
+      values: rangeText(sheetName, { r1: row0 + r1, c1: col0 + c, r2: row0 + r2, c2: col0 + c }),
+      ...(r1 > 0 ? { nameRef: rangeText(sheetName, { r1: row0 + r1 - 1, c1: col0 + c, r2: row0 + r1 - 1, c2: col0 + c }) } : {}),
+    })),
+  };
 }
 
 /** Parse "Hoja1!$A$1:$B$4" (or an unqualified ref, resolved against `fallbackSheet`). */

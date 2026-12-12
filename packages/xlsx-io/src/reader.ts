@@ -1,4 +1,4 @@
-import { newOutline } from '@suitenova/calc-engine';
+import { newOutline, normRect } from '@suitenova/calc-engine';
 import { parseAudit } from './audit-io';
 import { parseDataTable, parseScenarios } from './whatif-io';
 import { parseSheetProtection, parseWorkbookProtection } from './protect-io';
@@ -193,6 +193,72 @@ interface SharedFormula {
 }
 
 const extUnknown = new Map<number, string[]>();
+/** Slicers of the file being read: their definitions by sheet, where each sits in the drawing, and which table each table id of the file is. */
+const slicerImport = {
+  defs: new Map<number, { name: string; cache: string; caption: string; columns: number }[]>(),
+  frames: new Map<string, { x: number; y: number; width: number; height: number }>(),
+  tables: new Map<string, string>(),
+};
+
+/** First node with this name anywhere inside a parsed element. */
+function findNode(node: XNode, name: string): XNode | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) {
+    for (const n of node) {
+      const r = findNode(n, name);
+      if (r) return r;
+    }
+    return undefined;
+  }
+  if (node[name] !== undefined) return Array.isArray(node[name]) ? node[name][0] : node[name];
+  for (const k of Object.keys(node)) {
+    if (k.startsWith('@_')) continue;
+    const r = findNode(node[k], name);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+/** Slicers of tables (Excel 2010): the sheet's slicers, the cache that says which table column each filters, and the frame in the drawing. */
+async function importTableSlicers(sheets: Sheet[], read: Reader, wbPath: string, warnings: string[]): Promise<Set<number>> {
+  const handled = new Set<number>();
+  const caches = new Map<string, { table?: string; column: number; source: string }>();
+  for (const r of (await rawRelsOf(read, wbPath)).values()) {
+    if (!r.type.endsWith('/slicerCache')) continue;
+    const doc = await read(r.path);
+    const def = doc?.slicerCacheDefinition;
+    const ts = findNode(def, 'tableSlicerCache');
+    if (def && ts) caches.set(attr(def, 'name') ?? '', { table: attr(ts, 'tableId'), column: Number(attr(ts, 'column') ?? 1), source: attr(def, 'sourceName') ?? '' });
+  }
+  let skipped = 0;
+  for (const sheet of sheets) {
+    const defs = slicerImport.defs.get(sheet.id) ?? [];
+    for (const d of defs) {
+      const cache = caches.get(d.cache);
+      const tableId = cache?.table ? slicerImport.tables.get(cache.table) : undefined;
+      const table = tableId ? sheet.tables.find((t) => t.id === tableId) : undefined;
+      const rect = slicerImport.frames.get(`${sheet.id}:${d.name}`);
+      if (!cache || !table || !rect) {
+        skipped++;
+        continue;
+      }
+      // the file names the column by its id (1, 2, 3…) and by its name: the name is what is trusted
+      const colIndex = Math.max(0, table.columns.findIndex((c) => c.name === cache.source) >= 0 ? table.columns.findIndex((c) => c.name === cache.source) : cache.column - 1);
+      const field = table.columns[colIndex]?.name;
+      if (!field) {
+        skipped++;
+        continue;
+      }
+      const abs = normRect(table.ref).c1 + colIndex;
+      const values = table.filter?.columns[abs]?.values;
+      sheet.slicers.push({ id: `sl-imp-${sheet.id}-${sheet.slicers.length + 1}`, name: d.name, caption: d.caption || field, target: { kind: 'table', id: table.id }, field, selected: values ? [...values] : null, x: rect.x, y: rect.y, width: rect.width, height: rect.height, columns: d.columns });
+      handled.add(sheet.id);
+    }
+  }
+  if (skipped) warnings.push(`${skipped} segmentación(es) de tablas dinámicas no se importaron (las de tablas sí).`);
+  return handled;
+}
+
 
 function loadSheet(wb: Workbook, sheet: Sheet, doc: XNode, strings: string[], xfs: number[], dxfs: ReturnType<typeof parseDxfs>, theme: string[], date1904: boolean, warnings: string[]): void {
   const ws = doc?.worksheet ?? {};
@@ -464,6 +530,10 @@ async function loadSheetParts(
   for (const r of rels.values()) {
     if (r.type.endsWith('/comments')) notes = parseComments(await read(r.path));
     else if (r.type.endsWith('/threadedComment')) threads = parseThreaded(await read(r.path), persons);
+    else if (r.type.endsWith('/slicer')) {
+      const list = asArray((await read(r.path))?.slicers?.slicer).map((s: XNode) => ({ name: attr(s, 'name') ?? '', cache: attr(s, 'cache') ?? '', caption: attr(s, 'caption') ?? '', columns: Number(attr(s, 'columnCount') ?? 1) || 1 }));
+      slicerImport.defs.set(sheet.id, [...(slicerImport.defs.get(sheet.id) ?? []), ...list]);
+    }
   }
   const talking = new Set(threads.map((t) => formatA1(t.row, t.col)));
   for (const c of notes) {
@@ -474,8 +544,13 @@ async function loadSheetParts(
   for (const tp of asArray(ws.tableParts?.tablePart)) {
     const r = rels.get(attr(tp, 'id') ?? '');
     if (!r) continue;
-    const t = parseTable(await read(r.path), `t${++tableCounter.n}`);
-    if (t) sheet.tables.push(t);
+    const tdoc = await read(r.path);
+    const t = parseTable(tdoc, `t${++tableCounter.n}`);
+    if (t) {
+      sheet.tables.push(t);
+      const xmlId = attr(tdoc?.table, 'id');
+      if (xmlId) slicerImport.tables.set(xmlId, t.id);
+    }
   }
   // pictures are read with the drawing (loadDrawing)
   void wb;
@@ -504,6 +579,13 @@ async function loadDrawing(wb: Workbook, sheet: Sheet, drawingRef: XNode, sheetP
   let g = 0;
   for (const a of anchors) {
     const frame = a.graphicFrame ?? asArray(a.AlternateContent?.Choice)[0]?.graphicFrame;
+    const slicerRef = frame?.graphic?.graphicData?.slicer;
+    if (slicerRef !== undefined) {
+      const where = anchorToRect(sheet, a);
+      const nm = attr(slicerRef, 'name');
+      if (where && nm) slicerImport.frames.set(`${sheet.id}:${nm}`, where);
+      continue;
+    }
     const chartRef = frame?.graphic?.graphicData?.chart;
     if (!chartRef && a.grpSp !== undefined) {
       const frame = anchorToRect(sheet, a);
@@ -726,6 +808,9 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   };
 
   const warnings: string[] = [];
+  slicerImport.defs.clear();
+  slicerImport.frames.clear();
+  slicerImport.tables.clear();
   const rootRels = await read('_rels/.rels');
   let wbPath = 'xl/workbook.xml';
   for (const rel of asArray(rootRels?.Relationships?.Relationship)) {
@@ -819,9 +904,11 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     const unknown = extUnknown.get(sheet.id) ?? [];
     const labelOf = (uri: string) =>
       uri === '{A8765BA9-456A-4dab-B4F3-ACF838C121DE}' || uri === '{3A4CF648-6AED-40f4-86FF-DC5316D8AED3}' ? 'segmentaciones' : uri === '{78C0D931-6437-407d-A8EE-F0AAD7539E65}' ? 'formatos condicionales de Excel 2010 (barras de datos con eje, conjuntos de iconos extra)' : 'extensiones de Excel';
-    for (const label of new Set(unknown.map(labelOf))) warnings.push(`La hoja "${sheet.name}" contiene ${label}, que no se importan.`);
+    for (const label of new Set(unknown.map(labelOf).filter((l) => l !== 'segmentaciones'))) warnings.push(`La hoja "${sheet.name}" contiene ${label}, que no se importan.`);
     sheetByIndex.push(sheet);
   }
+
+  await importTableSlicers(sheetByIndex, read, wbPath, warnings);
 
   for (const dn of asArray(wbDoc.workbook.definedNames?.definedName)) {
     const name = attr(dn, 'name') ?? '';

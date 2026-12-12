@@ -357,12 +357,20 @@ export function contextualTabs(ui: CalcUI, f: ContextFlags): RibbonTab[] {
         ],
       },
       {
+        id: 'pivotCalc',
+        label: 'Cálculos',
+        icon: 'pivot',
+        items: [{ kind: 'button', command: 'calc.pivot.calcField', size: 'large', keytip: 'CC' }],
+      },
+      {
         id: 'pivotShow',
         label: 'Mostrar',
         icon: 'panel',
         items: [
           { kind: 'button', command: 'calc.pivot.fieldList', size: 'large', keytip: 'LC' },
+          { kind: 'button', command: 'calc.pivot.chart', size: 'large', keytip: 'GD' },
           { kind: 'button', command: 'calc.pivot.slicer', size: 'large', keytip: 'SE' },
+          { kind: 'button', command: 'calc.pivot.timeline', size: 'large', keytip: 'ET' },
         ],
       },
       {

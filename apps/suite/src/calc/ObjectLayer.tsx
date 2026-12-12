@@ -1,6 +1,6 @@
 import { adjustHandles, dragAdjust, isLineKind, shapeSvg } from '@suitenova/shapes-core';
 import { pictureCss } from '../images/picture-css';
-import { listChoices, moveShapes, rotateShapes, scaleShapes, shapeAccent, shapeLook, shapesBounds, type ShapeAccent, type ShapePatch, type SheetImage, type SheetShape, type SlicerDef } from '@suitenova/calc-engine';
+import { listChoices, ymdFromSerial, moveShapes, rotateShapes, scaleShapes, shapeAccent, shapeLook, shapesBounds, type ShapeAccent, type ShapePatch, type SheetImage, type SheetShape, type SlicerDef } from '@suitenova/calc-engine';
 import { t } from '@suitenova/core-ui';
 import { Check, FilterX, ListChecks } from 'lucide-react';
 import { dragWarpAdjust, warpAdjustHandles } from '@suitenova/wordart-core';
@@ -112,6 +112,65 @@ function Handles({ onDown }: { onDown: (e: React.PointerEvent, h: Handle) => voi
         />
       ))}
     </>
+  );
+}
+
+const dateText = (serial: number): string => {
+  const { y, m, d } = ymdFromSerial(serial);
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+};
+
+/** A timeline: the periods of the dates of a pivot table, to pick one or a range of them (Shift+click extends). */
+function TimelineView({ doc, sl, rect, selected, onDown }: { doc: CalcDoc; sl: SlicerDef; rect: { x: number; y: number; w: number; h: number }; selected: boolean; onDown: (e: React.PointerEvent, m: Handle | 'move') => void }) {
+  useSyncExternalStore(doc.subscribe, doc.getVersion);
+  const tl = sl.timeline!;
+  const periods = doc.wb.timelinePeriods(sl);
+  const all = tl.from === undefined || tl.to === undefined;
+  const pick = (i: number, extend: boolean) => {
+    const p = periods[i]!;
+    const firstSel = periods.findIndex((x) => x.selected);
+    if (extend && !all && firstSel >= 0) {
+      const lastSel = periods.map((x) => x.selected).lastIndexOf(true);
+      const a = periods[Math.min(firstSel, i)]!;
+      const b = periods[Math.max(lastSel, i)]!;
+      doc.x.setTimeline(sl.id, { from: a.from, to: b.to });
+    } else if (!all && tl.from === p.from && tl.to === p.to) doc.x.setTimeline(sl.id, null);
+    else doc.x.setTimeline(sl.id, { from: p.from, to: p.to });
+  };
+  const LEVELS: ['years' | 'quarters' | 'months' | 'days', string][] = [['years', 'Años'], ['quarters', 'Trimestres'], ['months', 'Meses'], ['days', 'Días']];
+  let lastGroup = '';
+  return (
+    <div className={`calc-slicer calc-timeline ${selected ? 'is-selected' : ''}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} onPointerDown={(e) => onDown(e, 'move')} role="group" aria-label={t('Escala de tiempo {name}', { name: sl.caption })} data-slicer-id={sl.id} data-timeline="1">
+      <div className="calc-slicer__head">
+        <strong>{sl.caption}</strong>
+        <span className="calc-timeline__range">{all ? t('Todos los períodos') : `${dateText(tl.from!)} – ${dateText(tl.to!)}`}</span>
+        <span>
+          <select aria-label={t('Nivel de tiempo')} value={tl.level} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => doc.x.updateSlicer(sl.id, { timeline: { ...tl, level: e.target.value as typeof tl.level } }, 'Nivel de la escala de tiempo')}>
+            {LEVELS.map(([k, l]) => (
+              <option key={k} value={k}>
+                {t(l)}
+              </option>
+            ))}
+          </select>
+          <button type="button" disabled={all} title={t('Borrar filtro')} aria-label={t('Borrar filtro')} onPointerDown={(e) => e.stopPropagation()} onClick={() => doc.x.setTimeline(sl.id, null)}>
+            <FilterX size={14} />
+          </button>
+        </span>
+      </div>
+      <div className="calc-timeline__bar">
+        {periods.map((p, i) => {
+          const showGroup = p.group !== '' && p.group !== lastGroup;
+          lastGroup = p.group;
+          return (
+            <button key={`${p.from}`} type="button" className={p.selected && !all ? 'is-picked' : all ? 'is-all' : 'is-off'} aria-pressed={p.selected && !all} title={p.group ? `${p.label} ${p.group}` : p.label} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => pick(i, e.shiftKey)}>
+              <small>{showGroup ? p.group : '\u00a0'}</small>
+              <span>{p.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {selected && <Handles onDown={onDown} />}
+    </div>
   );
 }
 
@@ -556,6 +615,7 @@ export function ObjectLayer({ doc, layout, viewport, zoom }: { doc: CalcDoc; lay
       })()}
       {slicers.map((sl) => {
         const r = slBox.preview?.id === sl.id ? slBox.preview.r : { x: sl.x, y: sl.y, width: sl.width, height: sl.height };
+        if (sl.timeline) return <TimelineView key={sl.id} doc={doc} sl={sl} rect={place(r)} selected={doc.x.selectedSlicer === sl.id} onDown={(e, m) => slBox.begin(sl.id, { x: sl.x, y: sl.y, width: sl.width, height: sl.height }, e, m)} />;
         return <SlicerView key={sl.id} doc={doc} sl={sl} rect={place(r)} selected={doc.x.selectedSlicer === sl.id} onDown={(e, m) => slBox.begin(sl.id, { x: sl.x, y: sl.y, width: sl.width, height: sl.height }, e, m)} />;
       })}
     </div>

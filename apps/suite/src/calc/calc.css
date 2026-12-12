@@ -576,3 +576,13 @@
 .calc-pagelayout__empty {
   padding: 16px;
 }
+
+.calc-pane__link {
+  margin: 2px 8px 6px;
+  background: none;
+  border: 0;
+  color: var(--nv-accent, #217346);
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: left;
+}

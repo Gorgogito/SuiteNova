@@ -654,7 +654,21 @@ export function renameSheetInObjects(sheet: Sheet, oldName: string, newName: str
 
 // ---------------------------------------------------------------------------------------------------- pivot tables
 export type PivotAgg = 'sum' | 'count' | 'countNums' | 'average' | 'max' | 'min' | 'product' | 'stdev' | 'stdevp' | 'var' | 'varp';
-export type PivotShowAs = 'normal' | 'percentOfGrand' | 'percentOfCol' | 'percentOfRow';
+export type PivotShowAs =
+  | 'normal'
+  | 'percentOfGrand'
+  | 'percentOfCol'
+  | 'percentOfRow'
+  | 'percentOfParentRow'
+  | 'percentOfParentCol'
+  | 'runningTotal'
+  | 'percentRunning'
+  | 'rankAsc'
+  | 'rankDesc'
+  | 'index'
+  | 'diff'
+  | 'percentOf'
+  | 'percentDiff';
 
 export interface PivotValueField {
   field: string;
@@ -663,6 +677,16 @@ export interface PivotValueField {
   name?: string;
   numFmt?: string;
   showAs?: PivotShowAs;
+  /** The field whose items the running total, rank or comparison goes along (a row or column field). */
+  baseField?: string;
+  /** What the comparison is made with: "(previous)", "(next)" or the name of an item. */
+  baseItem?: string;
+}
+
+/** A field worked out from others (a formula over the sums of the fields of each cell of the pivot table). */
+export interface PivotCalcField {
+  name: string;
+  formula: string;
 }
 
 /** Group the items of a field: dates by year/quarter/month/day, numbers in ranges. */
@@ -685,6 +709,9 @@ export interface PivotDef {
   cols: string[];
   values: PivotValueField[];
   filters: string[];
+  calcFields?: PivotCalcField[];
+  /** Only the records whose date (in this field) falls in the range (a timeline control sets it): date serials, both ends included. */
+  dateRanges?: Record<string, { from: number; to: number }>;
   /** Selected items of a field (filter fields and row/column fields); a field without an entry shows everything. */
   selection: Record<string, string[]>;
   groups: Record<string, PivotGroup>;
@@ -746,4 +773,6 @@ export interface SlicerDef {
   width: number;
   height: number;
   columns: number;
+  /** A timeline (a slicer for dates): the size of its periods and the range it keeps (date serials; none keeps everything). */
+  timeline?: { level: 'years' | 'quarters' | 'months' | 'days'; from?: number; to?: number };
 }

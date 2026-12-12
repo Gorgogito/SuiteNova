@@ -1084,8 +1084,42 @@ export class DocObjects {
     );
   }
 
+  /** A timeline: a slicer for the dates of a pivot table, with periods (years, quarters, months or days) to pick. */
+  insertTimeline(pivotId: string, field: string): string {
+    if (!this.d.prot.allowed('objects')) return '';
+    const found = this.wb.pivotById(pivotId);
+    if (!found) return '';
+    const sheet = this.sheet;
+    const existing = sheet.slicers.length;
+    const { row, col } = found.sheet.id === this.id ? { row: found.pivot.row + (found.pivot.size?.rows ?? 4) + 1, col: found.pivot.col } : this.d.sel.active;
+    const sl: SlicerDef = {
+      id: uid('sl'),
+      name: `${field}${existing ? ` ${existing + 1}` : ''}`,
+      caption: field,
+      target: { kind: 'pivot', id: pivotId },
+      field,
+      selected: null,
+      x: colOffsetPx(sheet, col) + existing * 24,
+      y: rowOffsetPx(sheet, row) + existing * 24,
+      width: 460,
+      height: 96,
+      columns: 1,
+      timeline: { level: 'months' },
+    };
+    this.d.run('Insertar escala de tiempo', () => this.wb.editObjects(this.id, (s) => void s.slicers.push(sl)));
+    this.selectObject('slicer', sl.id);
+    return sl.id;
+  }
+
+  setTimeline(id: string, range: { from: number; to: number } | null): void {
+    if (!this.d.prot.allowed('objects')) return;
+    this.d.run('Escala de tiempo', () => this.wb.setTimelineRange(this.id, id, range));
+  }
+
   deleteSlicer(id: string): void {
     if (!this.d.prot.allowed('objects')) return;
+    // a timeline that goes away stops filtering
+    if (this.sheet.slicers.find((x) => x.id === id)?.timeline?.from !== undefined) this.setTimeline(id, null);
     this.d.run('Eliminar segmentación', () => this.wb.editObjects(this.id, (s) => void (s.slicers = s.slicers.filter((x) => x.id !== id))));
     if (this.selectedSlicer === id) this.selectedSlicer = null;
     this.d.touch();

@@ -192,3 +192,11 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Interfaz: `dlg-view.tsx`, `commands-view.ts`, `messages-view.ts`, menú de pestañas; cinta Vista: Vistas del libro, Hojas, Ampliar, Mostrar.
 - Verificado: apps/suite 831 pruebas, calc-engine 337, xlsx-io 106; e2e de Calc y `e2e-calc-view.mjs` (7 comprobaciones con capturas).
 - Cierre de «lo que faltaba»: Dividir (`Sheet.split`, `Layout.paneW/baseX`, paneles con desplazamiento propio, barras arrastrables, xlsx `<pane state="split">` comprobado en Excel 16), Agrupar hojas (`CalcDoc.group`, `Workbook.mirrorPatch`), Diseño de página (`PageLayoutView`, solo lectura), vistas personalizadas en el archivo (`customWorkbookViews`/`customSheetViews` + parte propia). Sigue sin hacerse En paralelo (ver LIMITACIONES).
+
+### Fase 7 — Gráficos y dinámicas (hecha, sin commit)
+
+- Motor: `pivotcalc.ts` (campos calculados), `pivot.ts` (mostrar valores como a lo largo de un campo, `dateRanges`), `timeline.ts` y `Workbook.timelinePeriods/setTimelineRange/pivotDateFields`, `ChartDef.pivotId` y `pivotChartRefs` (gráfico dinámico que se rehace en `renderPivot`).
+- Interfaz: `dlg-recommend.tsx` y `chart-recommend.ts`, `dlg-timeline.tsx`, `TimelineView` en `ObjectLayer`, `PivotCalcFieldDialog` y valores extendidos en `dlg-pivot.tsx`, cinta de tabla dinámica (Cálculos, Gráfico dinámico, escala de tiempo).
+- Archivo: segmentaciones de tablas de Excel se leen (`importTableSlicers` en el lector); lo propio (campos calculados, escalas de tiempo, gráficos dinámicos) va en la parte propia.
+- Medición con Excel 16 (VBScript): los 14 cálculos de «Mostrar valores como» con filas Región > Producto y columna Año; `pivot-show.test.ts` reproduce las cifras.
+- Verificado: pruebas calc-engine 349, xlsx-io 109, apps/suite 835; `e2e-calc-pivot2.mjs`.
