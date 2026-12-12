@@ -16,6 +16,7 @@ function setup() {
     open: async () => undefined,
     save: async () => undefined,
     exportCsv: async () => undefined,
+    exportAs: async () => undefined,
     close: () => undefined,
     openUrl: () => undefined,
     insertPicture: async () => undefined,

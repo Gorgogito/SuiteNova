@@ -32,6 +32,7 @@ import { parseChart, parseChartEx } from '@suitenova/chart-core';
 import { parseGroup, parseMathAnchor, parseShape } from './shapes-io';
 import { anchorToRect } from './charts-io';
 import { applySuitePart } from './suite-part';
+import { parseCache, parsePivotTable, type CacheInfo } from './pivot-io';
 import { parseAutoFilter, parseConditionalFormatting, parseDxfs } from './filter-cf-io';
 import { parseComments, parseHyperlinks, parseSparklines, parseTable, parseThreaded, parseValidations, readPage, parseX14Validations } from './objects-io';
 import { asArray, attr, parser, textOf, toggle, type XNode } from './xml';
@@ -198,6 +199,10 @@ const slicerImport = {
   defs: new Map<number, { name: string; cache: string; caption: string; columns: number }[]>(),
   frames: new Map<string, { x: number; y: number; width: number; height: number }>(),
   tables: new Map<string, string>(),
+  /** Pivot tables of the sheets: the part of each. */
+  pivots: [] as { sheet: Sheet; path: string }[],
+  /** Labels of the items of each field of each pivot table, as the slicers of it number them ("Pivot:Field"). */
+  pivotItems: new Map<string, string[]>(),
 };
 
 /** First node with this name anywhere inside a parsed element. */
@@ -219,22 +224,63 @@ function findNode(node: XNode, name: string): XNode | undefined {
   return undefined;
 }
 
+/** Pivot tables of Excel: each one becomes a live definition over the values the file already holds in the sheet. */
+async function importPivotTables(wbDoc: XNode, read: Reader, wbPath: string, warnings: string[]): Promise<void> {
+  if (!slicerImport.pivots.length) return;
+  const rels = await relsOf(read, wbPath);
+  const caches = new Map<string, CacheInfo>();
+  for (const pc of asArray(wbDoc.workbook.pivotCaches?.pivotCache)) {
+    const path = rels.get(attr(pc, 'id') ?? '');
+    const def = path ? (await read(path))?.pivotCacheDefinition : undefined;
+    if (def) caches.set(attr(pc, 'cacheId') ?? '', parseCache(def));
+  }
+  let lost = 0;
+  for (const { sheet, path } of slicerImport.pivots) {
+    const doc = await read(path);
+    const cache = caches.get(attr(doc?.pivotTableDefinition, 'cacheId') ?? '');
+    const def = cache ? parsePivotTable(doc, cache) : null;
+    if (def) {
+      sheet.pivots.push(def);
+      cache!.fields.forEach((f) => f.items && slicerImport.pivotItems.set(`${def.name}:${f.name}`, f.items));
+    } else lost++;
+  }
+  if (lost) warnings.push(`${lost} tabla(s) dinámica(s) de Excel no se pudieron leer (origen externo o de modelo de datos); se abren como valores.`);
+}
+
 /** Slicers of tables (Excel 2010): the sheet's slicers, the cache that says which table column each filters, and the frame in the drawing. */
 async function importTableSlicers(sheets: Sheet[], read: Reader, wbPath: string, warnings: string[]): Promise<Set<number>> {
   const handled = new Set<number>();
-  const caches = new Map<string, { table?: string; column: number; source: string }>();
+  const caches = new Map<string, { table?: string; column: number; source: string; pivot?: string; items?: { x: number; s: boolean }[] }>();
   for (const r of (await rawRelsOf(read, wbPath)).values()) {
     if (!r.type.endsWith('/slicerCache')) continue;
     const doc = await read(r.path);
     const def = doc?.slicerCacheDefinition;
     const ts = findNode(def, 'tableSlicerCache');
+    const pv = findNode(def, 'pivotTable');
     if (def && ts) caches.set(attr(def, 'name') ?? '', { table: attr(ts, 'tableId'), column: Number(attr(ts, 'column') ?? 1), source: attr(def, 'sourceName') ?? '' });
+    else if (def && pv) caches.set(attr(def, 'name') ?? '', { column: 0, source: attr(def, 'sourceName') ?? '', pivot: attr(pv, 'name'), items: asArray(findNode(def, 'items')?.i).map((i: XNode) => ({ x: Number(attr(i, 'x')), s: attr(i, 's') === '1' })) });
   }
   let skipped = 0;
   for (const sheet of sheets) {
     const defs = slicerImport.defs.get(sheet.id) ?? [];
     for (const d of defs) {
       const cache = caches.get(d.cache);
+      if (cache?.pivot) {
+        // a slicer of a pivot table: the items it keeps are the selected ones
+        const owner = sheets.flatMap((sh) => sh.pivots).find((p) => p.name === cache.pivot);
+        const prect = slicerImport.frames.get(`${sheet.id}:${d.name}`);
+        const labels = slicerImport.pivotItems.get(`${cache.pivot}:${cache.source}`);
+        if (!owner || !prect || !labels) {
+          skipped++;
+          continue;
+        }
+        const keep = cache.items?.filter((i) => i.s).flatMap((i) => labels[i.x] ?? []) ?? [];
+        const all = !cache.items || keep.length >= (cache.items?.length ?? 0);
+        sheet.slicers.push({ id: `sl-imp-${sheet.id}-${sheet.slicers.length + 1}`, name: d.name, caption: d.caption || cache.source, target: { kind: 'pivot', id: owner.id }, field: cache.source, selected: all ? null : keep, x: prect.x, y: prect.y, width: prect.width, height: prect.height, columns: d.columns });
+        if (!all) owner.selection[cache.source] = keep;
+        handled.add(sheet.id);
+        continue;
+      }
       const tableId = cache?.table ? slicerImport.tables.get(cache.table) : undefined;
       const table = tableId ? sheet.tables.find((t) => t.id === tableId) : undefined;
       const rect = slicerImport.frames.get(`${sheet.id}:${d.name}`);
@@ -255,7 +301,7 @@ async function importTableSlicers(sheets: Sheet[], read: Reader, wbPath: string,
       handled.add(sheet.id);
     }
   }
-  if (skipped) warnings.push(`${skipped} segmentación(es) de tablas dinámicas no se importaron (las de tablas sí).`);
+  if (skipped) warnings.push(`${skipped} segmentación(es) no se pudieron importar (origen no reconocido).`);
   return handled;
 }
 
@@ -530,6 +576,7 @@ async function loadSheetParts(
   for (const r of rels.values()) {
     if (r.type.endsWith('/comments')) notes = parseComments(await read(r.path));
     else if (r.type.endsWith('/threadedComment')) threads = parseThreaded(await read(r.path), persons);
+    else if (r.type.endsWith('/pivotTable')) slicerImport.pivots.push({ sheet, path: r.path });
     else if (r.type.endsWith('/slicer')) {
       const list = asArray((await read(r.path))?.slicers?.slicer).map((s: XNode) => ({ name: attr(s, 'name') ?? '', cache: attr(s, 'cache') ?? '', caption: attr(s, 'caption') ?? '', columns: Number(attr(s, 'columnCount') ?? 1) || 1 }));
       slicerImport.defs.set(sheet.id, [...(slicerImport.defs.get(sheet.id) ?? []), ...list]);
@@ -811,6 +858,8 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   slicerImport.defs.clear();
   slicerImport.frames.clear();
   slicerImport.tables.clear();
+  slicerImport.pivots = [];
+  slicerImport.pivotItems.clear();
   const rootRels = await read('_rels/.rels');
   let wbPath = 'xl/workbook.xml';
   for (const rel of asArray(rootRels?.Relationships?.Relationship)) {
@@ -908,6 +957,7 @@ export async function readXlsx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     sheetByIndex.push(sheet);
   }
 
+  await importPivotTables(wbDoc, read, wbPath, warnings);
   await importTableSlicers(sheetByIndex, read, wbPath, warnings);
 
   for (const dn of asArray(wbDoc.workbook.definedNames?.definedName)) {

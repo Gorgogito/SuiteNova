@@ -4,7 +4,7 @@ import { uriBytes } from '../icons/raster';
 import { useImageSources } from '../images/useSources';
 import { ReadAloudBar } from '../voice/ReadAloudBar';
 import { Workbook, filterCounts, formatA1, formatRect, parseA1, type Scalar } from '@suitenova/calc-engine';
-import { readXlsx, writeXlsx } from '@suitenova/xlsx-io';
+import { readWorkbook, writeXlsx } from '@suitenova/xlsx-io';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { helpTab, zoomCommands } from '../common';
 import { pickAndRead, readPath, saveBytes } from '../fileio';
@@ -51,8 +51,9 @@ import { RecordingStatus } from '../macros/RecordDialogs';
 
 const XLSX_FILTERS = [{ name: 'Libro de Excel', extensions: ['xlsx'] }];
 const OPEN_FILTERS = [
-  { name: 'Hojas de cálculo', extensions: ['xlsx', 'csv', 'tsv', 'txt'] },
-  { name: 'Libro de Excel', extensions: ['xlsx'] },
+  { name: 'Hojas de cálculo', extensions: ['xlsx', 'xlsm', 'xltx', 'xltm', 'xlsb', 'xls', 'ods', 'csv', 'tsv', 'txt'] },
+  { name: 'Libro de Excel', extensions: ['xlsx', 'xlsm', 'xltx', 'xltm', 'xlsb', 'xls'] },
+  { name: 'Hoja de cálculo de OpenDocument', extensions: ['ods'] },
   { name: 'Texto separado por comas', extensions: ['csv', 'tsv', 'txt'] },
 ];
 const CSV_FILTERS = [{ name: 'CSV (delimitado por comas)', extensions: ['csv'] }];
@@ -186,9 +187,11 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
           doc.load(wb, file.name.replace(/\.[^.]+$/, '') + '.xlsx', null);
           return;
         }
-        const { workbook, warnings } = await readXlsx(file.data);
-        doc.load(workbook, file.name, file.path);
-        addRecent({ path: file.path, name: file.name, app: 'calc' });
+        const { workbook, warnings, kind } = await readWorkbook(file.data);
+        const asXlsx = kind === 'xlsx' && !/\.(xlsm|xltx|xltm)$/.test(lower);
+        // other formats are saved as .xlsx, in a new file: the original is never overwritten
+        doc.load(workbook, asXlsx ? file.name : file.name.replace(/\.[^.]+$/, '') + '.xlsx', asXlsx ? file.path : null);
+        if (asXlsx) addRecent({ path: file.path, name: file.name, app: 'calc' });
         if (warnings.length) window.alert(t('El archivo se abrió, pero:') + '\n\n' + [...new Set(warnings)].slice(0, 12).join('\n'));
       } catch (e) {
         window.alert(t('No se pudo abrir "{name}": {error}', { name: file.name, error: (e as Error).message }));
@@ -270,6 +273,15 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
         const bytes = new TextEncoder().encode('﻿' + text);
         await saveBytes(`${doc.sheet.name}.csv`, bytes, CSV_FILTERS);
       },
+      exportAs: async (kind) => {
+        doc.commitIfEditing();
+        const io = await import('@suitenova/xlsx-io');
+        const out = kind === 'ods' ? { bytes: await io.writeOds(doc.wb), warnings: [] as string[] } : io.writeXls(doc.wb);
+        const filters = kind === 'ods' ? [{ name: 'Hoja de cálculo de OpenDocument', extensions: ['ods'] }] : [{ name: 'Libro de Excel 97-2003', extensions: ['xls'] }];
+        const base = (doc.fileName ?? 'Libro1').replace(/\.[^.\\/]+$/, '');
+        const saved = await saveBytes(`${base}.${kind}`, out.bytes, filters);
+        if (saved && out.warnings.length) window.alert(out.warnings.join('\n'));
+      },
       // the close guard asks about unsaved changes, here and from the title bar
       close: () => void closeThisWindow(),
       openUrl: (url) => {
@@ -343,6 +355,8 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
         const drawing = await zip.file(/^xl\/drawings\/drawing\d+\.xml$/)[0]?.async('string');
         return { charts: back.workbook.sheets[0]!.charts.map((c) => ({ ...c })), shapes: back.workbook.sheets[0]!.shapes, images: back.workbook.sheets[0]!.images.map((i) => ({ ...i })), drawing: drawing ?? '' };
       },
+      /** Opens a file as the Open command does (for the checks of the tests). */
+      open: (name: string, data: number[]) => loadFile({ name, path: null, data: new Uint8Array(data) }),
       /** The reader and writer of .xlsx (for the checks of the tests). */
       io: () => import('@suitenova/xlsx-io'),
       doc,
@@ -403,6 +417,8 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
       { kind: 'command', command: 'calc.save' },
       { kind: 'command', command: 'calc.saveAs' },
       { kind: 'command', command: 'calc.exportCsv' },
+      { kind: 'command', command: 'calc.exportOds' },
+      { kind: 'command', command: 'calc.exportXls' },
       { kind: 'separator' },
       ...pages,
       { kind: 'command', command: 'calc.about' },

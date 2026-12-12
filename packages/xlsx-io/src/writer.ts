@@ -1,4 +1,5 @@
 import { cellKey, levelOf, maxLevel, outlineGroups } from '@suitenova/calc-engine';
+import { nativePivot, pivotParts } from './pivot-write';
 import { dataTableFormula, scenariosXml } from './whatif-io';
 import { auditXml } from './audit-io';
 import {
@@ -406,6 +407,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
   const people = [...new Set(wb.sheets.flatMap((sh) => (sh.threads ?? []).flatMap((t) => t.messages.map((m) => m.author || 'Autor'))))];
   const personId = (name: string): string => guidOf(`persona:${name || 'Autor'}`);
   let tableCount = 0;
+  const pivotCaches: { cacheId: number; rid: string; target: string }[] = [];
   let mediaCount = 0;
   const mediaFile = new Map<string, string>();
   /** The originals and edits of the edited pictures, by the name of the file that shows them (Excel ignores them). */
@@ -563,6 +565,26 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       tableRIds.push(rels[rels.length - 1]!.id);
     }
 
+    // pivot tables Excel can hold are written as such; Excel draws them again when the file opens
+    for (const def of sheet.pivots) {
+      if (!nativePivot(def)) continue;
+      const k = pivotCaches.length + 1;
+      const parts = pivotParts(wb, def, k, 'rId1');
+      if (!parts) continue;
+      put(`xl/pivotCache/pivotCacheDefinition${k}.xml`, parts.cacheDefinition);
+      put(`xl/pivotCache/pivotCacheRecords${k}.xml`, parts.cacheRecords);
+      put(`xl/pivotCache/_rels/pivotCacheDefinition${k}.xml.rels`, relsXml([{ id: 'rId1', type: `${NS_REL}/pivotCacheRecords`, target: `pivotCacheRecords${k}.xml` }]));
+      put(`xl/pivotTables/pivotTable${k}.xml`, parts.table);
+      put(`xl/pivotTables/_rels/pivotTable${k}.xml.rels`, relsXml([{ id: 'rId1', type: `${NS_REL}/pivotCacheDefinition`, target: `../pivotCache/pivotCacheDefinition${k}.xml` }]));
+      types.push(
+        `<Override PartName="/xl/pivotCache/pivotCacheDefinition${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>`,
+        `<Override PartName="/xl/pivotCache/pivotCacheRecords${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"/>`,
+        `<Override PartName="/xl/pivotTables/pivotTable${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>`,
+      );
+      rels.push({ id: nextId(), type: `${NS_REL}/pivotTable`, target: `../pivotTables/pivotTable${k}.xml` });
+      pivotCaches.push({ cacheId: k, rid: `rIdPv${k}`, target: `pivotCache/pivotCacheDefinition${k}.xml` });
+    }
+
     const external = new Map<string, string>();
     const externalRel = (url: string): string => {
       let id = external.get(url);
@@ -597,7 +619,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
       sheetFiles.map(({ sheet }, i) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${i + 1}"${sheet.state === 'veryHidden' ? ' state="veryHidden"' : hidden.has(sheet.name) || sheet.state === 'hidden' ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('') +
       '</sheets>' +
       (names ? `<definedNames>${names}</definedNames>` : '') +
-      calcPrXml(wb) + customWorkbookViewsXml(wb) + '</workbook>',
+      calcPrXml(wb) + customWorkbookViewsXml(wb) + (pivotCaches.length ? `<pivotCaches>${pivotCaches.map((c) => `<pivotCache cacheId="${c.cacheId}" r:id="${c.rid}"/>`).join('')}</pivotCaches>` : '') + '</workbook>',
   );
 
   const n = sheetFiles.length;
@@ -611,6 +633,7 @@ export async function writeXlsx(wb: Workbook, extras: { customJson?: string; hid
     types.push('<Override PartName="/xl/persons/person.xml" ContentType="application/vnd.ms-excel.person+xml"/>');
     wbRels.push({ id: `rId${++relId}`, type: REL_PERSON, target: 'persons/person.xml' });
   }
+  for (const c of pivotCaches) wbRels.push({ id: c.rid, type: `${NS_REL}/pivotCacheDefinition`, target: c.target });
   if (st.usesDynamicArrays) wbRels.push({ id: `rId${++relId}`, type: `${NS_REL}/sheetMetadata`, target: 'metadata.xml' });
   if (pictureOrig.size) {
     const index: Record<string, { file: string; edits: unknown }> = {};

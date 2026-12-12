@@ -200,3 +200,17 @@ Geografía), Copilot y `PY`, mapas 3D, ejecutar VBA real, conexiones ODBC. **Sol
 - Archivo: segmentaciones de tablas de Excel se leen (`importTableSlicers` en el lector); lo propio (campos calculados, escalas de tiempo, gráficos dinámicos) va en la parte propia.
 - Medición con Excel 16 (VBScript): los 14 cálculos de «Mostrar valores como» con filas Región > Producto y columna Año; `pivot-show.test.ts` reproduce las cifras.
 - Verificado: pruebas calc-engine 349, xlsx-io 109, apps/suite 835; `e2e-calc-pivot2.mjs`.
+
+### Fase 8 — Archivos de Excel (hecha, sin commit)
+
+- Lectores nuevos en `packages/xlsx-io`: `ods.ts`, `xlsb.ts`, `xls.ts` (+ `cfb.ts`, contenedor OLE, y `sink.ts`, destino común), `open.ts` (`readWorkbook`, reconoce el formato por el contenido). `CalcApp` abre con `readWorkbook` y los filtros de Abrir los listan.
+- Tablas dinámicas: `pivot-io.ts` (leer definiciones nativas y su caché) y `pivot-write.ts` (escribir caché, registros y tabla con `refreshOnLoad`); segmentaciones de dinámicas en `reader.ts`.
+- Comprobado con Excel 16 (VBScript): 37 tipos de gráfico escritos por Nova se abren sin error; libros en `.xls`/`.xlsb`/`.ods`/`.xlsm` generados por Excel se leen igual que el `.xlsx`; dinámicas escritas por Nova se abren como dinámicas (hallazgo: con varios campos de valores y sin columnas hay que dejar `-2` en `colFields`; con `-2` en filas Excel exige `dataOnRows`).
+- Verificado: pruebas calc-engine 349, xlsx-io 121; `e2e-calc-files.mjs`.
+
+### Fase 8 — cierre de «Lo que no hice» (sin commit)
+
+- Lectores binarios con **fórmulas** (`ptg.ts`, `ftab.ts`: 339 funciones sacadas de Excel 16) y **estilos** (`binstyle.ts`, `sink.ts` común); `.ods` con estilos y formatos de número (`odsstyle.ts`).
+- Escritores: `.ods` (`ods-writer.ts`), `.xls` (`xls-writer.ts`, `cfb-write.ts`, `ptg-write.ts`, `binstyle-write.ts`), con comandos «Exportar como…» en Archivo. Comprobados abriendo los archivos en Excel 16 (estilos, fórmulas, valores) y con pruebas de ida y vuelta.
+- Lección: en `.xls` los operandos de operadores deben ser tokens de clase valor (0x44/0x45); la clase referencia (0x24/0x25) solo en argumentos directos de funciones.
+- Quedan: `.xlsb` al guardar, gráficos/imágenes/formato condicional en los binarios, contraseña de `.xls`, VBA de `.xlsm`, campos calculados/agrupación/escala de tiempo/segmentaciones nativas de dinámicas.

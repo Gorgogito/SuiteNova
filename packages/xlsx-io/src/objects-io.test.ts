@@ -868,7 +868,7 @@ describe('the suite\'s own data', () => {
 void XMLParser;
 
 describe('pivot tables, slicers and macros travel in the suite part', () => {
-  it('come back with every option, and the pivot output is plain values for other programs', async () => {
+  it('come back with every option, and the pivot output is also plain values', async () => {
     const { w, id } = book({ A1: 'Region', B1: 'Ventas', A2: 'Norte', B2: '10', A3: 'Sur', B3: '20', A4: 'Norte', B4: '5' });
     const out = w.addSheet('TD');
     w.addPivot(out.id, { ...newPivot('p1', 'MiTabla', { sheet: 'Datos', ref: 'A1:B4' }, 1, 1), rows: ['Region'], values: [{ field: 'Ventas', agg: 'sum', name: 'Total ventas' }], layout: 'tabular', sort: { Region: 'desc' } });
@@ -888,7 +888,8 @@ describe('pivot tables, slicers and macros travel in the suite part', () => {
     expect(workbook.getValue(sheet.id, 2, 2)).toBe(20);
     expect(workbook.pivotAt(sheet.id, 2, 1)?.name).toBe('MiTabla');
     const zip = await JSZip.loadAsync(bytes);
-    expect(Object.keys(zip.files).some((n) => /pivot/i.test(n))).toBe(false);
+    // Excel gets the pivot table as such too (its own definition, drawn again on opening)
+    expect(Object.keys(zip.files)).toContain('xl/pivotTables/pivotTable1.xml');
   });
 });
 
