@@ -489,10 +489,29 @@ class Converter {
       if (pending.length) out.push(...buildLists(pending));
       pending = [];
     };
+    // bookmarks that start between paragraphs (they wrap whole ones) move to the start of the next paragraph
+    let marks: XNode[] = [];
     const visit = (list: XNode[]) => {
-      for (const k of list) {
+      for (let n = 0; n < list.length; n++) {
+        const k = list[n]!;
         switch (tagOf(k)) {
+          case 'bookmarkStart': marks.push(k); break;
           case 'p': {
+            if (marks.length) {
+              const inside = kidsOf(k);
+              inside.splice(inside[0] && tagOf(inside[0]) === 'pPr' ? 1 : 0, 0, ...marks);
+              marks = [];
+            }
+            const toc = this.tocGroup(list, n);
+            if (toc) {
+              flush();
+              this.inToc = true;
+              const inner = this.blocks(toc.nodes);
+              this.inToc = false;
+              if (inner.length) out.push(nodeTypes.generated!.create({ kind: toc.kind, opts: { instr: toc.instr } }, inner));
+              n += toc.nodes.length - 1;
+              break;
+            }
             const r = this.paragraph(k);
             for (const piece of r.pieces) {
               if (r.list && piece.type.name === 'paragraph') {
@@ -531,13 +550,45 @@ class Converter {
     return out;
   }
 
+  private inToc = false;
+
+  /**
+   * A table of contents (or of figures) written as a bare field over several paragraphs, without the tag Word's gallery
+   * puts around it: the paragraphs from the one that starts the field to the last one of its result.
+   */
+  private tocGroup(list: XNode[], from: number): { nodes: XNode[]; instr: string; kind: 'toc' | 'tof' } | null {
+    if (this.inToc) return null;
+    const first = list[from]!;
+    const chars = (p: XNode) => allDeep(p, 'fldChar').map((c) => attrOf(c, 'fldCharType'));
+    if (!chars(first).includes('begin')) return null;
+    const instr = textOfNode(allDeep(first, 'instrText')[0] ?? {});
+    if (!/^\s*TOC\b/i.test(instr)) return null;
+    let depth = 0;
+    for (let n = from; n < list.length && tagOf(list[n]!) === 'p'; n++) {
+      for (const type of chars(list[n]!)) {
+        if (type === 'begin') depth++;
+        else if (type === 'end') depth--;
+      }
+      if (depth <= 0) {
+        // Word closes the field at the start of the paragraph that follows: that one is not part of the table
+        const last = n > from && textOfNode(list[n]!).trim() ? n - 1 : n;
+        return { nodes: list.slice(from, last + 1), instr, kind: /\\c\s/.test(instr) ? 'tof' : 'toc' };
+      }
+    }
+    return null;
+  }
+
   /** A structured document tag around blocks: a table of contents, a bibliography, or a rich-text content control. */
   private blockSdt(sdt: XNode): PMNode[] | null {
     const pr = findKid(sdt, 'sdtPr');
     const content = findKid(sdt, 'sdtContent');
     if (!content) return null;
     const gallery = attrOf(findDeep(pr ?? {}, 'docPartGallery') ?? {}, 'val') ?? '';
+    // the tag already says what a table of contents is: its field is not grouped a second time
+    const outer = this.inToc;
+    this.inToc = /table of contents|tabla de contenido|contents|bibliograph/i.test(gallery) || outer;
     const inner = this.blocks(kidsOf(content));
+    this.inToc = outer;
     if (!inner.length) return null;
     const instrNode = allDeep(content, 'instrText').find((n) => /^\s*(TOC|BIBLIOGRAPHY|INDEX)\b/i.test(textOfNode(n)));
     const instr = instrNode ? textOfNode(instrNode) : null;

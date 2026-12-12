@@ -1,0 +1,117 @@
+# Nova Writer frente a Microsoft Word, tercera ronda
+
+**Estado: aprobado** (2026-12-12): las 8 fases en este orden y con este alcance, con Carlito y Caladea en la fase 2. **Fase 1 hecha** (2026-12-12); la bitácora está en la sección 5.
+
+## 1. Cómo se comparó
+
+- **Microsoft Word 16.0 (compilación 20809)**, instalado en este equipo y **automatizable** (VBScript con `cscript`,
+  instancia propia, documentos nuevos en la carpeta temporal). Hasta ahora ningún `.docx` de Nova se había abierto en
+  Word; esta ronda lo hace por primera vez.
+- **Prueba de ida y vuelta:** se crea en Word un documento con estilos, listas, tabla con celdas combinadas, vínculo,
+  nota al pie, comentario, cambio controlado, marcador, control de contenido, tabla de contenido, encabezado y pie con
+  campo de página, cuadro de texto y forma. Se lee con el lector de Nova, se vuelve a escribir con el escritor de Nova y
+  se abre el resultado en Word, comparando el original con la copia.
+- **Prueba de paginación:** un documento de 9 páginas hecho en Word (80 párrafos, dos secciones, una horizontal con dos
+  columnas, imagen flotante y en línea) se carga en Nova Writer en el navegador y se cuentan las páginas.
+- Lo que no se midió y se dice por conocimiento del producto está marcado como «sin medir».
+
+## 2. Lo que se midió
+
+### Lo que va bien
+- **Todo lo que escribe Nova se abre en Word sin error**, incluidos los documentos con comentarios, notas, controles de
+  contenido, campos, cuadros de texto y formas. (Antes no estaba comprobado.)
+- Se conservan: estilos de título y subtítulo, negrita, cursiva, subrayado, vínculo, alineación, sangrías, espaciado,
+  interlineado, borde del párrafo, tabla con encabezado repetido, nota al pie, cambio controlado, control de contenido,
+  encabezado, márgenes y propiedades del documento (título y autor).
+
+### Fallos reales (de Word a Nova y de vuelta a Word)
+
+| Fallo | En Word | Tras pasar por Nova |
+|---|---|---|
+| **Viñetas:** el carácter de la viñeta (`U+F0B7`, fuente Symbol) se pierde al leer; `lvlText` queda vacío | lista con viñetas (`wdListBullet`) | Word la ve como lista **numerada** sin símbolo |
+| **Comentarios de Word:** se leen (el panel los muestra) pero al escribir no salen las marcas `commentRangeStart/End/Reference` | 1 comentario | **0 comentarios** (`comments.xml` queda huérfano) |
+| **Marcador que envuelve un párrafo** (`marca1`) | 1 marcador | **0** (solo sobreviven los `_Toc…` ocultos) |
+| **Tabla de contenido** hecha por Word (campo `TOC`) | 1 tabla de contenido que se actualiza | texto plano: **se pierde el campo** |
+| Campos en total | 4 | 3 |
+| Pie con número de página | el campo `PAGE` | el pie existe, su contenido cambia (sin medir el detalle) |
+| Cuadro de texto anclado | flotante, a la derecha | queda **dentro del primer párrafo** (se lee en línea) |
+| Espacios y tildes en nombres de estilo (`Párrafo de lista`) | id `Prrafodelista` en el archivo de Word | se conserva, pero la copia tiene otro id: sin medir su efecto al combinar |
+
+### Paginación
+| Documento | Word | Nova Writer |
+|---|---|---|
+| 1 página con lista, tabla y notas | 1 | 1 |
+| 80 párrafos, 2 secciones (una horizontal con 2 columnas), imagen flotante | **9 páginas** | **7 páginas** (−22 %) |
+
+Causas probables (sin aislar): falta de Calibri/Cambria (el navegador usa otra fuente de otra anchura), imagen flotante
+tratada como en línea con texto alrededor, y valores predeterminados de Word (espacio posterior de 8 pt, interlineado
+1,08) que hay que contrastar uno a uno. En la captura, además, **no se ven** la sombra del texto, la escala y la posición
+de caracteres (150 % y elevado 3 pt) ni el superíndice de todo un párrafo (sin medir si es de lectura o de dibujo).
+
+## 3. Lo que Word tiene y Nova Writer no (por pestaña)
+
+Comprobado en el código de Nova (no existe): capitular, escala y posición de caracteres, efectos de texto (sombra,
+contorno, relieve, brillo), Partes rápidas / Autotexto / bloques de creación, modo lectura, secciones repetidas de
+controles de contenido, vinculación de cuadros de texto. Por conocimiento de producto (sin medir): vista dividida,
+ventana nueva, cambiar de ventana, varias páginas en pantalla, Inspector de estilos, conjuntos de estilos, estilos de
+carácter y vinculados, definir listas multinivel y listas de estilos, reiniciar o continuar numeración, viñetas de
+imagen, diálogo «Tabulaciones», diálogo «Bordes y sombreado» de párrafo, diálogo «Insertar campo», STYLEREF/DOCPROPERTY,
+«Fecha y hora» con formatos, texto desde archivo, objeto (OLE), línea de firma, comparar **y combinar** documentos,
+mostrar marcas por revisor, cambios en filas de tabla, exportar a PDF directo (hoy «Imprimir / guardar como PDF…» usa el
+cuadro del sistema), vista previa de impresión propia, Buscar con formato y comodines, ayuda contextual.
+
+- **Imágenes y objetos flotantes:** hoy se leen como imágenes en línea (sin posición absoluta ni relativa, sin ajuste
+  detrás/delante/estrecho/transparente, sin anclaje a párrafo).
+- **No se hará** (se dice desde ya): VBA real y `.docm` con `vbaProject.bin`, firma con autoridad certificadora, traducir
+  (depende de un servicio), Copilot, edición simultánea en la nube, Smart Lookup, Complementos de Office.
+
+## 4. Plan propuesto (8 fases)
+
+1. **Fidelidad con Word (los cuatro fallos medidos).** Viñetas de Symbol y Wingdings, comentarios de Word con su rango,
+   marcadores que envuelven párrafos, campo `TOC` (y `PAGEREF`, `HYPERLINK`) leído y escrito como campo. Un script
+   `scripts/word-compare/roundtrip.ps1` que pasa un `.docx` por Nova y compara con Word (párrafos, tablas, listas,
+   comentarios, campos, páginas) y que sirve de prueba en las demás fases.
+2. **Paginación y tipografía.** Aislar la diferencia de 9 contra 7: espacios y interlineado predeterminados de Word,
+   métricas de Calibri y Cambria (fuentes de métrica compatible con licencia libre, p. ej. Carlito y Caladea, si se
+   aceptan en el paquete), columnas, secciones y notas al pie; objetivo medido: diferencia de páginas ≤ 5 % en un
+   conjunto de 6 documentos hechos en Word.
+3. **Objetos flotantes.** `wp:anchor`: posición relativa a página, margen, columna o párrafo; ajuste cuadrado,
+   estrecho, transparente, detrás, delante, arriba y abajo; anclaje, rotación y recorte de imágenes flotantes; cuadros de
+   texto y formas flotantes; opciones de diseño en la cinta y en el cuadro «Diseño».
+4. **Listas y numeración como Word.** Definir lista multinivel, estilos de lista, formatos de número (a, A, i, I, 01,
+   1º…), viñetas de símbolo e imagen, reiniciar, continuar, establecer valor, sangrías por nivel, numeración de títulos.
+5. **Texto y párrafo que faltan.** Efectos de texto, escala y posición de caracteres, capitular, diálogo «Bordes y
+   sombreado» de párrafo, diálogo «Tabulaciones», estilos de carácter y vinculados, conjuntos de estilos, Inspector de
+   estilos, Buscar con formato y comodines.
+6. **Campos y bloques de creación.** «Insertar campo…» con los campos más usados (`DATE`, `TIME`, `PAGE`, `NUMPAGES`,
+   `SEQ`, `REF`, `STYLEREF`, `DOCPROPERTY`, `IF`, `MERGEFIELD`), actualizarlos al imprimir, **Partes rápidas** y
+   **Autotexto** (galerías de bloques de creación que viajan en `glossary/`), «Fecha y hora» con formatos, secciones
+   repetidas.
+7. **Vistas y revisión.** Modo lectura, vista dividida, ventana nueva y lado a lado, zoom de varias páginas, comparar
+   **y combinar**, marcas por revisor, cambios en filas de tabla, exportar a PDF directo con marcadores y propiedades.
+8. **Cierre.** Repaso de la cinta contra la de Word (botones, nombres, atajos), accesibilidad, rendimiento con
+   documentos de 100 páginas, `.doc` con imágenes y encabezados (hoy solo lectura de texto), documentación y versión.
+
+Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word real** donde se pueda, e2e con capturas,
+`docs/LIMITACIONES.md`, bitácora y memoria, y se pregunta antes del commit.
+
+## 5. Bitácora
+
+### Fase 1 — fidelidad con Word (2026-12-12)
+
+- **Viñetas:** el escritor tenía las cadenas de los símbolos de Symbol y Wingdings **vacías** en el código fuente, así que
+  **todas** las listas con viñetas que guardaba Nova salían sin viñeta en Word (no solo las que venían de Word).
+- **Comentarios:** los encabezados y pies se generan antes que el cuerpo y no se reiniciaba el contador de posiciones:
+  **cualquier documento con encabezado o pie perdía las marcas de sus comentarios** al guardar.
+- **Marcadores** entre párrafos: pasan al inicio del párrafo siguiente. Nova guarda un marcador como un punto, no como un
+  intervalo: el nombre se conserva, el texto que abarcaba no.
+- **Tabla de contenido** escrita como campo suelto (sin el `sdt` de la galería): se agrupa en un bloque de tabla de
+  contenido con su instrucción.
+- **Campos que Nova no calcula** (`STYLEREF`, `DOCPROPERTY`, `SAVEDATE`, `NUMWORDS`, `USERNAME`…): se conservan con su
+  instrucción y su último resultado.
+- **Párrafo vacío sobrante** después de cada tabla: ya solo se añade cuando Word lo exige.
+- **Comparador:** `scripts/word-compare/roundtrip.ps1 -Dir <carpeta>` pasa cada `.docx` por Nova y compara en Word
+  páginas, párrafos, tablas, notas, comentarios, revisiones, vínculos, campos, tablas de contenido, marcadores, formas,
+  imágenes, controles, secciones y tipos de lista. En los dos documentos de prueba de Word: **0 diferencias**.
+- Verificado: writer-core 228 (la prueba de rendimiento de temas tarda 1,2 s sola; falló una vez por carga del equipo),
+  apps/suite 835, e2e de Writer (base, referencias, revisión, formatos, objetos, maquetación y correspondencia).

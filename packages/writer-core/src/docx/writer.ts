@@ -821,7 +821,7 @@ function blockXml(n: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: RelSi
     case 'paragraph': return paragraphXml(n, ctx, part, rels);
     case 'bullet_list':
     case 'ordered_list': return listXml(n, depth, ctx, part, rels);
-    case 'table': return tableXml(n, ctx, part, rels) + '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>';
+    case 'table': return tableXml(n, ctx, part, rels) + TABLE_END;
     case 'page_break': return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     case 'generated': return generatedXml(n, ctx, part, rels);
     case 'content_control_block': {
@@ -841,6 +841,13 @@ function blockXml(n: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: RelSi
   }
 }
 
+/**
+ * Word needs a paragraph after a table that ends a cell or the body, or that another table follows. Where a paragraph
+ * comes next anyway, adding one would put an empty line in the document.
+ */
+const TABLE_END = '<!--after-table-->';
+const closeTables = (xml: string): string => xml.replace(/<!--after-table-->(?=<w:p[ >/])/g, '').replaceAll(TABLE_END, '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>');
+
 function blocksXml(doc: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
   let out = '';
   doc.forEach((b) => (out += blockXml(b, 0, ctx, part, rels)));
@@ -854,7 +861,7 @@ function numberingXml(ctx: Ctx): string {
     Array.from({ length: 9 }, (_, i) => {
       const left = 720 * (i + 1);
       if (kind === 'bullet') {
-        const ch = ['', 'o', ''][i % 3]!;
+        const ch = ['\uF0B7', 'o', '\uF0A7'][i % 3]!;
         const font = ['Symbol', 'Courier New', 'Wingdings'][i % 3]!;
         return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${ch}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${left}" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:hint="default"/></w:rPr></w:lvl>`;
       }
@@ -1065,6 +1072,8 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
     hfRel.set(id, `rId${kind === 'header' ? 'Header' : 'Footer'}${kind === 'header' ? hn : fn}`);
   }
 
+  // the headers and footers were written first: the comment ranges count the inline nodes of the body only
+  ctx.inlineCounter = 0;
   const main = newPart();
   const { xml: bodyContent, finalSect } = bodyXml(doc, secProps, ctx, main, rels, hfRel);
 
@@ -1165,6 +1174,11 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   );
   zip.file('docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Nova Writer</Application></Properties>`);
 
+  for (const [path, file] of Object.entries(zip.files)) {
+    if (!/^word\/[^/]+\.xml$/.test(path)) continue;
+    const xml = await file.async('string');
+    if (xml.includes(TABLE_END)) zip.file(path, closeTables(xml));
+  }
   const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   void hex8;
   return { data, warnings: [...ctx.warnings] };

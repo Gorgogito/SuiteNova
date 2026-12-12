@@ -86,6 +86,7 @@ export function fieldInstr(f: FieldSpec): string {
     case 'merge-rule': return ` ${f.arg ?? ''} ${f.switches ?? ''} `;
     // a formula of a table cell: `arg` is what follows the «=», with its number picture
     case 'formula': return ` =${f.arg ?? ''} `;
+    case 'raw': return ` ${f.arg ?? ''} `;
     case 'xe': return ` XE "${(f.arg ?? '').replace(/"/g, '\\"')}"${sw} `;
     default: return ` ${(f.switches ?? f.arg ?? f.kind).toString()} `;
   }
@@ -147,6 +148,23 @@ export function parseFieldInstr(instr: string): FieldSpec | null {
     case 'ASK':
     case 'FILLIN':
       return { kind: 'merge-rule', arg: word, switches: rest };
+    // fields Nova does not work out: kept as they are, with the result they had, so that Word can still update them
+    case 'STYLEREF':
+    case 'DOCPROPERTY':
+    case 'DOCVARIABLE':
+    case 'SAVEDATE':
+    case 'CREATEDATE':
+    case 'PRINTDATE':
+    case 'USERNAME':
+    case 'NUMWORDS':
+    case 'NUMCHARS':
+    case 'FILESIZE':
+    case 'SUBJECT':
+    case 'KEYWORDS':
+    case 'LASTSAVEDBY':
+    case 'TEMPLATE':
+    case 'QUOTE':
+      return { kind: 'raw', arg: instr.trim(), switches: null };
     default:
       return null;
   }
