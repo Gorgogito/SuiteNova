@@ -1,4 +1,5 @@
 import type { ColorRef } from '@suitenova/theme-core';
+import { fontStack, LINE_HEIGHT_CSS, singleLine } from './line-metrics';
 import { Schema, type DOMOutputSpec, type MarkSpec, type Node as PMNode, type NodeSpec } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import { drawingSvg, partsShapes, type SmartArtParts } from '@suitenova/smartart-core';
@@ -137,7 +138,8 @@ function paragraphDOM(node: PMNode): DOMOutputSpec {
   if (a.indentFirst) css.push(`text-indent:${ptCss(a.indentFirst)}`);
   if (a.spaceBefore !== null) css.push(`margin-top:${ptCss(a.spaceBefore)}`);
   if (a.spaceAfter !== null) css.push(`margin-bottom:${ptCss(a.spaceAfter)}`);
-  if (a.lineHeight) css.push(`line-height:${a.lineRule === 'exact' || a.lineRule === 'atLeast' ? `${a.lineHeight}pt` : a.lineHeight}`);
+  // a multiple goes through the font's own line (see line-metrics); exact and «at least» are points
+  if (a.lineHeight) css.push(a.lineRule === 'exact' || a.lineRule === 'atLeast' ? `--nw-exact:${a.lineHeight}pt` : `--nw-mult:${a.lineHeight};--nw-exact:initial`);
   if (a.shade) css.push(`background-color:${a.shade}`);
   if (a.border && a.border.sides === 'bottom') css.push(`border-bottom:${a.border.width ?? 0.5}pt ${({ double: 'double', triple: 'double', dotted: 'dotted', wave: 'dashed' } as Record<string, string>)[a.border.style as string] ?? 'solid'} ${a.border.color ?? '#000'};padding-bottom:${a.border.space ?? 1}pt`);
   else if (a.border) css.push(`border:${a.border.width ?? 0.5}pt solid ${a.border.color ?? '#000'};padding:${a.border.space ?? 1}pt`);
@@ -785,7 +787,7 @@ const marks: Record<string, MarkSpec> = {
     /** `theme`: `major` or `minor` when the font is the one of the theme's headings or body; `value` keeps the name it has now. */
     attrs: { value: {}, theme: { default: null } },
     parseDOM: [{ style: 'font-family', getAttrs: (v) => ({ value: String(v).split(',')[0]!.replace(/["']/g, '').trim() }) }],
-    toDOM: (m) => ['span', { style: `font-family:'${m.attrs.value}', Carlito, 'Segoe UI', sans-serif` }, 0],
+    toDOM: (m) => ['span', { style: `font-family:${fontStack(String(m.attrs.value))};--nw-sl:${singleLine(String(m.attrs.value))};${LINE_HEIGHT_CSS}` }, 0],
   },
   fontSize: {
     attrs: { value: {} },

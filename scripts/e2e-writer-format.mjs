@@ -118,7 +118,8 @@ await check('Párrafo…: sangría, interlineado exacto, conservar líneas junta
   assert.equal(a.lineHeight, 22);
   assert.equal(a.keepLines, true);
   assert.equal(a.outlineLevel, 1);
-  assert.match(await html(), /line-height:\s*22pt/);
+  // 22 pt are 29.33 px on screen
+  assert.ok(Math.abs((await ev(() => parseFloat(getComputedStyle(document.querySelector('.ProseMirror p')).lineHeight))) - 29.33) < 0.1, 'exact line height');
   await shot('parrafo-aplicado');
 });
 

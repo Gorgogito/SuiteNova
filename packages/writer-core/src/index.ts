@@ -1,3 +1,4 @@
+export * from './line-metrics';
 export * from './schema';
 export * from './styles';
 export * from './retheme';

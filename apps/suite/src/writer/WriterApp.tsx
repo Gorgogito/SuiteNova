@@ -47,6 +47,15 @@ import { HRuler, TabKindButton, VRuler } from './Ruler';
 import { SETTING_LIGHT_PAGE } from './commands-layout';
 import { writerTabs } from './ribbonDef';
 import { RecordingStatus } from '../macros/RecordDialogs';
+// metric-compatible stand-ins for Calibri and Cambria, for computers without them
+import '@fontsource/carlito/400.css';
+import '@fontsource/carlito/700.css';
+import '@fontsource/carlito/400-italic.css';
+import '@fontsource/carlito/700-italic.css';
+import '@fontsource/caladea/400.css';
+import '@fontsource/caladea/700.css';
+import '@fontsource/caladea/400-italic.css';
+import '@fontsource/caladea/700-italic.css';
 import './writer.css';
 
 const DOCX_FILTERS = [{ name: 'Documento de Word', extensions: ['docx'] }];

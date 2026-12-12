@@ -1,6 +1,6 @@
 # Nova Writer frente a Microsoft Word, tercera ronda
 
-**Estado: aprobado** (2026-12-12): las 8 fases en este orden y con este alcance, con Carlito y Caladea en la fase 2. **Fase 1 hecha** (2026-12-12); la bitácora está en la sección 5.
+**Estado: aprobado** (2026-12-12): las 8 fases en este orden y con este alcance, con Carlito y Caladea en la fase 2. **Fases 1 y 2 hechas** (2026-12-12); la bitácora está en la sección 5.
 
 ## 1. Cómo se comparó
 
@@ -115,3 +115,19 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   imágenes, controles, secciones y tipos de lista. En los dos documentos de prueba de Word: **0 diferencias**.
 - Verificado: writer-core 228 (la prueba de rendimiento de temas tarda 1,2 s sola; falló una vez por carga del equipo),
   apps/suite 835, e2e de Writer (base, referencias, revisión, formatos, objetos, maquetación y correspondencia).
+
+### Fase 2 — paginación y tipografía (2026-12-12)
+
+- **La causa principal no eran las fuentes** (este equipo tiene Office): Word multiplica el interlineado por la altura de
+  línea de la fuente (Calibri: 1,22) y Nova solo por el tamaño, un 18 % menos por línea. Se resuelve con
+  `writer-core/src/line-metrics.ts` (factor por fuente, variables CSS `--nw-mult`, `--nw-sl`, `--nw-exact`). El `.docx`
+  guarda el mismo valor que antes.
+- Un párrafo con texto más pequeño que el predeterminado reservaba una línea de Calibri 12: ahora sigue a su texto
+  (`apps/suite/src/writer/line-strut.ts`).
+- Las tablas añadían 8 pt debajo que Word no añade.
+- **Carlito y Caladea** (OFL) como sustitutas métricas de Calibri y Cambria.
+- **Medido:** `scripts/word-compare/corpus-pages.ps1` crea 6 documentos en Word y `pages.mjs` compara las páginas.
+  Antes: el documento de prueba daba 7 páginas contra 9. Ahora: **0 % de diferencia en los 6** y en el de prueba (9 y 9).
+  El objetivo era ≤ 5 %.
+- Verificado: writer-core 229, apps/suite 835, los 26 e2e de Writer.
+- Sin medir: un equipo sin Calibri ni Cambria (con Carlito y Caladea).

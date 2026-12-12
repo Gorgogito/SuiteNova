@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@fluentui/react-components": "^9.74.9",
+    "@fontsource/caladea": "^5.3.1",
+    "@fontsource/carlito": "^5.3.1",
     "@kenjiuno/msgreader": "1.29.0",
     "@suitenova/base-core": "workspace:*",
     "@suitenova/calc-engine": "workspace:*",

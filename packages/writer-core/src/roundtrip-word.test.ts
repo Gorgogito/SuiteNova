@@ -1,7 +1,7 @@
 // What Word writes and Nova must keep when it saves again (found comparing with Word 16).
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DOC_DEFAULTS, defaultSection, emptyWriterDoc, makeSection, nodeTypes, readDocx, writeDocx, writerSchema, type WriterDoc } from './index';
+import { DEFAULT_DOC_DEFAULTS, defaultSection, emptyWriterDoc, makeSection, nodeTypes, paragraphStrut, readDocx, writeDocx, writerSchema, type WriterDoc } from './index';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const text = (t: string) => writerSchema.text(t);
@@ -65,5 +65,13 @@ describe('fields Nova does not work out', () => {
     const out = await xml((await readDocx(await withBody(body))).doc);
     expect(out).toContain('STYLEREF &quot;Título 1&quot;');
     expect(out).toContain('>Capítulo<');
+  });
+});
+
+describe('line height of a paragraph', () => {
+  it('follows the runs when none uses the defaults', () => {
+    expect(paragraphStrut([{ size: 9, family: 'Georgia' }, { size: 10, family: 'Arial' }])).toContain('font-size:9pt');
+    expect(paragraphStrut([{ size: 9 }, {}])).toBeNull();
+    expect(paragraphStrut([])).toBeNull();
   });
 });

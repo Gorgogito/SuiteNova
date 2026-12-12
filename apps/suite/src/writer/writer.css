@@ -188,7 +188,7 @@
 /* ---- tables ---- */
 .nw-doc .tableWrapper {
   overflow: visible;
-  margin: 0 0 8pt;
+  margin: 0; /* as in Word, a table adds no space of its own */
 }
 .nw-doc table.nw-table {
   border-collapse: collapse;

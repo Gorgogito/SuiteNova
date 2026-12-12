@@ -11,6 +11,7 @@ import { DOMParser as PMDOMParser, DOMSerializer, type Node as PMNode } from 'pr
 import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { columnResizing, TableView, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
+import { lineStrutPlugin } from './line-strut';
 import {
   DEFAULT_DOC_DEFAULTS,
   collectNotes,
@@ -465,6 +466,7 @@ export class WriterCtl {
   private plugins(): Plugin[] {
     return [
       history(),
+      lineStrutPlugin(),
       autoListRules(() => this.autoCorrect),
       autoCorrectPlugin(() => this.autoCorrect, (v, p) => langAtPos(v, p - 1) ?? this.spellLang),
       keymap({ Enter: editSelectedMath }),
