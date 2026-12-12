@@ -56,7 +56,11 @@ export function applySuitePart(wb: Workbook, json: string, warnings: string[]): 
   }
   for (const p of part.slicers ?? []) {
     const s = wb.sheets[p.sheet];
-    if (s) s.slicers.push(p.def);
+    if (s) {
+      // the definition of the suite replaces the native slicer of the same name
+      s.slicers = s.slicers.filter((x) => x.name !== p.def.name);
+      s.slicers.push(p.def);
+    }
   }
   for (const pc of part.pivotCharts ?? []) {
     const c = wb.sheets[pc.sheet]?.charts[pc.index];

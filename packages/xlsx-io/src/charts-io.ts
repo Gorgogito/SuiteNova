@@ -13,7 +13,7 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 // ------------------------------------------------------------------------------------------------ drawings
 export interface DrawingItem {
-  kind: 'chart' | 'pic' | 'shape' | 'group' | 'smartart';
+  kind: 'chart' | 'pic' | 'shape' | 'group' | 'smartart' | 'slicer';
   /** Para un SmartArt: los identificadores de relación de sus cuatro partes. */
   dgm?: { dm: string; lo: string; qs: string; cs: string };
   /** For shapes: the shape itself. */
@@ -67,6 +67,18 @@ function picBodyXml(c: DrawingItem, id: number): string {
     `<xdr:spPr><a:xfrm${rot}${flips}><a:off x="${Math.round(c.x * EMU)}" y="${Math.round(c.y * EMU)}"/><a:ext cx="${Math.round(c.width * EMU)}" cy="${Math.round(c.height * EMU)}"/></a:xfrm><a:prstGeom prst="${im?.shape || 'rect'}"><a:avLst/></a:prstGeom>${ln}${fx}</xdr:spPr></xdr:pic>`;
 }
 
+/** A slicer in the drawing: the frame Excel 2010 and later read, and a box that says what it is for older ones. */
+function slicerBodyXml(c: DrawingItem, id: number): string {
+  const w = Math.round(c.width * EMU);
+  const h = Math.round(c.height * EMU);
+  return `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">` +
+    `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="${escapeXml(c.name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+    `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"><sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="${escapeXml(c.name)}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice>` +
+    `<mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr>` +
+    `<xdr:spPr><a:xfrm><a:off x="${Math.round(c.x * EMU)}" y="${Math.round(c.y * EMU)}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr>` +
+    `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="es-ES" sz="1100"/><a:t>Esta forma representa una segmentación de datos. La segmentación de datos se admite en Excel 2010 y versiones posteriores.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>`;
+}
+
 /** Drawing part with one two-cell anchor per object. */
 export function drawingXml(sheet: Sheet, items: DrawingItem[], accent?: ShapeAccent): string {
   const anchors = items
@@ -78,7 +90,9 @@ export function drawingXml(sheet: Sheet, items: DrawingItem[], accent?: ShapeAcc
         `<xdr:col>${p.col.col}</xdr:col><xdr:colOff>${Math.round(p.col.offset * EMU)}</xdr:colOff><xdr:row>${p.row.row}</xdr:row><xdr:rowOff>${Math.round(p.row.offset * EMU)}</xdr:rowOff>`;
       const id = i + 2;
       const body =
-        c.kind === 'smartart'
+        c.kind === 'slicer'
+          ? slicerBodyXml(c, id)
+          : c.kind === 'smartart'
           ? `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="${escapeXml(c.name)}"${c.alt ? ` descr="${escapeXml(c.alt)}"` : ''}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
             `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${DIAGRAM_URI}"><dgm:relIds xmlns:dgm="${DIAGRAM_URI}" r:dm="${c.dgm!.dm}" r:lo="${c.dgm!.lo}" r:qs="${c.dgm!.qs}" r:cs="${c.dgm!.cs}"/></a:graphicData></a:graphic></xdr:graphicFrame>`
           : c.kind === 'group'
@@ -97,7 +111,7 @@ export function drawingXml(sheet: Sheet, items: DrawingItem[], accent?: ShapeAcc
             `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS_C}"><c:chart xmlns:c="${NS_C}" r:id="${c.rId}"/></a:graphicData></a:graphic></xdr:graphicFrame>`
           : picBodyXml(c, id);
       // twoCell is the default of the format; a picture without a choice is written as it behaves, moving without resizing
-      const edit = c.kind === 'pic' && c.img?.anchor ? (c.img.anchor === 'twoCell' ? '' : ` editAs="${c.img.anchor === 'absolute' ? 'absolute' : 'oneCell'}"`) : c.kind === 'pic' || c.kind === 'shape' || c.kind === 'group' || c.kind === 'smartart' ? ' editAs="oneCell"' : '';
+      const edit = c.kind === 'pic' && c.img?.anchor ? (c.img.anchor === 'twoCell' ? '' : ` editAs="${c.img.anchor === 'absolute' ? 'absolute' : 'oneCell'}"`) : c.kind === 'pic' || c.kind === 'shape' || c.kind === 'group' || c.kind === 'smartart' || c.kind === 'slicer' ? ' editAs="oneCell"' : '';
       return `<xdr:twoCellAnchor${edit}><xdr:from>${pt(from)}</xdr:from><xdr:to>${pt(to)}</xdr:to>${body}<xdr:clientData/></xdr:twoCellAnchor>`;
     })
     .join('');

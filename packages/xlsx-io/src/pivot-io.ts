@@ -1,4 +1,4 @@
-import { newPivot, parseA1, type PivotAgg, type PivotDef, type PivotShowAs, type PivotValueField, BUILTIN_FORMATS } from '@suitenova/calc-engine';
+import { newPivot, parseA1, type PivotGroup, type PivotAgg, type PivotDef, type PivotShowAs, type PivotValueField, BUILTIN_FORMATS } from '@suitenova/calc-engine';
 import { asArray, attr, type XNode } from './xml';
 
 const AGG: Record<string, PivotAgg> = { sum: 'sum', count: 'count', average: 'average', max: 'max', min: 'min', product: 'product', countNums: 'countNums', stdDev: 'stdev', stdDevp: 'stdevp', var: 'var', varp: 'varp' };
@@ -27,7 +27,7 @@ function parseRef(ref: string): { r1: number; c1: number; r2: number; c2: number
 
 /** The fields of a pivot cache with the labels of their shared items (null where the file mixes types and the order is unknown). */
 export interface CacheInfo {
-  fields: { name: string; items: string[] | null }[];
+  fields: { name: string; items: string[] | null; /** A calculated field: its formula. */ formula?: string; /** A grouping made by Excel on a field (itself, for numbers, or the field it is based on, for dates). */ group?: { base: number; kind: PivotGroup['kind'] | null; start?: number; end?: number; step?: number } }[];
   source: PivotDef['source'] | null;
 }
 
@@ -47,7 +47,24 @@ export function parseCache(def: XNode): CacheInfo {
     let items: string[] | null = [];
     if (tags.length > 1) items = null;
     else if (tags.length === 1) items = asArray(si[tags[0]!]).map((n: XNode) => String(attr(n, 'v') ?? ''));
-    return { name: attr(cf, 'name') ?? '', items };
+    const fg = cf?.fieldGroup;
+    const gi = fg?.groupItems;
+    if (gi) items = asArray(gi.s).map((n: XNode) => String(attr(n, 'v') ?? ''));
+    const out: CacheInfo['fields'][number] = { name: attr(cf, 'name') ?? '', items };
+    const formula = attr(cf, 'formula');
+    if (formula) out.formula = formula;
+    if (fg && attr(fg, 'base') !== undefined && fg.rangePr) {
+      const rp = fg.rangePr;
+      const by = attr(rp, 'groupBy');
+      const kind = by === 'years' ? 'year' : by === 'quarters' ? 'quarter' : by === 'months' ? 'month' : by === 'days' ? 'day' : by === undefined ? 'number' : null;
+      out.group = { base: Number(attr(fg, 'base')), kind };
+      if (kind === 'number') {
+        if (attr(rp, 'autoStart') === '0') out.group.start = Number(attr(rp, 'startNum'));
+        if (attr(rp, 'autoEnd') === '0') out.group.end = Number(attr(rp, 'endNum'));
+        out.group.step = Number(attr(rp, 'groupInterval') ?? 1);
+      }
+    }
+    return out;
   });
   return { fields, source };
 }
@@ -59,22 +76,47 @@ export function parsePivotTable(doc: XNode, cache: CacheInfo): PivotDef | null {
   if (!pt || !loc || !cache.source) return null;
   const rect = parseRef(attr(loc, 'ref') ?? '');
   if (!rect) return null;
-  const nameOf = (i: number): string | undefined => cache.fields[i]?.name;
+  // a group of dates is a field of its own in the cache: in a definition it is the field it is based on
+  const nameOf = (i: number): string | undefined => {
+    const g = cache.fields[i]?.group;
+    return g && g.kind && g.kind !== 'number' ? cache.fields[g.base]?.name : cache.fields[i]?.name;
+  };
   const def = newPivot(`pv-xl-${attr(pt, 'name') ?? ''}`, attr(pt, 'name') ?? 'TablaDinámica', cache.source, rect.r1, rect.c1);
   def.size = { rows: rect.r2 - rect.r1 + 1, cols: rect.c2 - rect.c1 + 1 };
   const axis = (list: XNode): string[] =>
     asArray(list?.field)
       .map((f: XNode) => Number(attr(f, 'x')))
       .filter((i) => i >= 0)
-      .flatMap((i) => nameOf(i) ?? []);
+      .flatMap((i) => nameOf(i) ?? [])
+      // two groupings of the same field (years and months) are one field here
+      .filter((n, k, all) => all.indexOf(n) === k);
   def.rows = axis(pt.rowFields);
   def.cols = axis(pt.colFields);
   def.filters = asArray(pt.pageFields?.pageField).flatMap((p: XNode) => nameOf(Number(attr(p, 'fld'))) ?? []);
+
+  // calculated fields and groupings of the cache
+  cache.fields.forEach((cf, i) => {
+    if (cf.formula) (def.calcFields ??= []).push({ name: cf.name, formula: '=' + cf.formula });
+    const g = cf.group;
+    if (!g?.kind) return;
+    const base = cache.fields[g.base]?.name;
+    // one grouping per field: the first one an axis uses
+    const used = [...def.rows, ...def.cols, ...def.filters];
+    const onAxis = (g.kind === 'number' ? used.includes(cf.name) : used.includes(base ?? '')) && [pt.rowFields, pt.colFields, pt.pageFields].some((l) => asArray(l?.field ?? l?.pageField).some((x: XNode) => Number(attr(x, 'x') ?? attr(x, 'fld')) === i));
+    if (!base || !onAxis || def.groups[base]) return;
+    def.groups[base] = g.kind === 'number' ? { kind: 'number', ...(g.start !== undefined ? { start: g.start } : {}), ...(g.end !== undefined ? { end: g.end } : {}), step: g.step ?? 1 } : { kind: g.kind };
+  });
 
   const pfields = asArray(pt.pivotFields?.pivotField);
   pfields.forEach((pf: XNode, i: number) => {
     const name = nameOf(i);
     if (!name) return;
+    const st0 = attr(pf, 'sortType');
+    if (cache.fields[i]?.group) {
+      if (st0 === 'ascending') def.sort[name] = 'asc';
+      else if (st0 === 'descending') def.sort[name] = 'desc';
+      return;
+    }
     const items = asArray(pf?.items?.item).filter((it: XNode) => attr(it, 't') === undefined || attr(it, 't') === 'data');
     const labels = cache.fields[i]?.items;
     if (labels && items.some((it: XNode) => attr(it, 'h') === '1')) {
