@@ -13,7 +13,7 @@ function Get-Facts($word, $path) {
   try {
     $lists = @{}
     foreach ($p in $d.Paragraphs) { $t = [int]$p.Range.ListFormat.ListType; if ($t) { $lists[$t] = 1 + $lists[$t] } }
-    [ordered]@{
+    $facts = [ordered]@{
       paginas = $d.ComputeStatistics(2); parrafos = $d.Paragraphs.Count; tablas = $d.Tables.Count
       notas = $d.Footnotes.Count; notasFinales = $d.Endnotes.Count; comentarios = $d.Comments.Count
       revisiones = $d.Revisions.Count; vinculos = $d.Hyperlinks.Count; campos = $d.Fields.Count
@@ -21,6 +21,15 @@ function Get-Facts($word, $path) {
       imagenesEnLinea = $d.InlineShapes.Count; controles = $d.ContentControls.Count; secciones = $d.Sections.Count
       listas = ($lists.Keys | Sort-Object | ForEach-Object { "$_=$($lists[$_])" }) -join ' '
     }
+    # where every floating object is and how the text goes around it
+    $i = 0
+    foreach ($s in $d.Shapes) {
+      $i++
+      $facts["objeto $i"] = 'tipo={0} ajuste={1} izq={2} arr={3} ancho={4} alto={5} relH={6} relV={7} giro={8} lado={9}' -f $s.Type, $s.WrapFormat.Type, [math]::Round($s.Left, 0), [math]::Round($s.Top, 0), [math]::Round($s.Width, 0), [math]::Round($s.Height, 0), $s.RelativeHorizontalPosition, $s.RelativeVerticalPosition, [math]::Round($s.Rotation, 0), $s.WrapFormat.Side
+      if ($s.Type -eq 13) { $c = $s.PictureFormat.Crop; $facts["objeto $i"] += ' recorte={0},{1}' -f [math]::Round($s.PictureFormat.CropLeft, 0), [math]::Round($s.PictureFormat.CropTop, 0) }
+      if ($s.Type -in 1, 17) { $facts["objeto $i"] += ' relleno={0}/{1} linea={2}/{3}/{4} letra={5}' -f $s.Fill.Visible, $s.Fill.ForeColor.RGB, $s.Line.Visible, $s.Line.ForeColor.RGB, [math]::Round($s.Line.Weight, 2), $s.TextFrame.TextRange.Font.Color }
+    }
+    $facts
   } finally { $d.Close($false) }
 }
 

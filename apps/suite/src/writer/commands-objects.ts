@@ -136,7 +136,7 @@ export function objectCommands(ui: WriterUI): CommandDef[] {
       run: () => {
         const s = selectedShape();
         const v = c.mainView;
-        if (s && v) v.dispatch(v.state.tr.setNodeMarkup(s.pos, undefined, { ...v.state.doc.nodeAt(s.pos)!.attrs, wrap }).setMeta('nw-no-track', true));
+        if (s && v) v.dispatch(v.state.tr.setNodeMarkup(s.pos, undefined, { ...v.state.doc.nodeAt(s.pos)!.attrs, wrap, anchor: null }).setMeta('nw-no-track', true));
       },
     });
   wrapCmd('inline', 'En línea con el texto', 'inline');

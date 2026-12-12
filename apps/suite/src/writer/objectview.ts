@@ -1,8 +1,10 @@
+import { freezeAnchor } from './float-layout';
 import { CHART_COLORS, chart3dFor, chartAreaCss, chartData, chartOption, echarts, gridSource, is3D, type ChartGrid, type ChartSpec } from '@suitenova/chart-core';
 import { DOMSerializer, type Node as PMNode } from 'prosemirror-model';
 import { seriesColors, type DocTheme } from '@suitenova/theme-core';
 import { NodeSelection, Plugin, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView, type NodeView } from 'prosemirror-view';
+import { keptAnchor } from '@suitenova/writer-core';
 
 /*
  * Los gráficos y los SmartArt de Writer como objetos: se eligen con un clic, se cambian de tamaño con ocho tiradores y, si flotan
@@ -80,6 +82,9 @@ export class ObjectView implements NodeView {
     this.dom.className = fresh.className;
     this.dom.setAttribute('style', fresh.getAttribute('style') ?? '');
     this.dom.setAttribute('data-wrap', fresh.getAttribute('data-wrap') ?? '');
+    const anchored = keptAnchor(this.node.attrs);
+    if (anchored) this.dom.setAttribute('data-anchor', anchored.key);
+    else this.dom.removeAttribute('data-anchor');
     this.dom.title = fresh.title;
     if (this.node.type.name === 'chart') this.paintChart();
     else {
@@ -139,6 +144,7 @@ export class ObjectView implements NodeView {
     const scale = this.dom.offsetWidth ? this.dom.getBoundingClientRect().width / this.dom.offsetWidth : 1;
     const floats = a0.wrap === 'front' || a0.wrap === 'behind';
     let moved = mode !== 'move';
+    const frozen = freezeAnchor(a0);
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - start.x) / scale;
       const dy = (ev.clientY - start.y) / scale;
@@ -162,7 +168,7 @@ export class ObjectView implements NodeView {
           if (floats) patch.y = Math.round(start.py + (start.h - patch.height));
         }
       }
-      this.view.dispatch(keepSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, ...patch }), p));
+      this.view.dispatch(keepSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, ...frozen, ...patch }), p));
     };
     const up = () => {
       window.removeEventListener('pointermove', move);

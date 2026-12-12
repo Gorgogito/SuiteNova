@@ -131,3 +131,20 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   El objetivo era ≤ 5 %.
 - Verificado: writer-core 229, apps/suite 835, los 26 e2e de Writer.
 - Sin medir: un equipo sin Calibri ni Cambria (con Carlito y Caladea).
+
+### Fase 3 — objetos flotantes (2026-12-12)
+
+- **Medido antes:** un documento de Word con 6 objetos (imágenes cuadrada, estrecha, detrás y arriba-abajo; cuadro de
+  texto; forma delante) volvía de Nova con **6 diferencias**: se perdía a qué era relativa la posición, las alineaciones
+  y el ajuste estrecho. **Ahora: 0 diferencias**, comparando también relleno, línea y color de letra de las formas.
+- El ancla (`wp:anchor`) se guarda como la escribió Word (`writer-core/src/docx/anchor.ts`) y se escribe igual
+  mientras no cambie el ajuste; arrastrar solo cambia la distancia.
+- En pantalla, `apps/suite/src/writer/float-layout.ts` coloca los objetos después de paginar, con una hoja de estilo
+  propia dentro de la hoja (así también se imprimen). Comparado a la vista con el PDF de Word del mismo documento.
+- **Estilo de tema de las formas** (`wps:style`): las formas de Word salían sin relleno; ahora se ven y se conservan.
+- **Interfaz:** menú «Posición» (en línea y las nueve posiciones) y cuadro «Opciones de diseño» (ajuste, lado, posición
+  horizontal y vertical, alineada o a una distancia, y distancia al texto) en imágenes, formas, SmartArt y gráficos.
+- **Comprobado:** `scripts/e2e-writer-float.mjs` (8 comprobaciones: cinta, cuadro, arrastre, guardar y reabrir,
+  imprimir); un documento creado en Nova abierto en Word 16 da la posición y el ajuste esperados.
+- **Pendiente para la fase 7:** la vista de impresión baja todo el texto unos 11 px respecto a la pantalla (con o sin
+  objetos); se vio al probar esta fase.

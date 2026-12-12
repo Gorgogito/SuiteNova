@@ -12,6 +12,8 @@ import { cleanAdjust, hasPreset, parseGuide } from '@suitenova/shapes-core';
 import { emuToPx, type FxColor, type FxFill, type WordArtFx } from '@suitenova/wordart-core';
 import { drawingRelId, parseDataModel, type SmartArtParts } from '@suitenova/smartart-core';
 import { readChartPart } from '@suitenova/chart-core';
+import { parseAnchor, type Anchor } from './anchor';
+import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape-style';
 import { fromWordDate, parseFieldInstr } from './shared';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
 
@@ -1041,6 +1043,7 @@ class Converter {
         extra.x = at.x;
         extra.y = at.y;
       }
+      extra.anchor = parseAnchor(anchor, { wrap: (extra.wrap as string) ?? null, x: (extra.x as number) ?? 0, y: (extra.y as number) ?? 0 });
     }
     const svgBlip = findDeep(blip, 'svgBlip');
     if (svgBlip && attrOf(svgBlip, 'embed')) extra.svgRid = attrOf(svgBlip, 'embed');
@@ -1048,7 +1051,7 @@ class Converter {
   }
 
   /** Wrapping and position of an anchored drawing (`inline` when it is not anchored); x and y are pixels from the paragraph. */
-  private anchorOf(d: XNode): { wrap: string; x: number; y: number } {
+  private anchorOf(d: XNode): { wrap: string; x: number; y: number; anchor: Anchor | null } {
     const anchor = findDeep(d, 'anchor');
     let wrap = 'inline';
     let x = 0, y = 0;
@@ -1064,7 +1067,7 @@ class Converter {
       x = Math.round((num(textOfNode(findKid(ph ?? {}, 'posOffset') ?? {})) ?? 0) / EMU_PER_PX);
       y = Math.round((num(textOfNode(findKid(pv ?? {}, 'posOffset') ?? {})) ?? 0) / EMU_PER_PX);
     }
-    return { wrap, x, y };
+    return { wrap, x, y, anchor: anchor ? parseAnchor(anchor, { wrap, x, y }) : null };
   }
 
   /** A DrawingML shape (`wps:wsp`) or text box. */
@@ -1141,7 +1144,7 @@ class Converter {
   }
 
   /** The shape node of a `wps:wsp`, `w` x `h` pixels, placed as `at` says (inside a group: x and y from the group's corner). */
-  private shapeNode(wsp: XNode, w: number, h: number, at: { wrap: string; x: number; y: number }, alt: string): PMNode {
+  private shapeNode(wsp: XNode, w: number, h: number, at: { wrap: string; x: number; y: number; anchor?: Anchor | null }, alt: string): PMNode {
     const spPr = findKid(wsp, 'spPr');
     const geom = findKid(spPr, 'prstGeom');
     const prst = attrOf(geom ?? {}, 'prst') ?? 'rect';
@@ -1151,12 +1154,7 @@ class Converter {
     let kind = hasPreset(prst) ? prst : 'rect';
     if (!hasPreset(prst) && !cust) this.warn(`La forma "${prst}" se muestra como un rectángulo.`);
     if (isTxBox && kind === 'rect') kind = 'textbox';
-    const colorOf = (n: XNode | undefined): string | null => {
-      const sf = n && findKid(n, 'solidFill');
-      const c = sf && findKid(sf, 'srgbClr');
-      const v = c && attrOf(c, 'val');
-      return v && /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toLowerCase() : null;
-    };
+    const colorOf = (n: XNode | undefined): string | null => dmlColor(n && findKid(n, 'solidFill'), readingTheme);
     const adj: Record<string, number> = {};
     const av = geom && findKid(geom, 'avLst');
     if (av) for (const g of kidsOf(av)) {
@@ -1166,11 +1164,25 @@ class Converter {
     }
     const adjust = hasPreset(prst) ? (cleanAdjust(kind, adj) ?? null) : null;
     const noFill = !!(spPr && findKid(spPr, 'noFill'));
-    const fill = noFill ? '#ffffff' : (colorOf(spPr) ?? '#ffffff');
+    // what the shape does not say comes from its theme style
+    const style = readShapeStyle(findKid(wsp, 'style'));
+    const styleFill = style?.fill && style.fill.idx !== '0' ? resolveColor(style.fill.color, readingTheme) : null;
+    const styleLine = style?.ln && style.ln.idx !== '0' ? resolveColor(style.ln.color, readingTheme) : null;
+    const ownFill = colorOf(spPr);
+    const fill = noFill ? '#ffffff' : (ownFill ?? styleFill ?? '#ffffff');
     const ln = spPr && findKid(spPr, 'ln');
     const noLine = !!(ln && findKid(ln, 'noFill'));
-    const stroke = colorOf(ln) ?? '#000000';
-    const strokeWidth = noLine ? 0 : Math.max(0, (num(ln && attrOf(ln, 'w')) ?? 12700) / 9525);
+    const ownStroke = colorOf(ln);
+    const stroke = ownStroke ?? styleLine ?? '#000000';
+    const ownWidth = num(ln && attrOf(ln, 'w'));
+    // line widths of the Office theme for lnRef 1, 2 and 3
+    const styleWidth = styleLine ? ([6350, 12700, 19050][Number(style!.ln!.idx) - 1] ?? 12700) : null;
+    const strokeWidth = noLine ? 0 : Math.max(0, (ownWidth ?? styleWidth ?? 12700) / 9525);
+    const wstyle: ShapeStyle | null = style && {
+      ...style,
+      base: { fill: !noFill && !ownFill ? styleFill : null, stroke: !ownStroke ? styleLine : null, strokeWidth: ownWidth === undefined && styleWidth !== null ? strokeWidth : null },
+    };
+    const textColor = style?.font ? resolveColor(style.font.color, readingTheme) : null;
     const xfrm = spPr && findKid(spPr, 'xfrm');
     const rot = num(xfrm && attrOf(xfrm, 'rot'));
     // text of the shape
@@ -1178,7 +1190,7 @@ class Converter {
     const paras: PMNode[] = [];
     if (tx) for (const b of this.blocks(kidsOf(tx))) if (b.type.name === 'paragraph') paras.push(b);
     return nodeTypes.shape!.create(
-      { kind, width: w, height: h, fill, fillNone: !!cust && noFill, ...(cust ? { cust } : {}), stroke, strokeWidth, rotation: rot ? Math.round((rot / 60000) * 10) / 10 : 0, adj: adjust, wordart: this.wordArtOf(wsp), wrap: at.wrap, x: at.x, y: at.y, alt },
+      { kind, width: w, height: h, fill, wstyle, textColor, fillNone: !!cust && noFill, ...(cust ? { cust } : {}), stroke, strokeWidth, rotation: rot ? Math.round((rot / 60000) * 10) / 10 : 0, adj: adjust, wordart: this.wordArtOf(wsp), wrap: at.wrap, x: at.x, y: at.y, anchor: at.anchor ?? null, alt },
       paras,
     );
   }
@@ -1250,7 +1262,7 @@ class Converter {
    * The group node of a `wpg:wgp` (or a `wpg:grpSp` inside one), `w` x `h` pixels. The children are mapped from the group's child
    * space (`chOff`/`chExt`) to pixels from its corner. Pictures (`pic:pic`) become images; other objects are left out with a warning.
    */
-  private groupNode(g: XNode, w: number, h: number, at: { wrap: string; x: number; y: number }, alt: string): PMNode | null {
+  private groupNode(g: XNode, w: number, h: number, at: { wrap: string; x: number; y: number; anchor?: Anchor | null }, alt: string): PMNode | null {
     const xf = findKid(findKid(g, 'grpSpPr') ?? {}, 'xfrm');
     const chExt = xf && findKid(xf, 'chExt');
     const chOff = xf && findKid(xf, 'chOff');
@@ -1318,7 +1330,7 @@ class Converter {
       this.warn('Un grupo de formas sin ninguna forma que se pueda leer se omite.');
       return null;
     }
-    return nodeTypes.shape_group!.create({ width: w, height: h, rotation: rot ? Math.round((rot / 60000) * 10) / 10 : 0, wrap: at.wrap, x: at.x, y: at.y, alt }, kids);
+    return nodeTypes.shape_group!.create({ width: w, height: h, rotation: rot ? Math.round((rot / 60000) * 10) / 10 : 0, wrap: at.wrap, x: at.x, y: at.y, anchor: at.anchor ?? null, alt }, kids);
   }
 
   private pict(p: XNode, cur: () => PMNode[]) {

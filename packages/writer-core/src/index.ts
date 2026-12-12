@@ -1,4 +1,5 @@
 export * from './line-metrics';
+export { keptAnchor, newAnchorKey, type Anchor, type AnchorAxis } from './docx/anchor';
 export * from './schema';
 export * from './styles';
 export * from './retheme';

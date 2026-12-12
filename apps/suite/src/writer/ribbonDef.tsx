@@ -1,3 +1,4 @@
+import { PAGE_POSITIONS } from './object-layout';
 import { BordersMenu, GridPicker, ShadingMenu, StyleGallery } from '../tables';
 import { writerTableHost } from './tables-host';
 import { COVERS } from './cover';
@@ -984,6 +985,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
             keytip: 'KW',
             entries: ['inline', 'left', 'right', 'top', 'front', 'behind'].map((k) => ({ kind: 'command' as const, command: `writer.image.wrap.${k}` })),
           },
+          { kind: 'dropdown', id: 'imgPosition', label: 'Posición', icon: 'picture', size: 'small', keytip: 'KP', entries: ['inline', ...PAGE_POSITIONS.map((p) => p.id)].map((k) => ({ kind: 'command' as const, command: `writer.object.position.${k}` })) }, { kind: 'button', command: 'writer.object.layout', size: 'small', keytip: 'KD' },
           { kind: 'button', command: 'writer.shape.group', size: 'small', keytip: 'KG' },
           { kind: 'button', command: 'writer.shape.ungroup', size: 'small', keytip: 'KU' },
         ],
@@ -1018,7 +1020,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           { kind: 'button', command: 'writer.wordart.clear', size: 'small', keytip: 'WQ' },
         ],
       },
-      { id: 'shapeArrange', label: 'Organizar', icon: 'shapes', items: [{ kind: 'button', command: 'writer.shape.group', size: 'small', keytip: 'AG' }, { kind: 'button', command: 'writer.shape.ungroup', size: 'small', keytip: 'DG' }] },
+      { id: 'shapeArrange', label: 'Organizar', icon: 'shapes', items: [{ kind: 'dropdown', id: 'shapePosition', label: 'Posición', icon: 'picture', size: 'small', keytip: 'PO', entries: ['inline', ...PAGE_POSITIONS.map((p) => p.id)].map((k) => ({ kind: 'command' as const, command: `writer.object.position.${k}` })) }, { kind: 'button', command: 'writer.object.layout', size: 'small', keytip: 'OD' }, { kind: 'button', command: 'writer.shape.group', size: 'small', keytip: 'AG' }, { kind: 'button', command: 'writer.shape.ungroup', size: 'small', keytip: 'DG' }] },
     ],
   };
 
@@ -1040,6 +1042,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           dd('saStyles', 'Estilos rápidos', 'smartart', 'ER', STYLE_CATALOG.map((k) => `writer.smartart.style.${k.id.split('/').pop()}`)),
         ],
       },
+      { id: 'saArrange', label: 'Organizar', icon: 'shapes', items: [{ kind: 'dropdown', id: 'saPosition', label: 'Posición', icon: 'picture', size: 'small', keytip: 'PO', entries: ['inline', ...PAGE_POSITIONS.map((p) => p.id)].map((k) => ({ kind: 'command' as const, command: `writer.object.position.${k}` })) }, { kind: 'button', command: 'writer.object.layout', size: 'small', keytip: 'OD' }] },
       { id: 'saReset', label: 'Restablecer', icon: 'smartart', items: [{ kind: 'button', command: 'writer.smartart.reflow', size: 'small', keytip: 'AJ' }] },
     ],
   };
@@ -1052,6 +1055,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
     contextual: { label: 'Herramientas de gráfico', color: '#2e7d32', visible: flags.chart },
     groups: [
       { id: 'chartData', label: 'Datos', icon: 'chart', items: [{ kind: 'button', command: 'writer.chart.edit', size: 'large', keytip: 'ED' }] },
+      { id: 'chartArrange', label: 'Organizar', icon: 'shapes', items: [{ kind: 'dropdown', id: 'chartPosition', label: 'Posición', icon: 'picture', size: 'small', keytip: 'PO', entries: ['inline', ...PAGE_POSITIONS.map((p) => p.id)].map((k) => ({ kind: 'command' as const, command: `writer.object.position.${k}` })) }, { kind: 'button', command: 'writer.object.layout', size: 'small', keytip: 'OD' }] },
       { id: 'chartElements', label: 'Diseños de gráfico', icon: 'chart', items: [chartMenus.element] },
       { id: 'chartStyles', label: 'Estilos de gráfico', icon: 'palette', items: [chartMenus.colors, chartMenus.styles] },
     ],

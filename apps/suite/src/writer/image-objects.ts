@@ -1,6 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
+import { freezeAnchor } from './float-layout';
 import { measure, originOf } from './shape-group-ops';
 import { groupIsActive, isFloatingImage, outerGroupPos, selectShapeOnly, toggleShapeSelection } from './shape-selection';
 
@@ -25,13 +26,13 @@ function imageAt(view: EditorView, el: HTMLElement): { pos: number; node: PMNode
  */
 export function wrapPatch(view: EditorView, pos: number, wrap: 'left' | 'right' | 'top' | 'front' | 'behind' | null): Record<string, unknown> {
   const node = view.state.doc.nodeAt(pos);
-  if (!node || node.type.name !== 'image') return { wrap };
+  if (!node || node.type.name !== 'image') return { wrap, anchor: null };
   if ((wrap === 'front' || wrap === 'behind') && !isFloatingImage(node)) {
     const f = measure(view, pos, node, originOf(view, pos));
-    return { wrap, x: Math.round(f.x), y: Math.round(f.y), width: Math.round(f.width), height: Math.round(f.height) };
+    return { wrap, anchor: null, x: Math.round(f.x), y: Math.round(f.y), width: Math.round(f.width), height: Math.round(f.height) };
   }
-  if (wrap === 'front' || wrap === 'behind') return { wrap };
-  return { wrap, x: 0, y: 0 };
+  if (wrap === 'front' || wrap === 'behind') return { wrap, anchor: null };
+  return { wrap, anchor: null, x: 0, y: 0 };
 }
 
 /** Mueve una imagen libre arrastrándola; con Ctrl o Mayús, en cambio, la suma a la selección múltiple. */
@@ -44,6 +45,7 @@ function startDrag(view: EditorView, pos: number, e: MouseEvent): void {
   const sx = e.clientX;
   const sy = e.clientY;
   let moved = false;
+  const frozen = freezeAnchor(node.attrs);
   const move = (ev: MouseEvent) => {
     const dx = (ev.clientX - sx) / o.scale;
     const dy = (ev.clientY - sy) / o.scale;
@@ -51,7 +53,7 @@ function startDrag(view: EditorView, pos: number, e: MouseEvent): void {
     moved = true;
     const cur = view.state.doc.nodeAt(pos);
     if (!cur || cur.type.name !== 'image') return;
-    const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, x: Math.round(x0 + dx), y: Math.round(y0 + dy) });
+    const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, ...frozen, x: Math.round(x0 + dx), y: Math.round(y0 + dy) });
     view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, pos)).setMeta('nw-no-track', true));
   };
   const up = () => {

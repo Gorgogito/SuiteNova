@@ -11,6 +11,7 @@ import { DOMParser as PMDOMParser, DOMSerializer, type Node as PMNode } from 'pr
 import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { columnResizing, TableView, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
+import { floatRules } from './float-layout';
 import { lineStrutPlugin } from './line-strut';
 import {
   DEFAULT_DOC_DEFAULTS,
@@ -513,6 +514,7 @@ export class WriterCtl {
           render: (doc, breaks) => this.renderEndnotes(doc, breaks),
         },
         onLayout: (specs) => {
+          this.placeFloats();
           if (JSON.stringify(specs) !== JSON.stringify(this.pageSpecs)) {
             this.pageSpecs = specs;
             this.touch();
@@ -520,6 +522,32 @@ export class WriterCtl {
         },
       }),
     ];
+  }
+
+  private floatStyle: HTMLStyleElement | null = null;
+  private floatPasses = 0;
+
+  /** After the pages are laid out, the anchored objects go where Word puts them; if that moves text, pages are measured again. */
+  private placeFloats(): void {
+    requestAnimationFrame(() => {
+      const view = this.mainView;
+      // the sheet holds the pages and is what gets printed, so the rules travel with it
+      const root = this.host;
+      if (!view || !root) return;
+      if (!this.floatStyle?.isConnected) {
+        this.floatStyle = document.createElement('style');
+        this.floatStyle.dataset.floats = '';
+        root.appendChild(this.floatStyle);
+      }
+      const css = floatRules(view, root);
+      if (css === this.floatStyle.textContent) {
+        this.floatPasses = 0;
+        return;
+      }
+      if (this.floatPasses++ > 4) return;
+      this.floatStyle.textContent = css;
+      repaginate(view);
+    });
   }
 
   /** Create the ProseMirror view inside `mount`. `host` is the element whose class toggles during measurement. */

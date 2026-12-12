@@ -14,6 +14,8 @@ import { prstTxWarpXml, w14Fx, type WordArtFx } from '@suitenova/wordart-core';
 import { CT_CHARTEX, CT_CHARTEX_COLORS, CT_CHARTEX_STYLE, NS_CX, REL_CHARTEX, chartParts, mainChartPath, renameBundle, rewriteRawChart, writeGridWorkbook, type ChartGrid, type ChartSpec } from '@suitenova/chart-core';
 import { DIAGRAM_URI, PART_TYPES, parseDataModel, setDrawingRelId, writeDataModel, type SmartArtParts } from '@suitenova/smartart-core';
 import { officeTheme, paletteOf, refToWord, resolveRef, writeThemeXml, type ColorRef, type DocTheme } from '@suitenova/theme-core';
+import { anchorXml, keptAnchor } from './anchor';
+import { shapeStyleXml, type ShapeStyle } from './shape-style';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
 import { commentsExtendedXml, commentsXml, customXmlParts, footnotesXml, settingsXml, watermarkParagraph, type NoteOut } from './writer-parts';
 
@@ -321,6 +323,8 @@ function imageXml(node: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, props: s
     `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
     `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${picElement(node, id, media.name, media.rid, undefined, media.svgRid)}</a:graphicData></a:graphic>`;
   const extent = `<wp:extent cx="${w}" cy="${h}"/>`;
+  const kept = keptAnchor(at);
+  if (kept) return `<w:r>${props}<w:drawing>${anchorXml(kept, extent, graphic)}</w:drawing></w:r>`;
   const wrap = at.wrap as 'left' | 'right' | 'top' | 'front' | 'behind' | null;
   if (wrap === 'front' || wrap === 'behind') {
     const x = Math.round((at.x ?? 0) * EMU_PER_PX);
@@ -395,8 +399,13 @@ function wspXml(node: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, child?: { 
   const h = Math.round(a.height * EMU_PER_PX);
   const prst = presetOf(a.kind);
   const isText = resolveKind(a.kind) === 'textbox';
-  const fill = a.fillNone || (isText && a.fill === '#ffffff') ? '<a:noFill/>' : `<a:solidFill><a:srgbClr val="${hex(a.fill)}"/></a:solidFill>`;
-  const line = isText && a.stroke === '#000000' && a.strokeWidth === 0 ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${Math.round(a.strokeWidth * 9525)}"><a:solidFill><a:srgbClr val="${hex(a.stroke)}"/></a:solidFill></a:ln>`;
+  const ws = (a.wstyle ?? null) as ShapeStyle | null;
+  const themed = { fill: !!ws?.base.fill && a.fill === ws.base.fill, stroke: !!ws?.base.stroke && a.stroke === ws.base.stroke, width: ws?.base.strokeWidth != null && a.strokeWidth === ws.base.strokeWidth };
+  let fill = a.fillNone || (isText && a.fill === '#ffffff') ? '<a:noFill/>' : `<a:solidFill><a:srgbClr val="${hex(a.fill)}"/></a:solidFill>`;
+  let line = isText && a.stroke === '#000000' && a.strokeWidth === 0 ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${Math.round(a.strokeWidth * 9525)}"><a:solidFill><a:srgbClr val="${hex(a.stroke)}"/></a:solidFill></a:ln>`;
+  // what still comes from the theme style is left to it
+  if (themed.fill && !a.fillNone) fill = '';
+  if (themed.stroke && themed.width) line = '';
   let content = '';
   const wa = a.wordart as { fx: WordArtFx; warp: { prst: string; adj?: Record<string, number> } | null } | null;
   const prevTail = ctx.fxTail;
@@ -410,7 +419,7 @@ function wspXml(node: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, child?: { 
   const nv = child ? `<wps:cNvPr id="${ctx.docPrId++}" name="${isText ? 'Cuadro de texto' : 'Forma'}" descr="${esc(a.alt ?? '')}"/>` : '';
   return (
     `<wps:wsp>${nv}<wps:cNvSpPr${isText ? ' txBox="1"' : ''}/><wps:spPr><a:xfrm${rot}>${off}<a:ext cx="${w}" cy="${h}"/></a:xfrm>` +
-    `${Array.isArray(a.cust) && a.cust.length ? custGeomXml(a.cust) : `<a:prstGeom prst="${prst}">${avLstXml(a.adj)}</a:prstGeom>`}${fill}${line}</wps:spPr>${content ? `<wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx>` : ''}<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t" anchorCtr="0">${wa?.warp ? prstTxWarpXml(wa.warp.prst, wa.warp.adj) : ''}<a:noAutofit/></wps:bodyPr></wps:wsp>`
+    `${Array.isArray(a.cust) && a.cust.length ? custGeomXml(a.cust) : `<a:prstGeom prst="${prst}">${avLstXml(a.adj)}</a:prstGeom>`}${fill}${line}</wps:spPr>${ws ? shapeStyleXml(ws) : ''}${content ? `<wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx>` : ''}<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t" anchorCtr="0">${wa?.warp ? prstTxWarpXml(wa.warp.prst, wa.warp.adj) : ''}<a:noAutofit/></wps:bodyPr></wps:wsp>`
   );
 }
 
@@ -446,7 +455,10 @@ function floatingXml(node: PMNode, ctx: Ctx, graphicUri: string, inner: string, 
   const sp = `<a:graphic><a:graphicData uri="${graphicUri}">${inner}</a:graphicData></a:graphic>`;
   const docPr = `<wp:docPr id="${id}" name="${label} ${id}" descr="${esc(a.alt ?? '')}"/>`;
   let drawing: string;
-  if (a.wrap === 'inline') {
+  const kept = keptAnchor(a);
+  if (kept) {
+    drawing = anchorXml(kept, `<wp:extent cx="${w}" cy="${h}"/>`, `${docPr}<wp:cNvGraphicFramePr/>${sp}`);
+  } else if (a.wrap === 'inline') {
     drawing = `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${w}" cy="${h}"/>${docPr}<wp:cNvGraphicFramePr/>${sp}</wp:inline>`;
   } else {
     const behind = a.wrap === 'behind';

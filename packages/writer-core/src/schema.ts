@@ -1,4 +1,5 @@
 import type { ColorRef } from '@suitenova/theme-core';
+import { keptAnchor } from './docx/anchor';
 import { fontStack, LINE_HEIGHT_CSS, singleLine } from './line-metrics';
 import { Schema, type DOMOutputSpec, type MarkSpec, type Node as PMNode, type NodeSpec } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
@@ -227,6 +228,8 @@ export function imageDOM(a: Record<string, any>): DOMOutputSpec {
   if (a.flipV) data['data-flipv'] = '1';
   if (bd) data['data-border'] = JSON.stringify(bd);
   if (a.wrap) data['data-wrap'] = a.wrap;
+  const anchored = keptAnchor(a);
+  if (anchored) data['data-anchor'] = anchored.key;
   if (a.orig) data['data-orig'] = a.orig;
   if (a.edits) data['data-edits'] = JSON.stringify(a.edits);
   if (a.ocr) data['data-ocr'] = JSON.stringify(a.ocr);
@@ -345,6 +348,8 @@ const nodes: Record<string, NodeSpec> = {
        * (`front`) or behind (`behind`) the text at `x`/`y` px from the paragraph's corner (from the group's corner inside a group).
        */
       wrap: { default: null },
+      /** The anchor as Word wrote it (see docx/anchor): kept while the wrapping does not change. */
+      anchor: { default: null },
       x: { default: 0 },
       y: { default: 0 },
       /**
@@ -496,6 +501,11 @@ const nodes: Record<string, NodeSpec> = {
       fillNone: { default: false },
       /** inline | left | right | front | behind | topBottom */
       wrap: { default: 'inline' },
+      /** The anchor as Word wrote it (see docx/anchor): kept while the wrapping does not change. */
+      /** Theme style of a Word shape (see docx/shape-style) and the text colour it gives. */
+      wstyle: { default: null },
+      textColor: { default: null },
+      anchor: { default: null },
       /** Offset (px) from the paragraph's top-left for front/behind shapes. */
       x: { default: 0 },
       y: { default: 0 },
@@ -531,6 +541,8 @@ const nodes: Record<string, NodeSpec> = {
       rotation: { default: 0 },
       /** inline | left | right | front | behind | topBottom (like a shape) */
       wrap: { default: 'front' },
+      /** The anchor as Word wrote it (see docx/anchor): kept while the wrapping does not change. */
+      anchor: { default: null },
       x: { default: 0 },
       y: { default: 0 },
       alt: { default: '' },
@@ -563,6 +575,8 @@ const nodes: Record<string, NodeSpec> = {
       height: { default: 260 },
       /** inline | left | right | front | behind | topBottom */
       wrap: { default: 'inline' },
+      /** The anchor as Word wrote it (see docx/anchor): kept while the wrapping does not change. */
+      anchor: { default: null },
       x: { default: 0 },
       y: { default: 0 },
       alt: { default: '' },
@@ -595,6 +609,8 @@ const nodes: Record<string, NodeSpec> = {
       height: { default: 288 },
       /** inline | left | right | front | behind | topBottom */
       wrap: { default: 'inline' },
+      /** The anchor as Word wrote it (see docx/anchor): kept while the wrapping does not change. */
+      anchor: { default: null },
       x: { default: 0 },
       y: { default: 0 },
       alt: { default: '' },

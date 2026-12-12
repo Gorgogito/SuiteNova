@@ -1,6 +1,7 @@
 import { adjustHandles, customShapeSvg, dragAdjust, isLineKind, resolveKind, shapeSvg } from '@suitenova/shapes-core';
-import { parseMath, scaleGroupContent, toMathML, toTex } from '@suitenova/writer-core';
+import { keptAnchor, parseMath, scaleGroupContent, toMathML, toTex } from '@suitenova/writer-core';
 import type { Command } from 'prosemirror-state';
+import { freezeAnchor } from './float-layout';
 import { MathEditing } from '../math/core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, TextSelection, type Transaction } from 'prosemirror-state';
@@ -173,6 +174,7 @@ export function shapeCss(a: Record<string, any>): string {
   else if (a.wrap === 'right') css.push('float:right', 'margin:0 0 6px 10px');
   else if (a.wrap === 'front' || a.wrap === 'behind') css.push('position:absolute', `left:${a.x}px`, `top:${a.y}px`, `z-index:${a.wrap === 'behind' ? 0 : 3}`);
   else if (a.wrap === 'topBottom') css.push('display:block', 'margin:6px auto');
+  if (a.textColor) css.push(`color:${a.textColor}`);
   if (a.rotation) css.push(`transform:rotate(${a.rotation}deg)`);
   return css.join(';');
 }
@@ -231,6 +233,9 @@ export class ShapeView implements NodeView {
     this.dom.className = `nw-shape nw-shape-${a.kind}`;
     this.dom.dataset.kind = a.kind;
     this.dom.dataset.wrap = a.wrap;
+    const anchored = keptAnchor(a as never);
+    if (anchored) this.dom.dataset.anchor = anchored.key;
+    else delete this.dom.dataset.anchor;
     this.dom.setAttribute('style', shapeCss(a));
     // the drawing comes from the common shape catalog, in pixels (the view box is the size of the shape)
     this.svg.setAttribute('viewBox', `0 0 ${a.width} ${a.height}`);
@@ -429,6 +434,7 @@ export class ShapeView implements NodeView {
       const pos = this.getPos();
       if (pos === undefined) return;
       const start = { x: e.clientX, y: e.clientY, w: this.node.attrs.width, h: this.node.attrs.height, px: this.node.attrs.x, py: this.node.attrs.y };
+      const frozen = freezeAnchor(this.node.attrs);
       const scale = this.dom.offsetWidth ? this.dom.getBoundingClientRect().width / this.dom.offsetWidth : 1;
       const move = (ev: PointerEvent) => {
         const dx = (ev.clientX - start.x) / scale;
@@ -443,7 +449,7 @@ export class ShapeView implements NodeView {
           if (mode.includes('e')) patch.width = Math.max(16, Math.round(start.w + dx));
           if (mode.includes('s')) patch.height = Math.max(16, Math.round(start.h + dy));
         }
-        this.view.dispatch(keepNodeSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, ...patch }), p).setMeta('nw-no-track', true));
+        this.view.dispatch(keepNodeSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, ...frozen, ...patch }), p).setMeta('nw-no-track', true));
       };
       const up = () => {
         window.removeEventListener('pointermove', move);
@@ -459,6 +465,7 @@ export class ShapeView implements NodeView {
     if (node.type !== this.node.type) return false;
     this.node = node;
     this.apply();
+    if (this.selected) this.setSelected(true);
     return true;
   }
   selectNode() {
@@ -528,6 +535,9 @@ export class GroupView implements NodeView {
     const a = this.node.attrs;
     this.dom.className = `nw-shape nw-shape-group${this.selected ? ' is-selected' : ''}`;
     this.dom.dataset.wrap = a.wrap;
+    const anchored = keptAnchor(a as never);
+    if (anchored) this.dom.dataset.anchor = anchored.key;
+    else delete this.dom.dataset.anchor;
     this.dom.setAttribute('style', shapeCss(a));
     this.dom.title = a.alt || '';
   }
@@ -572,6 +582,7 @@ export class GroupView implements NodeView {
       const pos = this.getPos();
       if (pos === undefined) return;
       const startNode = this.node;
+      const frozen = freezeAnchor(startNode.attrs);
       const start = { x: e.clientX, y: e.clientY, w: startNode.attrs.width as number, h: startNode.attrs.height as number, px: startNode.attrs.x as number, py: startNode.attrs.y as number };
       const scale = this.dom.offsetWidth ? this.dom.getBoundingClientRect().width / this.dom.offsetWidth : 1;
       const move = (ev: PointerEvent) => {
@@ -580,7 +591,7 @@ export class GroupView implements NodeView {
         const dx = (ev.clientX - start.x) / scale;
         const dy = (ev.clientY - start.y) / scale;
         if (mode === 'move') {
-          this.view.dispatch(keepNodeSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, x: Math.round(start.px + dx), y: Math.round(start.py + dy) }), p).setMeta('nw-no-track', true));
+          this.view.dispatch(keepNodeSelected(this.view.state.tr.setNodeMarkup(p, undefined, { ...this.node.attrs, ...frozen, x: Math.round(start.px + dx), y: Math.round(start.py + dy) }), p).setMeta('nw-no-track', true));
           return;
         }
         const w = mode.includes('e') ? Math.max(16, Math.round(start.w + dx)) : start.w;
@@ -626,6 +637,7 @@ export class GroupView implements NodeView {
     if (node.type !== this.node.type) return false;
     this.node = node;
     this.apply();
+    if (this.selected) this.setSelected(true);
     return true;
   }
   selectNode() {
