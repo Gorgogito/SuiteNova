@@ -605,7 +605,7 @@ async function loadSheetParts(
 }
 
 /** Charts anchored in the sheet's drawing; other drawing objects are reported as unsupported. */
-async function loadDrawing(wb: Workbook, sheet: Sheet, drawingRef: XNode, sheetPart: string, read: Reader, zip: JSZip, warnings: string[], theme: string[], chartNames: Map<string, string> = new Map()): Promise<void> {
+export async function loadDrawing(wb: Workbook, sheet: Sheet, drawingRef: XNode, sheetPart: string, read: Reader, zip: JSZip, warnings: string[], theme: string[], chartNames: Map<string, string> = new Map()): Promise<void> {
   const rels = await relsOf(read, sheetPart);
   const drawingPath = rels.get(attr(drawingRef, 'id') ?? '');
   if (!drawingPath) return;

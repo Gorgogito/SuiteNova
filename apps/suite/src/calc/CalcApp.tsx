@@ -187,10 +187,11 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
           doc.load(wb, file.name.replace(/\.[^.]+$/, '') + '.xlsx', null);
           return;
         }
-        const { workbook, warnings, kind } = await readWorkbook(file.data);
+        const { workbook, warnings, kind, vba } = await readWorkbook(file.data);
         const asXlsx = kind === 'xlsx' && !/\.(xlsm|xltx|xltm)$/.test(lower);
         // other formats are saved as .xlsx, in a new file: the original is never overwritten
         doc.load(workbook, asXlsx ? file.name : file.name.replace(/\.[^.]+$/, '') + '.xlsx', asXlsx ? file.path : null);
+        doc.vbaProject = vba ?? null;
         if (asXlsx) addRecent({ path: file.path, name: file.name, app: 'calc' });
         if (warnings.length) window.alert(t('El archivo se abrió, pero:') + '\n\n' + [...new Set(warnings)].slice(0, 12).join('\n'));
       } catch (e) {
@@ -276,8 +277,14 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
       exportAs: async (kind) => {
         doc.commitIfEditing();
         const io = await import('@suitenova/xlsx-io');
-        const out = kind === 'ods' ? { bytes: await io.writeOds(doc.wb), warnings: [] as string[] } : io.writeXls(doc.wb);
-        const filters = kind === 'ods' ? [{ name: 'Hoja de cálculo de OpenDocument', extensions: ['ods'] }] : [{ name: 'Libro de Excel 97-2003', extensions: ['xls'] }];
+        if (kind === 'xlsm') {
+          if (!doc.vbaProject) return;
+          const base = (doc.fileName ?? 'Libro1').replace(/\.[^.\\/]+$/, '');
+          await saveBytes(`${base}.xlsm`, await io.writeXlsm(doc.wb, doc.vbaProject), [{ name: 'Libro de Excel habilitado para macros', extensions: ['xlsm'] }]);
+          return;
+        }
+        const out = kind === 'ods' ? { bytes: await io.writeOds(doc.wb), warnings: [] as string[] } : kind === 'xlsb' ? await io.writeXlsb(doc.wb) : io.writeXls(doc.wb);
+        const filters = kind === 'ods' ? [{ name: 'Hoja de cálculo de OpenDocument', extensions: ['ods'] }] : kind === 'xlsb' ? [{ name: 'Libro binario de Excel', extensions: ['xlsb'] }] : [{ name: 'Libro de Excel 97-2003', extensions: ['xls'] }];
         const base = (doc.fileName ?? 'Libro1').replace(/\.[^.\\/]+$/, '');
         const saved = await saveBytes(`${base}.${kind}`, out.bytes, filters);
         if (saved && out.warnings.length) window.alert(out.warnings.join('\n'));
@@ -419,6 +426,8 @@ export function CalcApp({ module }: { module: ModuleInfo }) {
       { kind: 'command', command: 'calc.exportCsv' },
       { kind: 'command', command: 'calc.exportOds' },
       { kind: 'command', command: 'calc.exportXls' },
+      { kind: 'command', command: 'calc.exportXlsb' },
+      { kind: 'command', command: 'calc.exportXlsm' },
       { kind: 'separator' },
       ...pages,
       { kind: 'command', command: 'calc.about' },

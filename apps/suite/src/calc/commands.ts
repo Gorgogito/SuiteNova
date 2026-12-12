@@ -106,7 +106,7 @@ export interface CalcUI {
   save(saveAs: boolean): Promise<void>;
   exportCsv(): Promise<void>;
   /** Saves a copy in another spreadsheet format (the book stays as it is). */
-  exportAs(kind: 'ods' | 'xls'): Promise<void>;
+  exportAs(kind: 'ods' | 'xls' | 'xlsb' | 'xlsm'): Promise<void>;
   close(): void;
   /** Hand an address (already checked) to the system. */
   openUrl(url: string): void;
@@ -195,6 +195,8 @@ export function calcCommands(ui: CalcUI): CommandDef[] {
   add({ id: 'calc.exportCsv', label: 'Exportar hoja a CSV…', icon: 'exportFile', description: 'Guarda la hoja activa como texto separado por comas.', run: () => void ui.exportCsv() });
   add({ id: 'calc.exportOds', label: 'Exportar como hoja de cálculo de OpenDocument (.ods)…', icon: 'exportFile', description: 'Guarda una copia del libro para LibreOffice y otros programas (.ods).', run: () => void ui.exportAs('ods') });
   add({ id: 'calc.exportXls', label: 'Exportar como libro de Excel 97-2003 (.xls)…', icon: 'exportFile', description: 'Guarda una copia del libro para versiones antiguas de Excel (.xls).', run: () => void ui.exportAs('xls') });
+  add({ id: 'calc.exportXlsb', label: 'Exportar como libro binario de Excel (.xlsb)…', icon: 'exportFile', description: 'Guarda una copia del libro en el formato binario de Excel (.xlsb).', run: () => void ui.exportAs('xlsb') });
+  add({ id: 'calc.exportXlsm', label: 'Exportar como libro con macros (.xlsm)…', icon: 'exportFile', description: 'Guarda una copia con las macros de VBA del archivo que se abrió (Nova no las ejecuta).', enabled: () => d.vbaProject !== null, run: () => void ui.exportAs('xlsm') });
   add({ id: 'calc.close', label: 'Cerrar', icon: 'close', run: () => ui.close() });
   add({ id: 'calc.spell', label: 'Ortografía', icon: 'spell', shortcut: 'F7', description: 'Revisa la ortografía de las celdas con texto, de la selección o de la hoja.', run: () => ui.openDialog('spell') });
   add({ id: 'calc.spell.options', label: 'Opciones de revisión…', icon: 'check', description: 'Qué se omite al revisar la ortografía (MAYÚSCULAS, números, direcciones).', run: () => ui.openDialog('reviewOptions') });

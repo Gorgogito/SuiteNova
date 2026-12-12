@@ -3,6 +3,8 @@ export { readWorkbook, sniffWorkbook, type WorkbookKind } from './open';
 export { readOds } from './ods';
 export { writeOds } from './ods-writer';
 export { writeXls } from './xls-writer';
+export { writeXlsb } from './xlsb-writer';
+export { writeXlsm } from './open';
 export { readXlsb } from './xlsb';
 export { readXls } from './xls';
 export { toFileFormula } from './fileformula';

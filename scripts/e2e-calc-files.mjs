@@ -113,13 +113,13 @@ for (const ext of ['xls', 'xlsb', 'ods', 'xlsm']) {
 }
 
 // what Nova writes in the other formats is read back by Nova itself
-for (const kind of ['ods', 'xls']) {
+for (const kind of ['ods', 'xls', 'xlsb']) {
   await check(`saves a copy as .${kind} and reads it back`, async () => {
     await open('fmt/base.xlsx');
     const back = await page.evaluate(async (k) => {
       const io = await window.__novaCalc.io();
       const wb = window.__novaCalc.doc.wb;
-      const out = k === 'ods' ? { bytes: await io.writeOds(wb) } : io.writeXls(wb);
+      const out = k === 'ods' ? { bytes: await io.writeOds(wb) } : k === 'xlsb' ? await io.writeXlsb(wb) : io.writeXls(wb);
       const r = await io.readWorkbook(out.bytes);
       return { kind: r.kind, b4: r.workbook.getInputText(r.workbook.sheets[0].id, 3, 1), sheets: r.workbook.sheets.length };
     }, kind);

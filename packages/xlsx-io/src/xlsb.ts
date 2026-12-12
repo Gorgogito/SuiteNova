@@ -5,6 +5,8 @@ import type { Border, Style } from '@suitenova/calc-engine';
 import { borderOf, brtColor, hAlignOf, textColor, vAlignOf } from './binstyle';
 import { DEFAULT_THEME } from './colors';
 import { builtinFormat, decodeRk, ERROR_CODES, Sink } from './sink';
+import { loadDrawing } from './reader';
+import { parser } from './xml';
 
 interface Rec {
   type: number;
@@ -149,6 +151,7 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const ctxOf = (row: number, col: number): PtgContext => ({ sheetNames: sink.names, xti, names: nameRecs.map((n) => n.name), wide: true, base: { row, col } });
   let formulas = 0;
   let lostFormulas = 0;
+  const drawWarnings: string[] = [];
   for (const info of sheetsInfo) sink.addSheet(info.name);
   for (const n of nameRecs) {
     if (n.hidden || n.builtin || n.name.startsWith('_xlfn.')) continue;
@@ -161,6 +164,7 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     const sb = await bin(info.path);
     if (!sb) continue;
     let row = 0;
+    let drawingRid = '';
     const fcells: { row: number; col: number; rgce: Uint8Array }[] = [];
     const shared: { r1: number; r2: number; c1: number; c2: number; rgce: Uint8Array }[] = [];
     for (const r of records(sb)) {
@@ -217,9 +221,23 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
           shared.push({ r1: d.getUint32(0, true), r2: d.getUint32(4, true), c1: d.getUint32(8, true), c2: d.getUint32(12, true), rgce: new Uint8Array(d.buffer, d.byteOffset + 20, cce) });
           break;
         }
+        case 550: // the drawing of the sheet (charts, pictures, shapes)
+          drawingRid = wide(d, 0)[0];
+          break;
         case 176: // merged cells
           sink.merge(si, d.getUint32(0, true), d.getUint32(8, true), d.getUint32(4, true), d.getUint32(12, true));
           break;
+      }
+    }
+    if (drawingRid) {
+      const read = async (path: string) => {
+        const f = zip.file(path);
+        return f ? parser.parse(await f.async('string')) : undefined;
+      };
+      try {
+        await loadDrawing(sink.wb, sink.wb.sheets[si]!, { '@_id': drawingRid }, info.path, read, zip, drawWarnings, DEFAULT_THEME);
+      } catch (e) {
+        drawWarnings.push(`Los objetos de la hoja "${info.name}" no se pudieron importar: ${(e as Error).message}`);
       }
     }
     for (const f of fcells) {
@@ -237,7 +255,7 @@ export async function readXlsb(data: Uint8Array | ArrayBuffer): Promise<ReadResu
       else lostFormulas++;
     }
   }
-  const warnings = ['Los estilos (colores, bordes, fuentes), gráficos y objetos de un archivo .xlsb no se importan.'];
+  const warnings = ['El formato condicional y las validaciones de un archivo .xlsb no se importan.', ...drawWarnings];
   if (lostFormulas) warnings.push(`${lostFormulas} fórmula(s) de un archivo .xlsb (matrices, nombres de otros libros u otras construcciones) se abren como su último valor.`);
   return { workbook: sink.wb, warnings };
 }

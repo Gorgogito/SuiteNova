@@ -336,7 +336,7 @@ export async function readXls(data: Uint8Array | ArrayBuffer): Promise<ReadResul
     }
     lostFormulas += lost;
   });
-  const warnings = ['Los estilos (colores, bordes, fuentes), gráficos y objetos de un archivo .xls no se importan.'];
+  const warnings = ['Los gráficos, imágenes, formato condicional y validaciones de un archivo .xls no se importan.'];
   if (lostFormulas) warnings.push(`${lostFormulas} fórmula(s) de un archivo .xls (con nombres definidos, matrices u otros libros) se abren como su último valor.`);
   return { workbook: sink.wb, warnings };
 }

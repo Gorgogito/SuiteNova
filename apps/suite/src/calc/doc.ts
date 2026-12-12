@@ -231,6 +231,8 @@ export class CalcDoc {
   edit: EditState | null = null;
   fileName: string | null = null;
   filePath: string | null = null;
+  /** The macro project (vbaProject.bin) of the .xlsm that was opened: kept as it is, never run. */
+  vbaProject: Uint8Array | null = null;
   dirty = false;
   locale: FormulaLocale = 'es';
   showFormulas = false;
@@ -471,6 +473,7 @@ export class CalcDoc {
     this.clip = null;
     this.fileName = name;
     this.filePath = path;
+    this.vbaProject = null;
     this.dirty = false;
     this.layoutVersion++;
     this.imageOcr.resetBaseline();
