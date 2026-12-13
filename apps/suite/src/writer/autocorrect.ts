@@ -175,7 +175,13 @@ export function autoListRules(getOptions: () => AutoCorrectOptions): ReturnType<
   type Inner = { match: RegExp; handler: (s: EditorState, m: RegExpMatchArray, a: number, b: number) => Transaction | null };
   const gate = (rule: InputRule) => {
     const r = rule as unknown as Inner;
-    return new InputRule(r.match, (state, match, start, end) => (getOptions().autoLists ? r.handler(state, match, start, end) : null));
+    return new InputRule(r.match, (state, match, start, end) => {
+      const tr = getOptions().autoLists ? r.handler(state, match, start, end) : null;
+      // the items of a list are not spaced apart, as with Word's list paragraphs
+      const $at = tr?.selection.$from;
+      if (tr && $at?.parent.type.name === 'paragraph') tr.setNodeMarkup($at.before(), undefined, { ...$at.parent.attrs, contextual: true });
+      return tr;
+    });
   };
   const ord = nodeTypes.ordered_list!;
   const letter = (re: RegExp, format: string) => gate(wrappingInputRule(re, ord, () => ({ start: 1, format })));

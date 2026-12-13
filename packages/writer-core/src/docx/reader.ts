@@ -13,6 +13,7 @@ import { emuToPx, type FxColor, type FxFill, type WordArtFx } from '@suitenova/w
 import { drawingRelId, parseDataModel, type SmartArtParts } from '@suitenova/smartart-core';
 import { readChartPart } from '@suitenova/chart-core';
 import { parseAnchor, type Anchor } from './anchor';
+import { newListId, plainLevel, type ListDef, type ListLevel } from '../lists';
 import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape-style';
 import { fromWordDate, parseFieldInstr } from './shared';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
@@ -321,8 +322,11 @@ interface Shared {
   baseRP: RP;
   basePP: PP;
   fonts: Fonts;
-  numbering: Map<number, { abstract: number; start: Map<number, number> }>;
-  abstracts: Map<number, Map<number, { fmt: ListFormat | 'bullet'; start: number }>>;
+  numbering: Map<number, NumDef>;
+  abstracts: Map<number, AbstractDef>;
+  /** The list definition of each numbering, and the levels already restarted. */
+  listDefs: Map<string, ListDef>;
+  restarted: Set<string>;
   media: Map<string, string>; // zip path → data URI
   /** The originals and edits of the pictures Nova edited, by the zip path of the media that shows them. */
   pictures: Map<string, { orig: string; edits: unknown }>;
@@ -402,11 +406,23 @@ const builtinOf = (sh: Shared, id: string | undefined): string | null => {
 // ---------- converter ----------
 
 interface ListItem {
-  numId: number;
   level: number;
   kind: ListFormat | 'bullet';
   ordinal: number;
   para: PMNode;
+  def: ListDef;
+  restart: number | null;
+}
+interface NumDef {
+  abstract: number;
+  start: Map<number, number>;
+  levels: Map<number, ListLevel>;
+}
+interface AbstractDef {
+  levels: Map<number, ListLevel>;
+  styleLink?: string;
+  numStyleLink?: string;
+  type?: ListDef['type'];
 }
 interface FieldState {
   instr: string;
@@ -517,8 +533,7 @@ class Converter {
             const r = this.paragraph(k);
             for (const piece of r.pieces) {
               if (r.list && piece.type.name === 'paragraph') {
-                const d = this.listInfo(r.list.numId, r.list.ilvl);
-                pending.push({ numId: r.list.numId, level: r.list.ilvl, kind: d.fmt, ordinal: this.nextOrdinal(r.list.numId, r.list.ilvl), para: piece });
+                pending.push(this.listItem(r.list.numId, r.list.ilvl, piece));
               } else if (!(r.list && piece.type.name === 'page_break')) {
                 flush();
                 out.push(piece);
@@ -608,23 +623,48 @@ class Converter {
     return inner;
   }
 
-  private listInfo(numId: number, ilvl: number) {
-    const n = this.sh.numbering.get(numId);
-    const abs = n ? this.sh.abstracts.get(n.abstract) : undefined;
-    const lvl = abs?.get(ilvl);
-    return { fmt: lvl?.fmt ?? ('bullet' as const), start: n?.start.get(ilvl) ?? lvl?.start ?? 1 };
+  /** The definition a numbering follows: the one of its abstract list (through its list style), with its own levels on top. */
+  private listDef(numId: number): ListDef {
+    const num = this.sh.numbering.get(numId);
+    let abstract = num ? this.sh.abstracts.get(num.abstract) : undefined;
+    let id = num?.abstract ?? -1;
+    if (abstract?.numStyleLink) {
+      const linked = [...this.sh.abstracts].find(([, a]) => a.styleLink === abstract!.numStyleLink);
+      if (linked) [id, abstract] = linked;
+    }
+    const key = num?.levels.size ? `${id}-${numId}` : String(id);
+    let def = this.sh.listDefs.get(key);
+    if (!def) {
+      const levels = Array.from({ length: 9 }, (_, i) => {
+        const level = num?.levels.get(i) ?? abstract?.levels.get(i) ?? plainLevel(true, 'decimal', i);
+        if (!level.style) return level;
+        const style = builtinOf(this.sh, level.style) ?? customStyle(this.sh, level.style)?.id;
+        return { ...level, style };
+      });
+      def = { id: newListId(), levels, ...(abstract?.type ? { type: abstract.type } : {}), ...(abstract?.styleLink ? { styleLink: this.sh.styles.get(abstract.styleLink)?.name ?? abstract.styleLink } : {}) };
+      this.sh.listDefs.set(key, def);
+    }
+    return def;
   }
 
-  private nextOrdinal(numId: number, ilvl: number): number {
+  private listItem(numId: number, ilvl: number, para: PMNode): ListItem {
+    const def = this.listDef(numId);
+    const level = def.levels[ilvl]!;
+    // a numbering with its own start begins again the first time it is used
+    const own = this.sh.numbering.get(numId)?.start.get(ilvl);
+    const seen = `${numId}:${ilvl}`;
+    const restart = own !== undefined && !this.sh.restarted.has(seen) ? own : null;
+    this.sh.restarted.add(seen);
     const c = this.sh.counters;
-    const key = `${numId}:${ilvl}`;
     for (const k of [...c.keys()]) {
-      const [id, lv] = k.split(':').map(Number);
-      if (id === numId && lv! > ilvl) c.delete(k);
+      const [id, lv] = k.split(' ');
+      if (id === def.id && Number(lv) > ilvl) c.delete(k);
     }
-    const v = c.has(key) ? c.get(key)! + 1 : this.listInfo(numId, ilvl).start;
-    c.set(key, v);
-    return v;
+    const key = `${def.id} ${ilvl}`;
+    const ordinal = restart ?? (c.has(key) ? c.get(key)! + 1 : level.start);
+    c.set(key, ordinal);
+    const kind: ListFormat | 'bullet' = level.fmt === 'bullet' ? 'bullet' : listFormat(level.fmt);
+    return { level: ilvl, kind, ordinal, para, def, restart };
   }
 
   // -- paragraphs --
@@ -640,7 +680,14 @@ class Converter {
     if (own) builtin = own.id;
     const chain = resolveChain(sh, styleId);
     const pp = builtin ? direct : merge(chain.pp, direct);
-    const list = pp.numId && pp.numId > 0 ? { numId: pp.numId, ilvl: Math.min(pp.ilvl ?? 0, 8) } : undefined;
+    // a heading gets its number from its style; a direct numbering of 0 takes it away
+    const numId = direct.numId ?? chain.pp.numId;
+    let ilvl = direct.ilvl ?? chain.pp.ilvl;
+    if (numId && ilvl === undefined) {
+      const abstract = this.sh.abstracts.get(this.sh.numbering.get(numId)?.abstract ?? -1);
+      ilvl = [...(abstract?.levels ?? [])].find(([, l]) => l.style === styleId)?.[0];
+    }
+    const list = numId && numId > 0 ? { numId, ilvl: Math.min(ilvl ?? 0, 8) } : undefined;
     // properties of the style only apply for flattening; compare with document defaults
     const base = sh.basePP;
     const attrs: Record<string, unknown> = { style: builtin && builtin !== 'Normal' ? builtin : null };
@@ -649,13 +696,17 @@ class Converter {
       attrs.indentLeft = pp.left ?? 0;
       attrs.indentRight = pp.right ?? 0;
       attrs.indentFirst = pp.first ?? 0;
+    } else if (direct.left !== undefined || direct.first !== undefined || direct.right !== undefined) {
+      // indents of its own, over the ones of the list level
+      const level = this.listDef(list.numId).levels[list.ilvl]!;
+      attrs.indentLeft = direct.left ?? level.left;
+      attrs.indentRight = direct.right ?? 0;
+      attrs.indentFirst = direct.first ?? -level.hanging;
     }
     if (pp.before !== undefined && pp.before !== base.before) attrs.spaceBefore = pp.before;
     if (pp.after !== undefined && pp.after !== base.after) attrs.spaceAfter = pp.after;
-    if (list && pp.contextual) {
-      attrs.spaceBefore = 0;
-      attrs.spaceAfter = 0;
-    }
+    // no space between paragraphs of the same style (the «list paragraph» of Word says it in its style)
+    if (direct.contextual ?? chain.pp.contextual) attrs.contextual = true;
     if (pp.line !== undefined && (pp.lineRule || pp.line !== base.line)) attrs.lineHeight = pp.line;
     if (pp.lineRule) attrs.lineRule = pp.lineRule;
     if (pp.keepNext) attrs.keepNext = true;
@@ -1468,29 +1519,31 @@ function hyperlinkOf(instr: string): string | null {
 }
 
 function buildLists(items: ListItem[]): PMNode[] {
+  // the nesting cannot skip levels; the level of Word is kept apart when it is not the depth
+  const depth: number[] = [];
   let prev = -1;
-  for (const it of items) {
-    it.level = Math.min(it.level, prev + 1);
-    prev = it.level;
-  }
+  items.forEach((it, i) => {
+    depth[i] = Math.min(it.level, prev + 1);
+    prev = depth[i]!;
+  });
   const li = (content: PMNode[]) => nodeTypes.list_item!.create(null, content);
-  const build = (i: number, level: number): { nodes: PMNode[]; next: number } => {
+  const build = (i: number, at: number): { nodes: PMNode[]; next: number } => {
     const nodes: PMNode[] = [];
-    while (i < items.length && items[i]!.level >= level) {
-      const kind = items[i]!.kind;
-      const start = items[i]!.ordinal;
+    while (i < items.length && depth[i]! >= at) {
+      const first = items[i]!;
       const lis: PMNode[] = [];
-      while (i < items.length && items[i]!.level === level && items[i]!.kind === kind) {
+      while (i < items.length && depth[i] === at && items[i]!.kind === first.kind && items[i]!.def === first.def && items[i]!.level === first.level && (items[i] === first || items[i]!.restart === null)) {
         const content = [items[i]!.para];
         i++;
-        if (i < items.length && items[i]!.level > level) {
-          const r = build(i, level + 1);
+        if (i < items.length && depth[i]! > at) {
+          const r = build(i, at + 1);
           content.push(...r.nodes);
           i = r.next;
         }
         lis.push(li(content));
       }
-      nodes.push(kind === 'bullet' ? nodeTypes.bullet_list!.create(null, lis) : nodeTypes.ordered_list!.create({ format: kind, start }, lis));
+      const attrs = { def: first.def, restart: first.restart, level: first.level !== at ? first.level : null };
+      nodes.push(first.kind === 'bullet' ? nodeTypes.bullet_list!.create(attrs, lis) : nodeTypes.ordered_list!.create({ ...attrs, format: first.kind, start: first.ordinal }, lis));
     }
     return { nodes, next: i };
   };
@@ -1520,33 +1573,80 @@ async function text(zip: JSZip, path: string): Promise<string | null> {
   return f ? f.async('string') : null;
 }
 
-function parseNumbering(xml: string | null): Pick<Shared, 'numbering' | 'abstracts'> {
+function listFormat(f: string): ListFormat {
+  return f === 'lowerLetter' || f === 'upperLetter' || f === 'lowerRoman' || f === 'upperRoman' ? f : 'decimal';
+}
+
+function parseLevel(l: XNode, fonts: Fonts, pictures: Map<number, string>): ListLevel {
+  const val = (tag: string): string | undefined => attrOf(findKid(l, tag) ?? {}, 'val');
+  const ilvl = num(attrOf(l, 'ilvl')) ?? 0;
+  const pp = parsePPr(findKid(l, 'pPr'));
+  const rp = parseRPr(findKid(l, 'rPr'), fonts);
+  // a custom format may come inside an AlternateContent, with the plain one as fallback
+  const alt = findKid(findKid(l, 'AlternateContent'), 'Fallback');
+  const fmt = val('numFmt') ?? attrOf(findKid(alt, 'numFmt') ?? {}, 'val') ?? 'decimal';
+  const level: ListLevel = {
+    fmt,
+    text: val('lvlText') ?? '',
+    start: num(val('start')) ?? 1,
+    left: pp.left ?? 36 * (ilvl + 1),
+    hanging: pp.first !== undefined ? -pp.first : 18,
+  };
+  const suffix = val('suff');
+  if (suffix === 'space' || suffix === 'nothing') level.suffix = suffix;
+  const align = val('lvlJc');
+  if (align === 'right' || align === 'end' || align === 'center') level.align = align === 'center' ? 'center' : 'right';
+  if (rp.font) level.font = rp.font;
+  if (rp.color) level.color = rp.color.startsWith('#') ? rp.color : `#${rp.color}`;
+  if (rp.b) level.bold = true;
+  if (rp.i) level.italic = true;
+  if (rp.sz) level.size = rp.sz;
+  const picture = pictures.get(num(val('lvlPicBulletId')) ?? -1);
+  if (picture) level.picture = picture;
+  const restart = num(val('lvlRestart'));
+  if (restart !== undefined) level.restart = restart;
+  if (findKid(l, 'isLgl')) level.legal = true;
+  const style = val('pStyle');
+  if (style) level.style = style;
+  return level;
+}
+
+function parseNumbering(xml: string | null, fonts: Fonts, images: Map<string, string>): Pick<Shared, 'numbering' | 'abstracts'> {
   const numbering: Shared['numbering'] = new Map();
   const abstracts: Shared['abstracts'] = new Map();
   if (!xml) return { numbering, abstracts };
   const root = rootOf(parseXml(xml), 'numbering');
+  const pictures = new Map<number, string>();
+  for (const b of findKids(root, 'numPicBullet')) {
+    const data = findDeep(b, 'imagedata') ?? findDeep(b, 'blip');
+    const src = images.get((data && (attrOf(data, 'id') ?? attrOf(data, 'embed'))) || '');
+    if (src) pictures.set(num(attrOf(b, 'numPicBulletId')) ?? 0, src);
+  }
+  const levelsOf = (n: XNode): Map<number, ListLevel> => new Map(findKids(n, 'lvl').map((l) => [num(attrOf(l, 'ilvl')) ?? 0, parseLevel(l, fonts, pictures)]));
   for (const a of findKids(root, 'abstractNum')) {
     const id = num(attrOf(a, 'abstractNumId'));
     if (id === undefined) continue;
-    const lv = new Map<number, { fmt: ListFormat | 'bullet'; start: number }>();
-    for (const l of findKids(a, 'lvl')) {
-      const il = num(attrOf(l, 'ilvl')) ?? 0;
-      const f = attrOf(findKid(l, 'numFmt') ?? {}, 'val') ?? 'decimal';
-      const fmt: ListFormat | 'bullet' = f === 'bullet' || f === 'none' ? 'bullet' : f === 'lowerLetter' || f === 'upperLetter' || f === 'lowerRoman' || f === 'upperRoman' ? f : 'decimal';
-      lv.set(il, { fmt, start: num(attrOf(findKid(l, 'start') ?? {}, 'val')) ?? 1 });
-    }
-    abstracts.set(id, lv);
+    abstracts.set(id, {
+      levels: levelsOf(a),
+      type: attrOf(findKid(a, 'multiLevelType') ?? {}, 'val') as ListDef['type'],
+      styleLink: attrOf(findKid(a, 'styleLink') ?? {}, 'val'),
+      numStyleLink: attrOf(findKid(a, 'numStyleLink') ?? {}, 'val'),
+    });
   }
   for (const n of findKids(root, 'num')) {
     const id = num(attrOf(n, 'numId'));
     const abs = num(attrOf(findKid(n, 'abstractNumId') ?? {}, 'val'));
     if (id === undefined || abs === undefined) continue;
     const start = new Map<number, number>();
+    const levels = new Map<number, ListLevel>();
     for (const o of findKids(n, 'lvlOverride')) {
+      const ilvl = num(attrOf(o, 'ilvl')) ?? 0;
       const s = findKid(o, 'startOverride');
-      if (s) start.set(num(attrOf(o, 'ilvl')) ?? 0, num(attrOf(s, 'val')) ?? 1);
+      if (s) start.set(ilvl, num(attrOf(s, 'val')) ?? 1);
+      const own = findKid(o, 'lvl');
+      if (own) levels.set(ilvl, parseLevel(own, fonts, pictures));
     }
-    numbering.set(id, { abstract: abs, start });
+    numbering.set(id, { abstract: abs, start, levels });
   }
   return { numbering, abstracts };
 }
@@ -1763,7 +1863,6 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const normal = [...styles.values()].find((s) => s.type === 'paragraph' && s.name.toLowerCase() === 'normal');
   const baseRP = merge(docRP, normal?.rp ?? {});
   const basePP = merge(docPP, normal?.pp ?? {});
-  const { numbering, abstracts } = parseNumbering(await text(zip, 'word/numbering.xml'));
 
   const media = new Map<string, string>();
   await Promise.all(
@@ -1775,6 +1874,12 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
       }),
   );
 
+  const numberingImages = new Map<string, string>();
+  for (const [rid, rel] of parseRels(await text(zip, 'word/_rels/numbering.xml.rels'))) {
+    const src = media.get(rel.target.startsWith('word/') ? rel.target : `word/${rel.target.replace(/^\//, '')}`);
+    if (src) numberingImages.set(rid, src);
+  }
+  const { numbering, abstracts } = parseNumbering(await text(zip, 'word/numbering.xml'), fonts, numberingImages);
   const pictures = new Map<string, { orig: string; edits: unknown }>();
   {
     const xml = await customPart(zip, 'novaPictures1.xml', 'urn:suitenova:pictures:1');
@@ -1848,7 +1953,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
 
   const commentsRead = readComments(await text(zip, 'word/comments.xml'), await text(zip, 'word/commentsExtended.xml'));
   const sh: Shared = {
-    zip, styles, baseRP, basePP, fonts, numbering, abstracts, media, pictures, ocr, diagrams, charts, chartRaw, warnings, counters: new Map(), sections: 0,
+    zip, styles, baseRP, basePP, fonts, numbering, abstracts, listDefs: new Map(), restarted: new Set(), media, pictures, ocr, diagrams, charts, chartRaw, warnings, counters: new Map(), sections: 0,
     comments: commentsRead.info, footnotes: new Map(), endnotes: new Map(), noteSeq: 0, custom: new Map(),
   };
   await readNotes(zip, 'word/footnotes.xml', 'footnotes', sh, sh.footnotes);

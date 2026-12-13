@@ -268,6 +268,8 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block',
     content: 'inline*',
     attrs: {
+      /** No space to the neighbouring paragraphs of the same style (Word: contextual spacing). */
+      contextual: { default: false },
       align: { default: null },
       indentLeft: { default: 0 },
       indentRight: { default: 0 },
@@ -307,13 +309,20 @@ const nodes: Record<string, NodeSpec> = {
     ],
     toDOM: paragraphDOM,
   },
-  bullet_list: { group: 'block', content: 'list_item+', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', { class: 'nw-ul' }, 0] },
+  /** `def`: the list definition of Word (see lists); `restart`: the number it starts again at; `level`: when it is not its depth. */
+  bullet_list: {
+    group: 'block',
+    content: 'list_item+',
+    attrs: { def: { default: null }, restart: { default: null }, level: { default: null } },
+    parseDOM: [{ tag: 'ul', getAttrs: (dom) => listDomAttrs(dom as HTMLElement) }],
+    toDOM: (node) => ['ul', { class: 'nw-ul', ...listDomData(node.attrs) }, 0],
+  },
   ordered_list: {
     group: 'block',
     content: 'list_item+',
-    attrs: { format: { default: 'decimal' }, start: { default: 1 } },
-    parseDOM: [{ tag: 'ol', getAttrs: (dom) => ({ start: Number((dom as HTMLElement).getAttribute('start') ?? 1) }) }],
-    toDOM: (node) => ['ol', { class: `nw-ol nw-fmt-${node.attrs.format}`, start: String(node.attrs.start), style: `list-style-type:${LIST_CSS[node.attrs.format as ListFormat]}` }, 0],
+    attrs: { format: { default: 'decimal' }, start: { default: 1 }, def: { default: null }, restart: { default: null }, level: { default: null } },
+    parseDOM: [{ tag: 'ol', getAttrs: (dom) => ({ start: Number((dom as HTMLElement).getAttribute('start') ?? 1), ...listDomAttrs(dom as HTMLElement) }) }],
+    toDOM: (node) => ['ol', { ...listDomData(node.attrs), class: `nw-ol nw-fmt-${node.attrs.format}`, start: String(node.attrs.start), style: `list-style-type:${LIST_CSS[node.attrs.format as ListFormat]}` }, 0],
   },
   list_item: { content: 'paragraph block*', defining: true, parseDOM: [{ tag: 'li' }], toDOM: () => ['li', { class: 'nw-li' }, 0] },
   page_break: {
@@ -712,6 +721,18 @@ function paraFromDom(dom: HTMLElement, style: string | null) {
     spaceBefore: null,
     spaceAfter: null,
   };
+}
+
+/** The definition of a list travels with copy and paste. */
+function listDomData(a: Record<string, unknown>): Record<string, string> {
+  return a.def || a.restart != null || a.level != null ? { 'data-list': JSON.stringify({ def: a.def, restart: a.restart, level: a.level }) } : {};
+}
+function listDomAttrs(el: HTMLElement): Record<string, unknown> {
+  try {
+    return JSON.parse(el.dataset.list ?? '{}') as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 const LIST_CSS: Record<ListFormat, string> = { decimal: 'decimal', lowerLetter: 'lower-alpha', upperLetter: 'upper-alpha', lowerRoman: 'lower-roman', upperRoman: 'upper-roman' };

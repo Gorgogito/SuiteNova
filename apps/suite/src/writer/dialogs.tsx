@@ -11,6 +11,7 @@ import { WordArtDialog } from './dlg-wordart';
 import { SmartArtDialog } from './dlg-smartart';
 import { ChartDialog } from './dlg-chart';
 import { ObjectLayoutDialog } from './dlg-object-layout';
+import { ListDialog, type ListDialogMode } from './dlg-list';
 import { FontDialog, ParagraphDialog, SymbolDialog } from './dlg-format';
 import { AutoCorrectDialog } from './dlg-autocorrect';
 import { LineNumbersDialog, PageBordersDialog } from './dlg-page';
@@ -333,6 +334,8 @@ export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: Wri
       return <ShapeDialog ui={ui} pos={(arg as { pos: number }).pos} onClose={onClose} />;
     case 'smartart':
       return <SmartArtDialog ui={ui} pos={(arg as { pos?: number } | undefined)?.pos} onClose={onClose} />;
+    case 'list':
+      return <ListDialog ui={ui} mode={(arg as { mode: ListDialogMode }).mode} onClose={onClose} />;
     case 'objectLayout':
       return <ObjectLayoutDialog ui={ui} pos={(arg as { pos: number }).pos} onClose={onClose} />;
     case 'chart':

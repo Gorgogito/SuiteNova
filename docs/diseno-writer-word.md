@@ -132,6 +132,20 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
 - Verificado: writer-core 229, apps/suite 835, los 26 e2e de Writer.
 - Sin medir: un equipo sin Calibri ni Cambria (con Carlito y Caladea).
 
+### Fase 4 — listas y numeración (2026-12-12)
+
+- **Medido antes:** un documento de Word con 30 párrafos (títulos numerados, lista 1./1.1./1.1.1., letras con
+  continuación y reinicio, empieza en 5, romanos, 01, «Capitulo %1:», viñetas Wingdings y ordinales) volvía de Nova con
+  **26 diferencias**. **Ahora: 0**, comparando el texto de cada número, su nivel, sus sangrías, su estilo y las páginas.
+- `writer-core/src/lists.ts`: definición de lista de 9 niveles y cálculo de los números de todo el documento; el lector y
+  el escritor de `.docx` conservan la definición (también estilos de lista, estilos vinculados y viñetas de imagen). Se
+  conserva además el «espaciado contextual» de los párrafos.
+- En pantalla, `apps/suite/src/writer/list-labels.ts` dibuja los números con las sangrías de cada nivel.
+- **Interfaz:** galerías de viñetas, numeración y lista multinivel; «Definir nueva viñeta / formato / lista multinivel»,
+  «Reiniciar en 1», «Continuar numeración», «Establecer valor», títulos numerados y estilos de lista guardados.
+- **Comprobado:** `scripts/e2e-writer-lists.mjs` (7 comprobaciones) y los documentos creados en Nova abiertos en Word 16
+  (mismos números, sangrías y viñeta de imagen).
+
 ### Fase 3 — objetos flotantes (2026-12-12)
 
 - **Medido antes:** un documento de Word con 6 objetos (imágenes cuadrada, estrecha, detrás y arriba-abajo; cuadro de

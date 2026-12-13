@@ -1,4 +1,5 @@
 import { PAGE_POSITIONS } from './object-layout';
+import { BULLET_CHOICES, MULTILEVEL, NUMBER_CHOICES } from './list-presets';
 import { BordersMenu, GridPicker, ShadingMenu, StyleGallery } from '../tables';
 import { writerTableHost } from './tables-host';
 import { COVERS } from './cover';
@@ -235,7 +236,17 @@ function ParagraphGroup() {
   return (
     <Rows>
       <Row>
-        <Item item={btn('writer.bullets')} />
+        <Item
+          item={{
+            kind: 'dropdown',
+            id: 'bulletsMenu',
+            label: 'Viñetas',
+            icon: 'list',
+            size: 'small',
+            primaryCommand: 'writer.bullets',
+            entries: [...BULLET_CHOICES.map((b) => b.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.bullets.${k}` })),
+          }}
+        />
         <Item
           item={{
             kind: 'dropdown',
@@ -244,7 +255,21 @@ function ParagraphGroup() {
             icon: 'listOrdered',
             size: 'small',
             primaryCommand: 'writer.numbering',
-            entries: ['decimal', 'lowerLetter', 'upperLetter', 'lowerRoman', 'upperRoman'].map((k) => ({ kind: 'command' as const, command: `writer.numbering.${k}` })),
+            entries: [
+              ...['decimal', 'lowerLetter', 'upperLetter', 'lowerRoman', 'upperRoman', ...NUMBER_CHOICES.map((n) => n.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.numbering.${k}` })),
+              ...['restart', 'continue', 'value'].map((k) => ({ kind: 'command' as const, command: `writer.list.${k}` })),
+            ],
+          }}
+        />
+        <Item
+          item={{
+            kind: 'dropdown',
+            id: 'multilevelMenu',
+            label: 'Lista multinivel',
+            icon: 'listTree',
+            size: 'small',
+            iconOnly: true,
+            entries: [...MULTILEVEL.map((m) => m.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.multilevel.${k}` })),
           }}
         />
         <Sep />
@@ -258,6 +283,7 @@ function ParagraphGroup() {
             label: 'Interlineado',
             icon: 'lineHeight',
             size: 'small',
+            iconOnly: true,
             entries: [
               ...[1, 1.08, 1.15, 1.5, 2, 2.5, 3].map((v) => ({ kind: 'command' as const, command: `writer.lineHeight.${v}` })),
               { kind: 'separator' as const },

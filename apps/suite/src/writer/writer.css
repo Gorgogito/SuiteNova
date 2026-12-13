@@ -109,6 +109,42 @@
 .nw-doc li.nw-li {
   padding-left: 0;
 }
+/* lists whose numbers are drawn by the editor (list-labels) */
+.nw-doc ul.nw-listed,
+.nw-doc ol.nw-listed {
+  padding-left: 0;
+  list-style-type: none !important;
+}
+.nw-doc .nw-listed > li {
+  list-style-type: none !important;
+}
+.nw-doc p[data-label]::before {
+  content: attr(data-label);
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: var(--nw-hang, 18pt);
+  padding-right: 3px;
+  text-indent: 0;
+  white-space: pre;
+  font-family: var(--nw-num-font, inherit);
+  font-size: var(--nw-num-size, inherit);
+  font-weight: var(--nw-num-weight, inherit);
+  font-style: var(--nw-num-style, inherit);
+  color: var(--nw-num-color, inherit);
+}
+.nw-doc p[data-label][data-suffix]::before {
+  min-width: 0;
+  padding-right: 0;
+}
+.nw-doc p[data-label][data-align='right']::before {
+  width: var(--nw-hang, 18pt);
+  text-align: right;
+}
+.nw-doc p[data-picture]::before {
+  content: '';
+  height: 0.8em;
+  background: var(--nw-num-picture) no-repeat left center / 0.75em;
+}
 .nw-doc .nw-shape-group img.nw-image {
   max-width: none;
 }

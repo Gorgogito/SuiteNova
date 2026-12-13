@@ -13,6 +13,7 @@ import { columnResizing, TableView, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { floatRules } from './float-layout';
 import { lineStrutPlugin } from './line-strut';
+import { listLabelsPlugin } from './list-labels';
 import {
   DEFAULT_DOC_DEFAULTS,
   collectNotes,
@@ -467,6 +468,7 @@ export class WriterCtl {
   private plugins(): Plugin[] {
     return [
       history(),
+      listLabelsPlugin(),
       lineStrutPlugin(),
       autoListRules(() => this.autoCorrect),
       autoCorrectPlugin(() => this.autoCorrect, (v, p) => langAtPos(v, p - 1) ?? this.spellLang),

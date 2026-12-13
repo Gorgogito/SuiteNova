@@ -1,5 +1,7 @@
 import { chainCommands, createParagraphNear, deleteSelection, joinBackward, liftEmptyBlock, newlineInCode, selectNodeBackward, selectAll, splitBlockKeepMarks, joinForward, selectNodeForward } from 'prosemirror-commands';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
+import { isList, type ListDef } from '@suitenova/writer-core';
+import { listAt } from './list-ops';
 import type { Mark, MarkType, Node as PMNode, NodeType } from 'prosemirror-model';
 import { TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
 import { goToNextCell, isInTable } from 'prosemirror-tables';
@@ -124,7 +126,7 @@ export function changeIndent(delta: number): Command {
   return (state, dispatch) => {
     if (listAncestor(state)) {
       const li = nodeTypes.list_item!;
-      return delta > 0 ? sinkListItem(li)(state, dispatch) : liftListItem(li)(state, dispatch);
+      return delta > 0 ? sinkItem(state, dispatch) : liftListItem(li)(state, dispatch);
     }
     return updateParagraphs((n) => ({ indentLeft: Math.max(0, (n.attrs.indentLeft ?? 0) + delta) }))(state, dispatch);
   };
@@ -151,6 +153,7 @@ export function toggleList(kind: 'bullet' | 'ordered', format: ListFormat = 'dec
             if (!nxt) break;
             cur = nxt;
           }
+          for (const { node, pos } of paragraphsInSelection(cur)) if (node.attrs.contextual) combined.setNodeMarkup(pos, undefined, { ...node.attrs, contextual: false });
           dispatch(combined.scrollIntoView());
         }
         return true;
@@ -161,7 +164,10 @@ export function toggleList(kind: 'bullet' | 'ordered', format: ListFormat = 'dec
       }
       return true;
     }
-    return wrapInList(type, kind === 'ordered' ? { format } : undefined)(state, dispatch);
+    return wrapInList(type, kind === 'ordered' ? { format } : undefined)(state, dispatch && ((tr) => {
+      updateParagraphsTr(tr, state.apply(tr), { contextual: true });
+      dispatch(tr);
+    }));
   };
 }
 
@@ -199,8 +205,25 @@ const exitEmptyListItem: Command = (state, dispatch) => {
 
 export const enterCommand: Command = chainCommands(splitListItem(nodeTypes.list_item!), exitEmptyListItem, splitParagraph, newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockKeepMarks);
 
+/** Demotes the item; in a list with a definition the new level is a bullet or a number as the definition says. */
+const sinkItem: Command = (state, dispatch) =>
+  sinkListItem(nodeTypes.list_item!)(state, dispatch && ((tr) => {
+    const after = state.apply(tr);
+    const inner = listAt(after);
+    const outer = listAt(after, true);
+    const def = outer?.node.attrs.def as ListDef | null | undefined;
+    if (inner && def) {
+      let level = -1;
+      for (let d = 1; d <= inner.depth; d++) if (isList(after.selection.$from.node(d))) level++;
+      const bullet = def.levels[Math.min(level, 8)]?.fmt === 'bullet';
+      const type = bullet ? nodeTypes.bullet_list! : nodeTypes.ordered_list!;
+      if (inner.node.type !== type) tr.setNodeMarkup(inner.pos, type, {});
+    }
+    dispatch(tr);
+  }));
+
 export const tabCommand: Command = (state, dispatch) => {
-  if (listAncestor(state)) return sinkListItem(nodeTypes.list_item!)(state, dispatch) || true;
+  if (listAncestor(state)) return sinkItem(state, dispatch) || true;
   if (isInTable(state)) return goToNextCell(1)(state, dispatch);
   if (dispatch) dispatch(state.tr.insertText('\t').scrollIntoView());
   return true;

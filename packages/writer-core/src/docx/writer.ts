@@ -14,6 +14,7 @@ import { prstTxWarpXml, w14Fx, type WordArtFx } from '@suitenova/wordart-core';
 import { CT_CHARTEX, CT_CHARTEX_COLORS, CT_CHARTEX_STYLE, NS_CX, REL_CHARTEX, chartParts, mainChartPath, renameBundle, rewriteRawChart, writeGridWorkbook, type ChartGrid, type ChartSpec } from '@suitenova/chart-core';
 import { DIAGRAM_URI, PART_TYPES, parseDataModel, setDrawingRelId, writeDataModel, type SmartArtParts } from '@suitenova/smartart-core';
 import { officeTheme, paletteOf, refToWord, resolveRef, writeThemeXml, type ColorRef, type DocTheme } from '@suitenova/theme-core';
+import { inheritedDef, isList, type ListDef, type ListLevel } from '../lists';
 import { anchorXml, keptAnchor } from './anchor';
 import { shapeStyleXml, type ShapeStyle } from './shape-style';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
@@ -51,8 +52,13 @@ export class Ctx {
   chartRaws = new WeakMap<object, Record<string, Uint8Array> | null>();
   /** Elementos `w14:*` (estilo de WordArt) que van al final del `w:rPr` de cada letra mientras se escribe el texto de una forma. */
   fxTail = '';
-  nums: { numId: number; abstractId: number; kind: 'bullet' | ListFormat; start: number }[] = [];
-  abstracts = new Map<string, number>(); // kind → abstractNumId
+  nums: { numId: number; abstractId: number; override: [number, number] | null }[] = [];
+  abstracts = new Map<string, number>(); // kind or definition id → abstractNumId
+  /** The list definitions used, and the numbering that each one is following. */
+  listDefs = new Map<string, ListDef>();
+  defNum = new Map<string, number>();
+  /** Paragraph styles linked to a level of a list (numbered headings). */
+  linkedStyles = new Map<string, { def: string; level: number }>();
   revId = 1;
   bookmarkId = 1;
   sdtId = 100;
@@ -70,18 +76,27 @@ export class Ctx {
   warn(m: string) {
     this.warnings.add(m);
   }
-  abstractFor(kind: 'bullet' | ListFormat): number {
-    let id = this.abstracts.get(kind);
+  abstractFor(key: string): number {
+    let id = this.abstracts.get(key);
     if (id === undefined) {
       id = this.abstracts.size;
-      this.abstracts.set(kind, id);
+      this.abstracts.set(key, id);
     }
     return id;
   }
-  numFor(kind: 'bullet' | ListFormat, start: number): number {
-    const abstractId = this.abstractFor(kind);
+  numFor(key: string, override: [number, number] | null): number {
     const numId = this.nums.length + 1;
-    this.nums.push({ numId, abstractId, kind, start });
+    this.nums.push({ numId, abstractId: this.abstractFor(key), override });
+    return numId;
+  }
+  /** The numbering of a list that follows a definition: the same one goes on until a list starts again. */
+  numForDef(def: ListDef, restart: number | null, level: number): number {
+    this.listDefs.set(def.id, def);
+    let numId = this.defNum.get(def.id);
+    if (numId === undefined || restart !== null) {
+      numId = this.numFor(def.id, restart === null ? null : [level, restart]);
+      this.defNum.set(def.id, numId);
+    }
     return numId;
   }
   rev(author: string, date: string): string {
@@ -691,6 +706,8 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
   if (a.pageBreakBefore) ppr += '<w:pageBreakBefore/>';
   if (a.noLineNumbers) ppr += '<w:suppressLineNumbers/>';
   if (list) ppr += `<w:numPr><w:ilvl w:val="${list.level}"/><w:numId w:val="${list.numId}"/></w:numPr>`;
+  // a heading outside the numbering of its style says so
+  else if (ctx.linkedStyles.has(a.style)) ppr += '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>';
   if (a.border) {
     const b = a.border as { width?: number; color?: string; space?: number; sides?: string; style?: string };
     const val = ['single', 'double', 'dotted', 'wave', 'triple'].includes(b.style ?? '') ? b.style : 'single';
@@ -706,7 +723,8 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
   if (a.spaceAfter !== null) sp.push(`w:after="${ptToTwips(a.spaceAfter)}"`);
   if (a.lineHeight) sp.push(a.lineRule === 'exact' || a.lineRule === 'atLeast' ? `w:line="${ptToTwips(a.lineHeight)}" w:lineRule="${a.lineRule}"` : `w:line="${Math.round(a.lineHeight * 240)}" w:lineRule="auto"`);
   if (sp.length) ppr += `<w:spacing ${sp.join(' ')}/>`;
-  if (!list) {
+  {
+    // in a list only the indents of its own are written, over the ones of the level
     const ind: string[] = [];
     if (a.indentLeft) ind.push(`w:left="${ptToTwips(a.indentLeft)}"`);
     if (a.indentRight) ind.push(`w:right="${ptToTwips(a.indentRight)}"`);
@@ -714,6 +732,7 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
     else if (a.indentFirst < 0) ind.push(`w:hanging="${ptToTwips(-a.indentFirst)}"`);
     if (ind.length) ppr += `<w:ind ${ind.join(' ')}/>`;
   }
+  if (a.contextual) ppr += '<w:contextualSpacing/>';
   if (a.align) ppr += `<w:jc w:val="${a.align === 'justify' ? 'both' : a.align}"/>`;
   if (typeof a.outlineLevel === 'number') ppr += `<w:outlineLvl w:val="${a.outlineLevel}"/>`;
   if (a.ins || a.del) {
@@ -725,13 +744,19 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
   return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${a.columnBreakBefore ? '<w:r><w:br w:type="column"/></w:r>' : ''}${inlineXml(p, ctx, part, rels)}</w:p>`;
 }
 
-function listXml(list: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: RelSink): string {
-  const kind: 'bullet' | ListFormat = list.type.name === 'bullet_list' ? 'bullet' : (list.attrs.format as ListFormat);
-  const numId = ctx.numFor(kind, list.attrs.start ?? 1);
+function listXml(list: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: RelSink, around: ListDef | null = null): string {
+  const bullet = list.type.name === 'bullet_list';
+  const level = Math.min((list.attrs.level as number | null) ?? depth, 8);
+  const def = inheritedDef(list, around, level);
+  // a plain list starts at its own number every time
+  const numId = def
+    ? ctx.numForDef(def, list.attrs.restart as number | null, level)
+    : ctx.numFor(bullet ? 'bullet' : (list.attrs.format as ListFormat), bullet ? null : [level, (list.attrs.start as number | undefined) ?? 1]);
   let out = '';
   list.forEach((item) => {
     item.forEach((child, _o, idx) => {
-      if (idx === 0 && child.type.name === 'paragraph') out += paragraphXml(child, ctx, part, rels, { numId, level: Math.min(depth, 8) });
+      if (idx === 0 && child.type.name === 'paragraph') out += paragraphXml(child, ctx, part, rels, { numId, level });
+      else if (isList(child)) out += listXml(child, depth + 1, ctx, part, rels, def);
       else out += blockXml(child, depth + 1, ctx, part, rels);
     });
   });
@@ -868,24 +893,62 @@ function blocksXml(doc: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string 
 
 // ---------- parts ----------
 
-function numberingXml(ctx: Ctx): string {
-  const lvls = (kind: 'bullet' | ListFormat) =>
-    Array.from({ length: 9 }, (_, i) => {
-      const left = 720 * (i + 1);
-      if (kind === 'bullet') {
-        const ch = ['\uF0B7', 'o', '\uF0A7'][i % 3]!;
-        const font = ['Symbol', 'Courier New', 'Wingdings'][i % 3]!;
-        return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${ch}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${left}" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:hint="default"/></w:rPr></w:lvl>`;
-      }
-      return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${NUM_FMT[kind]}"/><w:lvlText w:val="%${i + 1}."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${left}" w:hanging="360"/></w:pPr></w:lvl>`;
-    }).join('');
-  let out = `${XML_HEAD}<w:numbering ${W_NS}>`;
-  for (const [kind, id] of ctx.abstracts) out += `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="hybridMultilevel"/>${lvls(kind as 'bullet' | ListFormat)}</w:abstractNum>`;
-  for (const n of ctx.nums) {
-    const over = n.kind !== 'bullet' && n.start !== 1 ? Array.from({ length: 9 }, (_, i) => `<w:lvlOverride w:ilvl="${i}"><w:startOverride w:val="${n.start}"/></w:lvlOverride>`).join('') : '';
-    out += `<w:num w:numId="${n.numId}"><w:abstractNumId w:val="${n.abstractId}"/>${over}</w:num>`;
+/** The levels of a list that says nothing but its kind. */
+function plainLevels(kind: string): ListLevel[] {
+  return Array.from({ length: 9 }, (_, i) => {
+    const at = { start: 1, left: 36 * (i + 1), hanging: 18 };
+    if (kind !== 'bullet') return { ...at, fmt: NUM_FMT[kind as ListFormat], text: `%${i + 1}.` };
+    // the characters of Symbol and Wingdings that Word uses for its bullets
+    return { ...at, fmt: 'bullet', text: ['\uF0B7', 'o', '\uF0A7'][i % 3]!, font: ['Symbol', 'Courier New', 'Wingdings'][i % 3]! };
+  });
+}
+
+/** The numbering part, and the relationships of its picture bullets. */
+function numberingXml(ctx: Ctx): { xml: string; rels: string[] } {
+  let pictures = '';
+  const pictureIds = new Map<string, number>();
+  const rels: string[] = [];
+  const pictureOf = (src: string): number | undefined => {
+    let id = pictureIds.get(src);
+    if (id !== undefined) return id;
+    const name = addMedia(src, ctx);
+    if (!name) return undefined;
+    id = pictureIds.size;
+    pictureIds.set(src, id);
+    rels.push(`<Relationship Id="rIdBullet${id}" Type="${REL.image}" Target="media/${name}"/>`);
+    pictures += `<w:numPicBullet w:numPicBulletId="${id}"><w:pict><v:shape id="bullet${id}" type="#_x0000_t75" style="width:11.25pt;height:11.25pt" o:bullet="t"><v:imagedata r:id="rIdBullet${id}" o:title=""/></v:shape></w:pict></w:numPicBullet>`;
+    return id;
+  };
+  const level = (l: ListLevel, i: number): string => {
+    const picture = l.picture ? pictureOf(l.picture) : undefined;
+    const ind = `w:left="${ptToTwips(l.left)}" ${l.hanging >= 0 ? `w:hanging="${ptToTwips(l.hanging)}"` : `w:firstLine="${ptToTwips(-l.hanging)}"`}`;
+    let rp = '';
+    if (l.font) rp += `<w:rFonts w:ascii="${esc(l.font)}" w:hAnsi="${esc(l.font)}" w:hint="default"/>`;
+    if (l.bold) rp += '<w:b/>';
+    if (l.italic) rp += '<w:i/>';
+    if (l.color) rp += `<w:color w:val="${hex(l.color)}"/>`;
+    if (l.size) rp += `<w:sz w:val="${Math.round(l.size * 2)}"/>`;
+    return (
+      `<w:lvl w:ilvl="${i}"><w:start w:val="${l.start}"/><w:numFmt w:val="${esc(l.fmt)}"/>` +
+      (l.restart !== undefined ? `<w:lvlRestart w:val="${l.restart}"/>` : '') +
+      (l.style ? `<w:pStyle w:val="${esc(l.style)}"/>` : '') +
+      (l.legal ? '<w:isLgl/>' : '') +
+      (l.suffix ? `<w:suff w:val="${l.suffix}"/>` : '') +
+      `<w:lvlText w:val="${esc(l.text)}"/>` +
+      (picture !== undefined ? `<w:lvlPicBulletId w:val="${picture}"/>` : '') +
+      `<w:lvlJc w:val="${l.align ?? 'left'}"/><w:pPr><w:ind ${ind}/></w:pPr>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:lvl>`
+    );
+  };
+  let abstracts = '';
+  for (const [key, id] of ctx.abstracts) {
+    const def = ctx.listDefs.get(key);
+    const styleLink = def?.styleLink ? `<w:styleLink w:val="${esc(def.styleLink.replace(/\s+/g, ''))}"/>` : '';
+    abstracts += `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="${def ? (def.type ?? 'multilevel') : 'hybridMultilevel'}"/>${styleLink}${(def ? def.levels : plainLevels(key)).map(level).join('')}</w:abstractNum>`;
   }
-  return out + '</w:numbering>';
+  const nums = ctx.nums
+    .map((n) => `<w:num w:numId="${n.numId}"><w:abstractNumId w:val="${n.abstractId}"/>${n.override ? `<w:lvlOverride w:ilvl="${n.override[0]}"><w:startOverride w:val="${n.override[1]}"/></w:lvlOverride>` : ''}</w:num>`)
+    .join('');
+  return { xml: `${XML_HEAD}<w:numbering ${W_NS}>${pictures}${abstracts}${nums}</w:numbering>`, rels };
 }
 
 function stylesXml(doc: WriterDoc, ctx: Ctx): string {
@@ -904,6 +967,9 @@ function stylesXml(doc: WriterDoc, ctx: Ctx): string {
     if (s.lineHeight) sp.push(`w:line="${Math.round(s.lineHeight * 240)}" w:lineRule="auto"`);
     if (sp.length) ppr += `<w:spacing ${sp.join(' ')}/>`;
     if (s.indentLeft) ppr += `<w:ind w:left="${ptToTwips(s.indentLeft)}"${s.id === 'Quote' ? ` w:right="${ptToTwips(s.indentLeft)}"` : ''}/>`;
+    const linked = ctx.linkedStyles.get(s.id);
+    const linkedNum = linked && ctx.defNum.get(linked.def);
+    if (linked && linkedNum !== undefined) ppr = ppr.replace(/^(<w:keepNext\/><w:keepLines\/>)?/, `$1<w:numPr><w:ilvl w:val="${linked.level}"/><w:numId w:val="${linkedNum}"/></w:numPr>`);
     if (s.align) ppr += `<w:jc w:val="${s.align}"/>`;
     if (s.heading) ppr += `<w:outlineLvl w:val="${s.heading - 1}"/>`;
     let rp = '';
@@ -1029,6 +1095,14 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   const rels = new RelSink();
   const zip = new JSZip();
   prepareComments(doc, ctx);
+  // styles linked to a level of a list, known before the headings are written
+  for (const root of [doc.body, ...Object.values(doc.parts)]) {
+    root.descendants((n) => {
+      const def = isList(n) ? (n.attrs.def as ListDef | null) : null;
+      def?.levels.forEach((l, level) => l.style && ctx.linkedStyles.set(l.style, { def: def.id, level }));
+      return true;
+    });
+  }
   // el libro incrustado de cada gráfico (generarlo es asíncrono; escribir el documento no)
   const charts: PMNode[] = [];
   const collect = (n: PMNode) => n.descendants((c) => (c.type.name === 'chart' ? void charts.push(c) : undefined));
@@ -1140,7 +1214,9 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   zip.file('word/theme/theme1.xml', writeThemeXml(writing));
   mainRels.push('<Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>');
   zip.file('word/styles.xml', stylesXml(doc, ctx));
-  zip.file('word/numbering.xml', numberingXml(ctx));
+  const numbering = numberingXml(ctx);
+  zip.file('word/numbering.xml', numbering.xml);
+  if (numbering.rels.length) zip.file('word/_rels/numbering.xml.rels', relsXml(numbering.rels));
   zip.file('word/settings.xml', settingsXml(doc, ctx));
   zip.file('word/_rels/document.xml.rels', relsXml(mainRels));
   for (const m of ctx.media) zip.file(`word/media/${m.name}`, m.data);

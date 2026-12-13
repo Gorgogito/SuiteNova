@@ -21,6 +21,12 @@ function Get-Facts($word, $path) {
       imagenesEnLinea = $d.InlineShapes.Count; controles = $d.ContentControls.Count; secciones = $d.Sections.Count
       listas = ($lists.Keys | Sort-Object | ForEach-Object { "$_=$($lists[$_])" }) -join ' '
     }
+    # the number or bullet of every list paragraph, and its indents
+    $i = 0
+    foreach ($p in $d.Paragraphs) {
+      $i++
+      if ($p.Range.ListFormat.ListType) { $facts["item $i"] = '[{0}] nivel={1} izq={2} primera={3} estilo={4}' -f ([string]$p.Range.ListFormat.ListString -replace '[^ -~]', { 'u{0:X4}' -f [int][char]$_.Value }), $p.Range.ListFormat.ListLevelNumber, [math]::Round($p.LeftIndent, 0), [math]::Round($p.FirstLineIndent, 0), $p.Style.NameLocal }
+    }
     # where every floating object is and how the text goes around it
     $i = 0
     foreach ($s in $d.Shapes) {
