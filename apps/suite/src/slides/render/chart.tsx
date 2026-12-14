@@ -1,7 +1,7 @@
 import { clrCss, resolveClr, toCss, type ChartEl } from '@suitenova/slides-core';
 import { useMemo, type ReactNode } from 'react';
 import { ChartPicture } from '../../chart/ChartPicture';
-import { xfOf, type CanvasCtx } from './SlideCanvas';
+import { wrapStyle, xfOf, type CanvasCtx } from './SlideCanvas';
 
 /*
  * Los gráficos de una diapositiva: el motor compartido (`chart-core`) los dibuja con los colores del tema.
@@ -21,6 +21,14 @@ export function ChartView({ el, ctx }: { el: ChartEl; ctx: CanvasCtx }): ReactNo
     }),
     [cc],
   );
-  if (!el.chart.series.length) return <div style={{ width: x.w, height: x.h, display: 'grid', placeItems: 'center', font: '14px sans-serif', color: palette.text }}>Gráfico sin datos</div>;
-  return <ChartPicture spec={el.chart} grid={el.grid} width={x.w} height={x.h} accents={accents} palette={palette} label={el.descr ?? el.chart.title} live={ctx.media === 'edit'} />;
+  // la caja sitúa el gráfico en la diapositiva y lleva el `data-id` que usan la selección y las animaciones
+  return (
+    <div className="sl-el sl-chart" data-id={el.id} data-link={el.hlink && ctx.media === 'show' ? JSON.stringify(el.hlink) : undefined} style={wrapStyle(x)}>
+      {el.chart.series.length ? (
+        <ChartPicture spec={el.chart} grid={el.grid} width={x.w} height={x.h} accents={accents} palette={palette} label={el.descr ?? el.chart.title} live={ctx.media === 'edit'} />
+      ) : (
+        <div style={{ width: x.w, height: x.h, display: 'grid', placeItems: 'center', font: '14px sans-serif', color: palette.text }}>Gráfico sin datos</div>
+      )}
+    </div>
+  );
 }

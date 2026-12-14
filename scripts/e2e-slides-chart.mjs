@@ -42,6 +42,21 @@ const insert = async (page) => {
   await page.waitForTimeout(500);
 };
 
+await check('el gráfico se dibuja donde está, también en la miniatura y con su data-id', async (page) => {
+  await insert(page);
+  const g = await page.evaluate(() => {
+    const e = window.__novaSlides.ctl.slide.shapes.find((x) => x.kind === 'chart');
+    const surface = document.querySelector('.sl-surface');
+    const box = surface.querySelector(`.sl-chart[data-id="${e.id}"]`);
+    const s = surface.getBoundingClientRect(), b = box.getBoundingClientRect(), c = box.querySelector('canvas').getBoundingClientRect();
+    const k = s.width / window.__novaSlides.ctl.deck.size.w;
+    return { want: [e.xfrm.x * k, e.xfrm.y * k, e.xfrm.w * k], got: [b.x - s.x, b.y - s.y, b.width], canvas: [c.x - s.x, c.y - s.y] };
+  });
+  g.want.forEach((v, i) => assert.ok(Math.abs(v - g.got[i]) < 4, `caja ${g.got} en vez de ${g.want}`));
+  assert.ok(Math.abs(g.canvas[0] - g.want[0]) < 4 && Math.abs(g.canvas[1] - g.want[1]) < 4, `dibujo en ${g.canvas}`);
+  await shot(page, 'en-su-sitio');
+});
+
 await check('el gráfico del escenario es vivo: la información emergente sale al pasar el ratón', async (page) => {
   await insert(page);
   const box = page.locator('.sl-surface canvas').first();

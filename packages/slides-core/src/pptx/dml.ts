@@ -31,6 +31,18 @@ import type {
 } from '../types';
 
 export const EMU = 12700;
+
+const xmlEsc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** A DrawingML node (parsed without prefixes) written back as `a:…`, for the parts kept without understanding them. */
+export function rawA(n: XNode): string {
+  if (n['#text'] !== undefined) return xmlEsc(String(n['#text']));
+  const tag = `a:${tagOf(n)}`;
+  const attrs = Object.entries((n[':@'] ?? {}) as Record<string, string>).map(([k, v]) => ` ${k.slice(2)}="${xmlEsc(String(v))}"`).join('');
+  const inner = kidsOf(n).map(rawA).join('');
+  return inner ? `<${tag}${attrs}>${inner}</${tag}>` : `<${tag}${attrs}/>`;
+}
+/** `a:scene3d` and `a:sp3d` of a shape or effect style, as XML. */
+export const read3d = (parent: XNode | undefined): string | undefined => ['scene3d', 'sp3d'].map((t) => findKid(parent, t)).map((n) => (n ? rawA(n) : '')).join('') || undefined;
 export const emu = (v: string | undefined): number | undefined => {
   if (v === undefined) return undefined;
   const n = Number(v);

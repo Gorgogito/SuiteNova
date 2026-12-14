@@ -104,6 +104,8 @@ export interface Effects {
   glow?: { rad: number; c: Clr };
   softEdge?: { rad: number };
   reflection?: Reflection;
+  /** 3-D of a theme effect style, as read */
+  xml3d?: string;
   /** blur of the object itself (a:blur) */
   blur?: { rad: number; grow?: boolean };
 }
@@ -278,6 +280,10 @@ interface Common {
   /** a transform missing here means "inherit from the placeholder" */
   xfrm?: Xfrm;
   hlink?: Hyperlink;
+  /** `a16:creationId` of the file: PowerPoint pairs objects by it (Morph, modern comments) */
+  guid?: string;
+  /** `a:scene3d` + `a:sp3d` as read (3-D is not drawn, but it is written back) */
+  xml3d?: string;
   /** `p:nvPr` extras kept as they were (locks, custom data) */
   locked?: boolean;
 }
@@ -434,8 +440,9 @@ export type RawParts = Record<string, Uint8Array>;
 // ------------------------------------------------------------------------------------------------ theme, master, layout
 
 export interface FontScheme {
-  major: { latin: string; ea?: string; cs?: string };
-  minor: { latin: string; ea?: string; cs?: string };
+  /** `scripts`: the fonts per writing system (`a:font script=…`), as read */
+  major: { latin: string; ea?: string; cs?: string; scripts?: string };
+  minor: { latin: string; ea?: string; cs?: string; scripts?: string };
 }
 export interface FormatScheme {
   fills: Fill[];
@@ -589,6 +596,10 @@ export interface Slide {
   comments?: Comment[];
   /** colour map override */
   clrMapOvr?: Partial<ColorMap>;
+  /** `p14:creationId` of the slide in the file */
+  creationId?: string;
+  /** placeholders of the notes page that are not edited (header, date, footer, number), as read */
+  notesExtra?: string[];
   /** timings recorded by rehearsal (ms on screen) */
   rehearsed?: number;
   hf?: { sldNum?: boolean; ftr?: boolean; dt?: boolean };
@@ -654,6 +665,8 @@ export interface Deck {
   /** table styles (`ppt/tableStyles.xml`) */
   tableStyles?: TableStyleDef[];
   defaultTableStyle?: string;
+  /** notes master of the file and its theme, written back as they were */
+  notesMasterXml?: { master: string; theme: string };
   /** package parts this model does not understand, written back as they were */
   raw?: RawParts;
   /** notes master (text styles and placeholders) */

@@ -1,7 +1,7 @@
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, type XNode } from '@suitenova/writer-core';
 import { officeTheme } from '../defaults';
 import type { Effects, Fill, Ln, SchemeSlot, TableStyleDef, TableStylePart, Theme } from '../types';
-import { readClr, readEffects, readFill, readLn, readRunProps, type DmlCtx } from './dml';
+import { rawA, read3d, readClr, readEffects, readFill, readLn, readRunProps, type DmlCtx } from './dml';
 
 const noCtx: DmlCtx = { blip: () => undefined, link: () => undefined, warn: () => undefined };
 
@@ -27,7 +27,8 @@ export function readTheme(xml: string, id: string, ctx: DmlCtx = noCtx): Theme {
     const face = (k: string) => {
       const f = findKid(fs, k);
       const l = (t: string) => attrOf(findKid(f, t) ?? {}, 'typeface');
-      return { latin: l('latin') || base.fonts.major.latin, ea: l('ea') || undefined, cs: l('cs') || undefined };
+      const scripts = findKids(f, 'font').map(rawA).join('');
+      return { latin: l('latin') || base.fonts.major.latin, ea: l('ea') || undefined, cs: l('cs') || undefined, ...(scripts ? { scripts } : {}) };
     };
     out.fonts = { major: face('majorFont'), minor: face('minorFont') };
     const minor = out.fonts.minor.latin;
@@ -37,7 +38,10 @@ export function readTheme(xml: string, id: string, ctx: DmlCtx = noCtx): Theme {
   if (fm) {
     const fills = kidsOf(findKid(fm, 'fillStyleLst') ?? {}).filter((k) => tagOf(k) !== '#text').map((k) => readFillStyle(k, ctx));
     const lns = findKids(findKid(fm, 'lnStyleLst'), 'ln').map((l) => readLn(l, ctx) ?? {});
-    const effs: Effects[] = findKids(findKid(fm, 'effectStyleLst'), 'effectStyle').map((e) => readEffects(findKid(e, 'effectLst')) ?? {});
+    const effs: Effects[] = findKids(findKid(fm, 'effectStyleLst'), 'effectStyle').map((e) => {
+      const x3d = read3d(e);
+      return { ...(readEffects(findKid(e, 'effectLst')) ?? {}), ...(x3d ? { xml3d: x3d } : {}) };
+    });
     const bgs = kidsOf(findKid(fm, 'bgFillStyleLst') ?? {}).filter((k) => tagOf(k) !== '#text').map((k) => readFillStyle(k, ctx));
     out.fmt = { fills: fills.length ? fills : base.fmt.fills, lns: lns.length ? lns : base.fmt.lns, effects: effs.length ? effs : base.fmt.effects, bgFills: bgs.length ? bgs : base.fmt.bgFills };
   }

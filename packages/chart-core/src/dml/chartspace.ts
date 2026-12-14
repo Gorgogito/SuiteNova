@@ -613,6 +613,9 @@ function fillColor(spPr: XNode, theme: string[]): string | undefined {
   return undefined;
 }
 
+/** `schemeClr` del acento que corresponde a la serie número `i`, sin modificadores. */
+const isAccent = (c: XNode, i: number): boolean => !!c && attr(c, 'val') === `accent${(i % 6) + 1}` && Object.keys(c).every((k) => k.startsWith('@') || k === '#text');
+
 function readAxis(ax: XNode): ChartAxis | undefined {
   if (!ax) return undefined;
   const out: ChartAxis = {};
@@ -635,7 +638,8 @@ function readAxis(ax: XNode): ChartAxis | undefined {
 }
 
 /** Interpret a chart part. Returns null (with a reason) when it cannot be represented. */
-export function parseChart(doc: XNode, theme: string[] = DEFAULT_CHART_THEME): { def: ChartSpec } | { skip: string } {
+/** `auto`: una serie pintada sin más con el acento que le toca se lee sin color, para que siga al tema de quien la dibuja. */
+export function parseChart(doc: XNode, theme: string[] = DEFAULT_CHART_THEME, auto = false): { def: ChartSpec } | { skip: string } {
   const chart = doc?.chartSpace?.chart;
   const plot = chart?.plotArea;
   if (!plot) return { skip: 'estructura de gráfico desconocida' };
@@ -693,7 +697,9 @@ export function parseChart(doc: XNode, theme: string[] = DEFAULT_CHART_THEME): {
       if (cats) ser.categories = cats.replace(/^=/, '');
       const lineKind = g.kind === 'line' || g.kind === 'scatter' || (g.kind === 'radar' && !!s.spPr?.ln && s.spPr.solidFill === undefined);
       const color = lineKind ? (readColorNode(s.spPr?.ln?.solidFill, theme)?.color ?? readColorNode(s.marker?.spPr?.solidFill, theme)?.color) : fillColor({ solidFill: s.spPr?.solidFill }, theme);
-      if (color && g.kind !== 'stock') ser.color = color;
+      const sf = lineKind ? (s.spPr?.ln?.solidFill ?? s.marker?.spPr?.solidFill) : s.spPr?.solidFill;
+      const follows = auto && isAccent(sf?.schemeClr, series.length);
+      if (color && g.kind !== 'stock' && !follows) ser.color = color;
       if (g.kind !== 'stock' && g.kind !== 'surface') {
         const stroke = readStroke(s.spPr?.ln, theme);
         if (lineKind) {

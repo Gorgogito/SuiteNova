@@ -8,6 +8,7 @@ import type { AnimEffect, Asset, PicEl, Background, ColorMap, Comment, Deck, Hyp
 import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readListStyle, readTextBody, type DmlCtx } from './dml';
 import { readTree, type ElementCtx } from './elements';
 import { readTableStyles, readTheme } from './themexml';
+import { chartOptions } from './chartio';
 
 export interface ReadResult {
   deck: Deck;
@@ -200,6 +201,7 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     let themePath: string | undefined;
     for (const r of mRels.values()) if (r.type === 'theme') themePath = resolvePath(mPath, r.target);
     const themeId = themePath ? readThemeAt(themePath) : (deck.themes[0]?.id ?? readThemeAt('ppt/theme/theme1.xml'));
+    mCtx.charts = chartOptions(deck.themes.find((x) => x.id === themeId));
     const cm = findKid(root, 'clrMap');
     const clrMap = { ...DEFAULT_CLRMAP } as ColorMap;
     if (cm) for (const k of Object.keys(clrMap)) {
@@ -231,6 +233,7 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
       const lXml = getText(lPath);
       if (!lXml) continue;
       const lCtx = makeCtx(lPath);
+      lCtx.charts = mCtx.charts;
       const lr = rootOf(parseXml(lXml), 'sldLayout');
       const layout: Layout = {
         id: newId('l'),
@@ -266,6 +269,16 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     deck.masters = fresh.masters;
     deck.layouts = fresh.layouts;
     warn('La presentación no tiene patrón de diapositivas; se usó el predeterminado.');
+  }
+
+  // notes master: kept whole when it needs nothing but its theme
+  for (const r of presRels.values()) {
+    if (r.type !== 'notesMaster') continue;
+    const nPath = resolvePath(presPath, r.target);
+    const master = getText(nPath);
+    const rels = [...relsOf(getText(relsPathOf(nPath))).values()];
+    const th = rels.length === 1 && rels[0]!.type === 'theme' ? getText(resolvePath(nPath, rels[0]!.target)) : null;
+    if (master && th) deck.notesMasterXml = { master, theme: th };
   }
 
   // table styles
@@ -308,6 +321,9 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     const sRels = sCtx.rels();
     let layoutId = deck.layouts[0]!.id;
     for (const r of sRels.values()) if (r.type === 'slideLayout') layoutId = layoutIdByPath.get(resolvePath(sPath, r.target)) ?? layoutId;
+    const layout = deck.layouts.find((l) => l.id === layoutId);
+    const master = deck.masters.find((m) => m.id === layout?.masterId);
+    sCtx.charts = chartOptions(deck.themes.find((x) => x.id === master?.themeId));
     const cSld = findKid(root, 'cSld');
     const slide: Slide = { id: newId('s'), layoutId, shapes: readTree(findKid(cSld, 'spTree') ?? { x: [] }, sCtx) };
     const bg = readBackground(cSld, sCtx);
@@ -316,6 +332,8 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     if (attrOf(root ?? {}, 'showMasterSp') === '0') slide.showMasterSp = false;
     const tr = readTransition(sXml, sCtx);
     if (tr) slide.transition = tr;
+    const creation = /<p14:creationId\b[^>]*\bval="(\d+)"/.exec(sXml);
+    if (creation) slide.creationId = creation[1];
     const timing = readTiming(sXml, findKid(root, 'timing'));
     if (timing) slide.timing = timing;
     // notes and comments
@@ -323,7 +341,12 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
       if (r.type === 'notesSlide') {
         const nPath = resolvePath(sPath, r.target);
         const nXml = getText(nPath);
-        if (nXml) slide.notes = readNotes(nXml, makeCtx(nPath));
+        if (nXml) {
+          slide.notes = readNotes(nXml, makeCtx(nPath));
+          // header, date, footer and number of the notes page: not edited, kept as they are
+          const extra = (nXml.match(/<p:sp>[\s\S]*?<\/p:sp>/g) ?? []).filter((x) => /<p:ph\b[^>]*type="(sldNum|hdr|dt|ftr)"/.test(x) && !/\br:(id|embed|link)=/.test(x));
+          if (extra.length) slide.notesExtra = extra;
+        }
       } else if (r.type === 'comments') {
         // both kinds have a relationship that ends in «comments»: the modern one (PowerPoint 365) is told apart by its namespace
         const cx = getText(resolvePath(sPath, r.target));

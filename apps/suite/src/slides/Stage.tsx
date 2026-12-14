@@ -940,6 +940,11 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
             />
           ))}
           <CommentMarks ctl={ctl} zoom={zoom} />
+          {single?.kind === 'media' && single.media === 'audio' && !gesture && (() => {
+            // como en PowerPoint, el reproductor sale debajo del icono solo con el audio elegido, a tamaño de pantalla
+            const x = ctl.xfrmOf(single);
+            return <audio key={single.id} data-testid="audio-player" aria-label="Reproducir el audio" src={ctl.urls.url(single.src)} controls style={{ position: 'absolute', left: x.x + x.w / 2, top: x.y + x.h + 6 / zoom, width: 260, height: 32, transform: `translateX(-50%) scale(${1 / zoom})`, transformOrigin: '50% 0' }} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />;
+          })()}
           {(ctl.tool.kind === 'line' || gesture?.kind === 'lineend') &&
             slide.shapes
               .filter((el) => (el.kind === 'shape' || el.kind === 'pic' || el.kind === 'table' || el.kind === 'chart') && !el.hidden)

@@ -31,7 +31,10 @@ const attr = (k: string, v: string | number | boolean | undefined): string => (v
 function cNvPr(el: SlideElement, w: PartWriter, extra = ''): string {
   const id = w.shapeId(el);
   const link = el.hlink ? hl(el.hlink, w) : '';
-  return `<p:cNvPr id="${id}" name="${esc(el.name ?? `Objeto ${id}`)}"${attr('descr', el.descr)}${attr('title', el.title)}${el.hidden ? ' hidden="1"' : ''}${extra}>${link}</p:cNvPr>`;
+  // PowerPoint plays an embedded sound or video when its frame is clicked through this link
+  const media = el.kind === 'media' && !link && !el.linkUrl ? '<a:hlinkClick r:id="" action="ppaction://media"/>' : '';
+  const guid = el.guid ? `<a:extLst><a:ext uri="{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"><a16:creationId xmlns:a16="http://schemas.microsoft.com/office/drawing/2014/main" id="${esc(el.guid)}"/></a:ext></a:extLst>` : '';
+  return `<p:cNvPr id="${id}" name="${esc(el.name ?? `Objeto ${id}`)}"${attr('descr', el.descr)}${attr('title', el.title)}${el.hidden ? ' hidden="1"' : ''}${extra}>${link}${media}${guid}</p:cNvPr>`;
 }
 function hl(h: NonNullable<SlideElement['hlink']>, w: PartWriter): string {
   const l = w.link(h);
@@ -50,8 +53,8 @@ export function styleXml(s: StyleRef | undefined): string {
   return `<p:style>${ref('lnRef', s.ln)}${ref('fillRef', s.fill)}${ref('effectRef', s.effect)}${font}</p:style>`;
 }
 
-function spPr(el: { xfrm?: ShapeEl['xfrm']; geom?: ShapeEl['geom']; fill?: ShapeEl['fill']; ln?: ShapeEl['ln']; effects?: ShapeEl['effects'] }, w: PartWriter, noGeom = false): string {
-  const inner = `${xfrmXml(el.xfrm)}${noGeom ? '' : geomXml(el.geom)}${fillXml(el.fill, w)}${lnXml(el.ln, w)}${effectsXml(el.effects)}`;
+function spPr(el: { xfrm?: ShapeEl['xfrm']; geom?: ShapeEl['geom']; fill?: ShapeEl['fill']; ln?: ShapeEl['ln']; effects?: ShapeEl['effects']; xml3d?: string }, w: PartWriter, noGeom = false): string {
+  const inner = `${xfrmXml(el.xfrm)}${noGeom ? '' : geomXml(el.geom)}${fillXml(el.fill, w)}${lnXml(el.ln, w)}${effectsXml(el.effects)}${el.xml3d ?? ''}`;
   return inner ? `<p:spPr>${inner}</p:spPr>` : '<p:spPr/>';
 }
 

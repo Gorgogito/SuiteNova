@@ -27,10 +27,17 @@ const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 /** El gráfico de una parte `c:chartSpace` o `cx:chartSpace`, con su rejilla; o el motivo de no poder mostrarlo. */
-export function readChartPart(xml: string): { spec: ChartSpec; grid: ChartGrid } | { skip: string } {
+/** Los colores del documento que contiene el gráfico: `theme` en el orden lt1, dk1, lt2, dk2, accent1-6, hlink, folHlink (sin `#`). */
+export interface ChartReadOptions {
+  theme?: string[];
+  /** las series con el color automático se leen sin color (quien dibuja pone los acentos) */
+  auto?: boolean;
+}
+
+export function readChartPart(xml: string, opts: ChartReadOptions = {}): { spec: ChartSpec; grid: ChartGrid } | { skip: string } {
   const doc = dmlParser.parse(xml);
   const ex = doc?.chartSpace?.chartData !== undefined;
-  const parsed = ex ? parseChartEx(doc) : parseChart(doc);
+  const parsed = ex ? parseChartEx(doc) : parseChart(doc, opts.theme, opts.auto);
   if ('skip' in parsed) return parsed;
   const caches = readChartCaches(doc);
   // los datos que el gráfico trae sin fórmulas (PowerPoint y Word) van con las referencias que parseChartEx les dio
@@ -108,8 +115,8 @@ export function rewriteChart(original: string, before: { spec: ChartSpec; src: C
 }
 
 /** Como `rewriteChart` para Slides y Writer, donde los datos del gráfico están en una rejilla (la de antes sale de los valores en caché). */
-export function rewriteChartFromGrid(original: string, spec: ChartSpec, grid: ChartGrid): string | null {
-  const read = readChartPart(original);
+export function rewriteChartFromGrid(original: string, spec: ChartSpec, grid: ChartGrid, opts: ChartReadOptions = {}): string | null {
+  const read = readChartPart(original, opts);
   if ('skip' in read) return null;
   const ex = dmlParser.parse(original)?.chartSpace?.chartData !== undefined;
   if (ex !== isExType(spec.type)) return null;
@@ -136,13 +143,13 @@ export const mainChartPath = (raw: Record<string, Uint8Array>): string | undefin
  * (`rewriteChartFromGrid`) y el libro incrustado parcheado celda a celda. Devuelve las mismas partes si no cambió nada, y `null`
  * cuando no se puede conservar el original (cambió de clásico a Office 2016 o al revés): entonces se escribe uno nuevo.
  */
-export async function rewriteRawChart(raw: Record<string, Uint8Array>, spec: ChartSpec, grid: ChartGrid): Promise<Record<string, Uint8Array> | null> {
+export async function rewriteRawChart(raw: Record<string, Uint8Array>, spec: ChartSpec, grid: ChartGrid, opts: ChartReadOptions = {}): Promise<Record<string, Uint8Array> | null> {
   const main = mainChartPath(raw);
   if (!main) return null;
   const xml = dec(raw[main]!);
-  const read = readChartPart(xml);
+  const read = readChartPart(xml, opts);
   if ('skip' in read) return raw; // no se entiende: se conserva sin tocar
-  const merged = rewriteChartFromGrid(xml, spec, grid);
+  const merged = rewriteChartFromGrid(xml, spec, grid, opts);
   if (merged === null) return null;
   if (merged === xml) return raw;
   const out: Record<string, Uint8Array> = { ...raw, [main]: enc(merged) };

@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { esc } from '@suitenova/writer-core';
 import { chartParts, rewriteRawChart, writeGridWorkbook } from '@suitenova/chart-core';
+import { chartOptions } from './chartio';
 import { DEFAULT_CLRMAP } from '../color';
 import type { Background, ColorMap, PicEl, Comment, Deck, Effects, Fill, Hyperlink, Layout, Ln, Master, Slide, SlideElement, TableStyleDef, TableStylePart, TextBody, Theme, Transition } from '../types';
 import { bodyPrXml, clrXml, effectsXml, fillXml, listStyleXml, lnXml, txBodyXml, EMU, type WriteCtx } from './dmlw';
@@ -71,11 +72,11 @@ class Rels {
 export function themeXml(t: Theme, ctx: WriteCtx): string {
   const slot = (n: string, hex: string) => `<a:${n}><a:srgbClr val="${hex.replace('#', '').toUpperCase()}"/></a:${n}>`;
   const c = t.colors;
-  const face = (k: 'major' | 'minor') => `<a:${k}Font><a:latin typeface="${esc(t.fonts[k].latin)}"/><a:ea typeface="${esc(t.fonts[k].ea ?? '')}"/><a:cs typeface="${esc(t.fonts[k].cs ?? '')}"/></a:${k}Font>`;
+  const face = (k: 'major' | 'minor') => `<a:${k}Font><a:latin typeface="${esc(t.fonts[k].latin)}"/><a:ea typeface="${esc(t.fonts[k].ea ?? '')}"/><a:cs typeface="${esc(t.fonts[k].cs ?? '')}"/>${t.fonts[k].scripts ?? ''}</a:${k}Font>`;
   const fills = t.fmt.fills.map((f) => fillXml(f, ctx)).join('');
   const bgs = t.fmt.bgFills.map((f) => fillXml(f, ctx)).join('');
   const lns = t.fmt.lns.map((l) => lnXml(l, ctx)).join('');
-  const efs = t.fmt.effects.map((e) => `<a:effectStyle>${effectsXml(e) || '<a:effectLst/>'}</a:effectStyle>`).join('');
+  const efs = t.fmt.effects.map((e) => `<a:effectStyle>${effectsXml(e) || '<a:effectLst/>'}${e.xml3d ?? ''}</a:effectStyle>`).join('');
   return `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${esc(t.name)}"><a:themeElements><a:clrScheme name="${esc(t.name)}">${slot('dk1', c.dk1)}${slot('lt1', c.lt1)}${slot('dk2', c.dk2)}${slot('lt2', c.lt2)}${slot('accent1', c.accent1)}${slot('accent2', c.accent2)}${slot('accent3', c.accent3)}${slot('accent4', c.accent4)}${slot('accent5', c.accent5)}${slot('accent6', c.accent6)}${slot('hlink', c.hlink)}${slot('folHlink', c.folHlink)}</a:clrScheme><a:fontScheme name="${esc(t.name)}">${face('major')}${face('minor')}</a:fontScheme><a:fmtScheme name="${esc(t.name)}"><a:fillStyleLst>${fills}</a:fillStyleLst><a:lnStyleLst>${lns}</a:lnStyleLst><a:effectStyleLst>${efs}</a:effectStyleLst><a:bgFillStyleLst>${bgs}</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
@@ -85,16 +86,20 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
   const zip = new JSZip();
   // el libro incrustado de cada gráfico nuevo o editado (generarlo es asíncrono; el resto de la escritura no)
   const chartPlans = new Map<string, Record<string, Uint8Array>>();
-  const collectCharts = async (els: SlideElement[]): Promise<void> => {
+  const collectCharts = async (els: SlideElement[], theme: Theme | undefined): Promise<void> => {
     for (const e of els) {
       if (e.kind === 'chart') {
-        const raw = e.raw && Object.keys(e.raw).length ? await rewriteRawChart(e.raw, e.chart, e.grid) : null;
+        const raw = e.raw && Object.keys(e.raw).length ? await rewriteRawChart(e.raw, e.chart, e.grid, chartOptions(theme)) : null;
         chartPlans.set(e.id, raw ?? chartParts(e.chart, e.grid, await writeGridWorkbook(e.grid), 'ppt'));
       }
-      else if (e.kind === 'group') await collectCharts(e.children);
+      else if (e.kind === 'group') await collectCharts(e.children, theme);
     }
   };
-  for (const s of deck.slides) await collectCharts(s.shapes);
+  for (const s of deck.slides) {
+    const masterId = deck.layouts.find((l) => l.id === s.layoutId)?.masterId;
+    const themeId = deck.masters.find((m) => m.id === masterId)?.themeId;
+    await collectCharts(s.shapes, deck.themes.find((x) => x.id === themeId));
+  }
   const warnings: string[] = [];
   const overrides: [string, string][] = [];
   const used = new Set<string>();
@@ -305,37 +310,43 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
   // ---- notes master (needed when any slide has notes)
   const anyNotes = deck.slides.some((s) => s.notes);
   let notesMasterPath: string | undefined;
-  if (anyNotes) {
+  if (anyNotes || deck.notesMasterXml) {
     notesMasterPath = 'ppt/notesMasters/notesMaster1.xml';
     const { w, rels } = makePart(notesMasterPath);
     const nmTheme = `ppt/theme/theme${deck.themes.length + 1}.xml`;
-    addPartRaw(nmTheme, themeXml(deck.themes[0]!, themeCtx.w), 'application/vnd.openxmlformats-officedocument.theme+xml');
+    addPartRaw(nmTheme, deck.notesMasterXml?.theme ?? themeXml(deck.themes[0]!, themeCtx.w), 'application/vnd.openxmlformats-officedocument.theme+xml');
     rels.add(`${RT}/theme`, relative(notesMasterPath, nmTheme));
     const nm = deck.notesMaster;
     const shapes = nm?.shapes?.length
       ? treeXml(nm.shapes, w)
       : `<p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:pPr lvl="0"/><a:r><a:rPr lang="es-ES"/><a:t>Haga clic para modificar los estilos de texto del patrón</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`;
-    const xml = `${XML}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${shapes}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`;
+    const xml = deck.notesMasterXml?.master ?? `${XML}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${shapes}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`;
     addPartRaw(notesMasterPath, xml, 'application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml');
     addPartRaw(relsPathOf(notesMasterPath), rels.xml());
     presRels.add(`${RT}/notesMaster`, relative('ppt/presentation.xml', notesMasterPath));
   }
 
   // ---- slides
+  // `p14:creationId`: PowerPoint keys modern comments (and Morph) on it; a duplicated slide gets its own
+  const creations = new Set<string>();
   deck.slides.forEach((s, i) => {
+    let creation = s.creationId;
+    if (!creation || creations.has(creation)) creation = String(Number.parseInt(guidOf(`${s.id}:${i}`).slice(0, 7), 16));
+    creations.add(creation);
+    const creationXml = `<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="${creation}"/></p:ext></p:extLst>`;
     const path = slidePaths.get(s.id)!;
     const { w, rels } = makePart(path);
     rels.add(`${RT}/slideLayout`, relative(path, layoutPath.get(s.layoutId) ?? layoutPath.get(deck.layouts[0]!.id)!));
     const ov = s.clrMapOvr && Object.keys(s.clrMapOvr).length ? '' : '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>';
     const timing = timingFor(s);
-    const xml = `${XML}<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.showMasterSp === false ? ' showMasterSp="0"' : ''}><p:cSld>${bgXml(s.bg, w)}${treeXml(s.shapes, w)}</p:cSld>${ov}${trXml(s.transition)}${timing}</p:sld>`;
+    const xml = `${XML}<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.showMasterSp === false ? ' showMasterSp="0"' : ''}><p:cSld>${bgXml(s.bg, w)}${treeXml(s.shapes, w)}</p:cSld>${ov}${trXml(s.transition)}${timing}${creationXml}</p:sld>`;
     addPartRaw(path, xml, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml');
     if (s.notes && notesMasterPath) {
       const np = `ppt/notesSlides/notesSlide${i + 1}.xml`;
       const nctx = makePart(np);
       nctx.rels.add(`${RT}/notesMaster`, relative(np, notesMasterPath));
       nctx.rels.add(`${RT}/slide`, relative(np, path));
-      const nx = `${XML}<p:notes ${NS}><p:cSld><p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>${txBodyXml(s.notes as TextBody, nctx.w)}</p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+      const nx = `${XML}<p:notes ${NS}><p:cSld><p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>${txBodyXml(s.notes as TextBody, nctx.w)}</p:sp>${(s.notesExtra ?? []).map((x, k) => x.replace(/(<p:cNvPr\b[^>]*?\bid=")\d+"/, `$1${4 + k}"`)).join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
       addPartRaw(np, nx, 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml');
       addPartRaw(relsPathOf(np), nctx.rels.xml());
       rels.add(`${RT}/notesSlide`, relative(path, np));
@@ -343,7 +354,7 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     if (s.comments?.length) {
       // modern comments (what PowerPoint 365 writes): replies and «resolved» live in the file; the old kind has no place for them
       const cp = `ppt/comments/modernComment_${(256 + i).toString(16).toUpperCase()}_${guidOf(s.id).slice(0, 8)}.xml`;
-      addPartRaw(cp, modernCommentsXml(s.comments, 256 + i), 'application/vnd.ms-powerpoint.comments+xml');
+      addPartRaw(cp, modernCommentsXml(s.comments, 256 + i, creation), 'application/vnd.ms-powerpoint.comments+xml');
       rels.add(RT_COMMENTS, relative(path, cp));
     }
     addPartRaw(relsPathOf(path), rels.xml());
@@ -512,7 +523,7 @@ const when = (at: number): string => new Date(at || Date.now()).toISOString().re
 const bodyXml = (text: string): string => `<p188:txBody><a:bodyPr/><a:lstStyle/>${(text || ' ').split(/\r?\n/).map((l) => `<a:p><a:r><a:rPr lang="es-ES"/><a:t>${esc(l)}</a:t></a:r></a:p>`).join('')}</p188:txBody>`;
 
 /** The comments of one slide as PowerPoint 365 writes them: each comment with its replies, on the slide (`sldId`) at a position (EMU). */
-export function modernCommentsXml(comments: Comment[], sldId: number): string {
+export function modernCommentsXml(comments: Comment[], sldId: number, creation?: string): string {
   const byId = new Map(comments.map((c) => [c.id, c]));
   const rootOf = (c: Comment): Comment => {
     let cur = c;
@@ -524,7 +535,7 @@ export function modernCommentsXml(comments: Comment[], sldId: number): string {
     .map((r) => {
       const replies = comments.filter((c) => c !== r && rootOf(c) === r);
       const rl = replies.length ? `<p188:replyLst>${replies.map((p) => `<p188:reply id="{${commentGuid(p.id)}}" authorId="{${guidOf(p.author)}}" created="${when(p.at)}">${bodyXml(p.text)}</p188:reply>`).join('')}</p188:replyLst>` : '';
-      return `<p188:cm id="{${commentGuid(r.id)}}" authorId="{${guidOf(r.author)}}" created="${when(r.at)}"${r.resolved ? ' status="resolved"' : ''}><pc:sldMkLst xmlns:pc="http://schemas.microsoft.com/office/powerpoint/2013/main/command"><pc:docMk/><pc:sldMk cId="${Number.parseInt(guidOf(String(sldId)).slice(0, 7), 16)}" sldId="${sldId}"/></pc:sldMkLst><p188:pos x="${Math.round(r.x * 12700)}" y="${Math.round(r.y * 12700)}"/>${rl}${bodyXml(r.text)}</p188:cm>`;
+      return `<p188:cm id="{${commentGuid(r.id)}}" authorId="{${guidOf(r.author)}}" created="${when(r.at)}"${r.resolved ? ' status="resolved"' : ''}><pc:sldMkLst xmlns:pc="http://schemas.microsoft.com/office/powerpoint/2013/main/command"><pc:docMk/><pc:sldMk cId="${creation ?? Number.parseInt(guidOf(String(sldId)).slice(0, 7), 16)}" sldId="${sldId}"/></pc:sldMkLst><p188:pos x="${Math.round(r.x * 12700)}" y="${Math.round(r.y * 12700)}"/>${rl}${bodyXml(r.text)}</p188:cm>`;
     })
     .join('');
   return `${XML}<p188:cmLst ${NS_188}>${cm}</p188:cmLst>`;

@@ -122,7 +122,7 @@ export function BackgroundView({ deck, chain, env, w, h }: { deck: Deck; chain: 
 
 const safeId = (s: string) => s.replace(/[^\w-]/g, '_');
 
-function wrapStyle(x: Xfrm): CSSProperties {
+export function wrapStyle(x: Xfrm): CSSProperties {
   const st: CSSProperties = { position: 'absolute', left: x.x, top: x.y, width: x.w, height: x.h };
   if (x.rot) st.transform = `rotate(${x.rot}deg)`;
   return st;
@@ -170,11 +170,10 @@ export function ElementView({ el, ctx }: { el: SlideElement; ctx: CanvasCtx }): 
       const poster = ctx.env.assetUrl(el.poster);
       return (
         <div className="sl-el sl-media" data-id={el.id} style={{ ...wrapStyle(x), background: el.media === 'audio' ? 'transparent' : '#000' }}>
-          {el.media === 'video' && src ? <video src={src} poster={poster || undefined} controls={ctx.media === 'edit'} muted={ctx.media !== 'show' || el.mute} loop={el.loop} style={{ width: '100%', height: '100%', objectFit: 'contain' }} data-autoplay={el.autoplay ? '1' : undefined} /> : poster ? <img src={poster} alt="" style={{ width: '100%', height: '100%', objectFit: 'fill' }} /> : null}
+          {el.media !== 'video' ? null : src ? <video src={src} poster={poster || undefined} controls={ctx.media === 'edit'} muted={ctx.media !== 'show' || el.mute} loop={el.loop} style={{ width: '100%', height: '100%', objectFit: 'contain' }} data-autoplay={el.autoplay ? '1' : undefined} /> : poster ? <img src={poster} alt="" style={{ width: '100%', height: '100%', objectFit: 'fill' }} /> : null}
           {el.media === 'audio' && (
             <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', fontSize: Math.min(x.w, x.h) * 0.6 }} title="Audio">
               {poster ? <img src={poster} alt="" style={{ width: '100%', height: '100%' }} /> : '🔊'}
-              {src && ctx.media === 'edit' && <audio src={src} controls style={{ position: 'absolute', bottom: 0, width: '100%', height: 20 }} />}
               {src && ctx.media === 'show' && <audio src={src} data-autoplay={el.autoplay ? '1' : undefined} loop={el.loop} />}
             </div>
           )}

@@ -358,3 +358,35 @@ describe('series sin nombre en el archivo', () => {
     expect(read.spec.series[0]!.nameRef).toBe('Sheet1!$B$1');
   });
 });
+
+describe('colores del documento al leer un gráfico', () => {
+  const xml = async () => {
+    const { chartXml } = await import('./index');
+    const g = [[null, 'A', 'B'], ['x', 1, 2], ['y', 3, 4]];
+    const spec = { type: 'column' as const, legend: true, series: [{ values: 'Hoja1!$B$2:$B$3' }, { values: 'Hoja1!$C$2:$C$3', color: '#123456' }] };
+    // la primera serie, como la escribe PowerPoint: con su acento
+    return chartXml(spec, gridSource(g)).replace('<c:invertIfNegative', '<c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr><c:invertIfNegative');
+  };
+  const theme = ['FFFFFF', '000000', 'EEEEEE', '222222', '90C226', '54A021', 'E6B91E', 'E76618', 'C42F1A', '918655', '99CA3C', 'B9D181'];
+
+  it('una serie con su acento no fija color; una con color propio lo conserva', async () => {
+    const { readChartPart } = await import('./index');
+    const read = readChartPart(await xml(), { theme, auto: true });
+    if ('skip' in read) throw new Error(read.skip);
+    expect(read.spec.series.map((s) => s.color)).toEqual([undefined, '#123456']);
+  });
+  it('sin `auto`, el acento se resuelve con los colores que se le pasan', async () => {
+    const { readChartPart } = await import('./index');
+    const read = readChartPart(await xml(), { theme });
+    if ('skip' in read) throw new Error(read.skip);
+    expect(read.spec.series[0]!.color).toBe('#90c226');
+  });
+  it('sin cambios, el gráfico se reescribe tal cual', async () => {
+    const { readChartPart, rewriteChartFromGrid } = await import('./index');
+    const original = await xml();
+    const opts = { theme, auto: true };
+    const read = readChartPart(original, opts);
+    if ('skip' in read) throw new Error(read.skip);
+    expect(rewriteChartFromGrid(original, read.spec, read.grid, opts)).toBe(original);
+  });
+});

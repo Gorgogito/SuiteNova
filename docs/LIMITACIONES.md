@@ -678,7 +678,10 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
 - Un error real corregido por el camino: el lector de `.pptx` buscaba mal los rellenos y bordes de los estilos de tabla (`a:tcPr` en lugar de `a:tcStyle`), así que las tablas de PowerPoint salían sin color.
 
 ### Sin verificar
-- **Nada de lo que escribe la suite se ha abierto en PowerPoint ni en LibreOffice**, ni se han abierto archivos reales de PowerPoint para comparar: la corrección se apoya en la especificación y en la ida y vuelta propia. Hay una prueba sobre muestras públicas (`samples.test.ts`) que no se ejecutó con las últimas funciones.
+- **PowerPoint 16 (2026-12-14):** una presentación de 6 diapositivas hecha en PowerPoint, pasada por Nova, se abre en PowerPoint sin diferencias en objetos, posiciones, animaciones, transiciones, notas ni imagen (ver `docs/diseno-slides-powerpoint.md`). Es una sola muestra: el resto de funciones, **LibreOffice** y `.odp` siguen sin comprobar.
+- **Se conservan sin editarlos ni dibujarlos:** formato 3D (bisel, cámara, luz), patrón de notas, encabezado, fecha, pie y número de las páginas de notas, identificadores de objetos y diapositivas, y fuentes del tema por idioma. Al guardar siguen perdiéndose algunos ajustes menores (identificadores de filas y columnas de tabla, estilos de tabla sin usar, miniatura del archivo) y los comentarios antiguos pasan al formato actual de PowerPoint.
+- **3D:** en pantalla las formas e imágenes con bisel o giro 3D se ven planas.
+- **Gráficos de PowerPoint en pantalla:** las etiquetas y el tamaño del texto no son los de PowerPoint (puede saltarse categorías). Los colores de tema que no sean el acento automático de la serie no cambian al cambiar el tema en Nova.
 - El cuadro de impresión de WebView2, la presentación en dos pantallas físicas y los diálogos nativos de Tauri no se pueden probar sin un equipo con esos elementos; la vista de moderador se probó con dos ventanas de Edge.
 - **`.ppt`:** la prueba usa un archivo que se construyó a mano con la estructura de registros; no hay ningún `.ppt` real para contrastar.
 

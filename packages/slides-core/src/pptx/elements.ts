@@ -1,8 +1,9 @@
 import { attrOf, findKid, findKids, fromOMML, kidsOf, ommlString, parseXml, rootOf, tagOf, textOfNode, toTex, type XNode } from '@suitenova/writer-core';
 import { newId } from '../defaults';
 import type { ChartEl, ConnEl, GroupEl, MathBox, MediaEl, OleEl, PicEl, Placeholder, ShapeEl, SlideElement, StyleRef, TableCell, TableEl, Xfrm } from '../types';
+import type { ChartReadOptions } from '@suitenova/chart-core';
 import { readChartPart } from './chartio';
-import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readGeometry, readHyperlink, readLn, readTextBody, readXfrm, type DmlCtx } from './dml';
+import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readGeometry, readHyperlink, readLn, read3d, readTextBody, readXfrm, type DmlCtx } from './dml';
 
 export interface ElementCtx extends DmlCtx {
   /** text of a package part (for charts and SmartArt) */
@@ -15,6 +16,8 @@ export interface ElementCtx extends DmlCtx {
   /** reads the relationships of another part; returns a context bound to it */
   forPart(path: string): ElementCtx;
   path: string;
+  /** theme colours of the slide, layout or master being read, for its charts */
+  charts?: ChartReadOptions;
   /** registers a package part as an asset and returns its id */
   asset(path: string): string | undefined;
 }
@@ -25,8 +28,10 @@ function commonOf(n: XNode, nvTag: string, cNv: string, ctx: ElementCtx) {
   const g = nv(n, nvTag);
   const c = findKid(g, cNv);
   const srcId = numAttr(c, 'id');
+  const guid = findKids(findKid(c, 'extLst'), 'ext').map((x) => findKid(x, 'creationId')).find(Boolean);
   return {
     id: newId(),
+    ...(guid && attrOf(guid, 'id') ? { guid: attrOf(guid, 'id') } : {}),
     ...(srcId !== undefined ? { srcId } : {}),
     ...(attrOf(c ?? {}, 'name') ? { name: attrOf(c!, 'name') } : {}),
     ...(attrOf(c ?? {}, 'descr') ? { descr: attrOf(c!, 'descr') } : {}),
@@ -69,7 +74,7 @@ function readStyle(n: XNode | undefined): StyleRef | undefined {
 }
 
 function geomAndLook(spPr: XNode | undefined, ctx: ElementCtx) {
-  const out: { xfrm?: Xfrm; geom?: ShapeEl['geom']; fill?: ShapeEl['fill']; ln?: ShapeEl['ln']; effects?: ShapeEl['effects']; has3d?: boolean } = {};
+  const out: { xfrm?: Xfrm; geom?: ShapeEl['geom']; fill?: ShapeEl['fill']; ln?: ShapeEl['ln']; effects?: ShapeEl['effects']; has3d?: boolean; xml3d?: string } = {};
   if (!spPr) return out;
   const x = readXfrm(findKid(spPr, 'xfrm'));
   if (x) out.xfrm = x;
@@ -81,7 +86,8 @@ function geomAndLook(spPr: XNode | undefined, ctx: ElementCtx) {
   if (ln) out.ln = ln;
   const ef = readEffects(findKid(spPr, 'effectLst'));
   if (ef) out.effects = ef;
-  if (findKid(spPr, 'scene3d') || findKid(spPr, 'sp3d')) out.has3d = true;
+  const x3d = read3d(spPr);
+  if (x3d) Object.assign(out, { has3d: true, xml3d: x3d });
   return out;
 }
 
@@ -344,7 +350,7 @@ function readGraphicFrame(n: XNode, ctx: ElementCtx): SlideElement | undefined {
     const path = ctx.resolve(rel.target);
     const xml = ctx.part(path);
     if (!xml) return undefined;
-    const model = readChartPart(xml);
+    const model = readChartPart(xml, ctx.charts);
     if ('skip' in model) ctx.warn(`Un gráfico no se pudo interpretar (${model.skip}); se conserva sin cambios.`);
     const el: ChartEl = { kind: 'chart', ...common, ...(xfrm ? { xfrm } : {}), chart: 'skip' in model ? { type: 'column', legend: false, series: [] } : model.spec, grid: 'skip' in model ? [] : model.grid };
     // keep chart part, its rels and the embedded workbook untouched
