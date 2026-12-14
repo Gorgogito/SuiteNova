@@ -142,6 +142,13 @@ export interface WriterDoc {
   customProps?: CustomProperty[];
   /** When the document was first made (ISO). */
   created?: string;
+  /** Document variables (DOCVARIABLE fields read them). */
+  variables?: Record<string, string>;
+  revision?: number;
+  lastModifiedBy?: string;
+  /** Total editing time, in minutes, and the template the document came from (docProps/app.xml). */
+  editMinutes?: number;
+  template?: string;
   /** AutoText and Quick Parts the file carries in its glossary. */
   buildingBlocks?: BuildingBlock[];
   /** Otras propiedades del documento (docProps/core.xml). */

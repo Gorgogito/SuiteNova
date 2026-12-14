@@ -206,6 +206,12 @@ export class WriterCtl {
   company?: string;
   customProps: CustomProperty[] = [];
   created?: string;
+  /** Document variables and the data of the file that fields read. */
+  variables?: Record<string, string>;
+  revision?: number;
+  lastModifiedBy?: string;
+  editMinutes?: number;
+  template?: string;
   /** AutoText and Quick Parts that travel inside this document. */
   buildingBlocks: BuildingBlock[] = [];
   /** Fields show their code instead of their result. */
@@ -681,6 +687,11 @@ export class WriterCtl {
     this.category = doc.category;
     this.company = doc.company;
     this.customProps = doc.customProps ?? [];
+    this.variables = doc.variables;
+    this.revision = doc.revision;
+    this.lastModifiedBy = doc.lastModifiedBy;
+    this.editMinutes = doc.editMinutes;
+    this.template = doc.template;
     this.created = doc.created ?? new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     this.buildingBlocks = doc.buildingBlocks ?? [];
     this.comments = doc.comments;
@@ -776,6 +787,11 @@ export class WriterCtl {
       company: this.company,
       ...(this.customProps.length ? { customProps: this.customProps } : {}),
       created: this.created,
+      ...(this.variables ? { variables: this.variables } : {}),
+      ...(this.revision !== undefined ? { revision: this.revision } : {}),
+      ...(this.lastModifiedBy ? { lastModifiedBy: this.lastModifiedBy } : {}),
+      ...(this.editMinutes !== undefined ? { editMinutes: this.editMinutes } : {}),
+      ...(this.template ? { template: this.template } : {}),
       ...(this.buildingBlocks.length ? { buildingBlocks: this.buildingBlocks } : {}),
       comments: this.comments,
       trackChanges: this.trackChanges,

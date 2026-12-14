@@ -2,10 +2,10 @@
 import { Button, Checkbox, Input, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger, Select } from '@fluentui/react-components';
 import { Icon, getLocale, t } from '@suitenova/core-ui';
 import { DATE_PICTURES, FIELD_CATALOG, collectBookmarks, displayCode, evaluateField, fieldInstr, formatDate, codeToInstr, parseFieldInstr, type BuildingBlock } from '@suitenova/writer-core';
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import type { WriterUI } from './commands';
 import { Modal, field, focusDocSoon } from './dialogs';
-import { allBlocks, deleteBlock, fieldAt, fieldNode, fieldValues, insertBlock, insertDate, saveBlock, selectionContent } from './field-actions';
+import { allBlocks, deleteBlock, fieldAt, fieldNode, fieldValues, importBlocks, insertBlock, insertDate, saveBlock, selectionContent } from './field-actions';
 import './messages-fields';
 
 const locale = (): string => (getLocale() === 'en' ? 'en' : 'es');
@@ -42,6 +42,8 @@ function codeFor(name: string, o: Options): string {
   else if (info.takes === 'bookmark') parts.push(o.bookmark || 'Marcador');
   else if (info.takes === 'sequence') parts.push(o.text || 'Figura');
   else if (info.takes === 'text') parts.push(quote(o.text));
+  else if (info.takes === 'compare') parts.push(quote(o.left || '1'), o.op, quote(o.right));
+  else if (info.takes === 'variable') parts.push(quote(o.text));
   else if (info.takes === 'if') parts.push(o.left || '1', o.op, quote(o.right), quote(o.yes), quote(o.no));
   else if (info.takes === 'formula') parts.push(o.text || '1 + 1');
   if (info.format && o.format) parts.push(o.format);
@@ -142,6 +144,15 @@ export function FieldDialog({ ui, arg, onClose }: { ui: WriterUI; arg?: unknown;
           {info.takes === 'sequence' && input('fl-sequence', 'Nombre de la secuencia', 'text')}
           {info.takes === 'text' && input('fl-text', name === 'MERGEFIELD' ? 'Nombre de la columna' : 'Texto', 'text')}
           {info.takes === 'formula' && input('fl-formula', 'Fórmula', 'text')}
+          {info.takes === 'variable' &&
+            (Object.keys(c.variables ?? {}).length ? select('fl-variable', 'Variable', opts.text, ['', ...Object.keys(c.variables ?? {})].map((v) => [v, v]), (v) => change({ text: v })) : input('fl-text', 'Nombre de la variable', 'text'))}
+          {info.takes === 'compare' && (
+            <>
+              {input('fl-left', 'Primer valor', 'left')}
+              {select('fl-op', 'Comparación', opts.op, OPERATORS.map((o) => [o, o]), (v) => change({ op: v }))}
+              {input('fl-right', 'Segundo valor', 'right')}
+            </>
+          )}
           {info.takes === 'if' && (
             <>
               {input('fl-left', 'Primer valor', 'left')}
@@ -272,6 +283,17 @@ export function BlocksDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
   const blocks = allBlocks(c);
   const [at, setAt] = useState(0);
   const current = blocks[Math.min(at, blocks.length - 1)];
+  const [notice, setNotice] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+  const importFrom = async (file: File) => {
+    try {
+      const n = await importBlocks(new Uint8Array(await file.arrayBuffer()));
+      setNotice(n ? t('Bloques importados: {n}', { n }) : t('El archivo no tiene Autotexto ni partes rápidas.'));
+    } catch (e) {
+      setNotice(e instanceof DOMException && e.name === 'QuotaExceededError' ? t('No hay espacio en este equipo para tantos bloques.') : t('No se pudo leer el archivo.'));
+    }
+    setVersion((x) => x + 1);
+  };
   const insert = () => {
     const v = c.view;
     if (v && current) insertBlock(current)(v.state, v.dispatch);
@@ -291,6 +313,7 @@ export function BlocksDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
       width={560}
       actions={
         <>
+          <Button onClick={() => fileRef.current?.click()}>{t('Importar…')}</Button>
           <Button onClick={remove} disabled={!current}>
             {t('Eliminar')}
           </Button>
@@ -301,6 +324,20 @@ export function BlocksDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
         </>
       }
     >
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".dotx,.dotm,.docx,.docm"
+        hidden
+        data-testid="blocks-file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void importFrom(f);
+        }}
+      />
+      <p style={{ marginTop: 0, fontSize: 12 }}>{t('Word guarda los suyos en Normal.dotm y en Building Blocks.dotx, dentro de la carpeta AppData\\Roaming\\Microsoft.')}</p>
+      {notice && <p role="status">{notice}</p>}
       {blocks.length === 0 ? (
         <p>{t('No hay bloques de creación. Seleccione texto y use Insertar > Partes rápidas > Guardar selección.')}</p>
       ) : (

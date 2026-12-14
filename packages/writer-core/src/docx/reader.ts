@@ -20,6 +20,7 @@ import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape
 import { fromWordDate, parseFieldInstr } from './shared';
 import { FIELD_CLOSE, FIELD_OPEN, FIELD_SEP } from '../fields';
 import type { BuildingBlock } from './model';
+import type { RowRepeat } from '../schema';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
 
 // ---------- property bags ----------
@@ -1648,7 +1649,8 @@ class Converter {
       const y = side('top') ?? side('bottom');
       if ((x !== undefined && x !== 108) || (y !== undefined && y !== 0)) tblProps.padding = { x: twipsToPt(x ?? 108), y: twipsToPt(y ?? 0) };
     }
-    const firstTr = findKids(t, 'tr')[0];
+    const trs = tableRows(t);
+    const firstTr = trs[0]?.tr;
     if (firstTr && findKid(findKid(firstTr, 'trPr'), 'tblHeader')) tblProps.headerRow = true;
     const cap = attrOf(findKid(tblPr, 'tblCaption') ?? {}, 'val');
     const dsc = attrOf(findKid(tblPr, 'tblDescription') ?? {}, 'val');
@@ -1664,12 +1666,12 @@ class Converter {
     interface Cell { col: number; span: number; rowspan: number; node: XNode }
     const rows: Cell[][] = [];
     const origin: (Cell | undefined)[] = [];
-    for (const tr of findKids(t, 'tr')) {
+    for (const { tr } of trs) {
       const row: Cell[] = [];
       let col = 0;
       const trPr = findKid(tr, 'trPr');
       if (findKid(trPr, 'gridBefore')) col += num(attrOf(findKid(trPr, 'gridBefore')!, 'val')) ?? 0;
-      for (const tc of findKids(tr, 'tc')) {
+      for (const tc of unwrapped(tr, 'tc')) {
         const tcPr = findKid(tc, 'tcPr');
         const span = num(attrOf(findKid(tcPr, 'gridSpan') ?? {}, 'val')) ?? 1;
         const vm = findKid(tcPr, 'vMerge');
@@ -1685,7 +1687,7 @@ class Converter {
       }
       rows.push(row);
     }
-    const trNodes = rows.map((row) => {
+    const trNodes = rows.map((row, at) => {
       const cells = row.map((c) => {
         const tcPr = findKid(c.node, 'tcPr');
         const shd = attrOf(findKid(tcPr, 'shd') ?? {}, 'fill');
@@ -1699,10 +1701,46 @@ class Converter {
           content.length ? content : [nodeTypes.paragraph!.create()],
         );
       });
-      return nodeTypes.table_row!.create(null, cells.length ? cells : [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])]);
+      return nodeTypes.table_row!.create({ repeat: trs[at]!.repeat }, cells.length ? cells : [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])]);
     });
     return nodeTypes.table!.create({ borders, ...tblProps }, trNodes.length ? trNodes : [nodeTypes.table_row!.create(null, [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])])]);
   }
+}
+
+/** The children of one kind, also the ones inside content controls or custom XML wrapped around them. */
+function unwrapped(node: XNode, tag: string): XNode[] {
+  return kidsOf(node).flatMap((k) => {
+    const t = tagOf(k);
+    if (t === tag) return [k];
+    if (t === 'sdt') return unwrapped(findKid(k, 'sdtContent') ?? {}, tag);
+    return t === 'customXml' || t === 'smartTag' ? unwrapped(k, tag) : [];
+  });
+}
+
+/** The rows of a table, each with the repeating section and item it belongs to. */
+function tableRows(table: XNode): { tr: XNode; repeat: RowRepeat | null }[] {
+  const out: { tr: XNode; repeat: RowRepeat | null }[] = [];
+  for (const k of kidsOf(table)) {
+    const tag = tagOf(k);
+    if (tag === 'tr') out.push({ tr: k, repeat: null });
+    if (tag === 'customXml') out.push(...tableRows(k));
+    if (tag !== 'sdt') continue;
+    const pr = findKid(k, 'sdtPr');
+    const content = findKid(k, 'sdtContent') ?? {};
+    if (!findKid(pr, 'repeatingSection')) {
+      out.push(...tableRows(content));
+      continue;
+    }
+    const { id, tag: name, title } = controlAttrs(pr);
+    let item = 0;
+    for (const entry of kidsOf(content)) {
+      const trs = tagOf(entry) === 'sdt' ? unwrapped(findKid(entry, 'sdtContent') ?? {}, 'tr') : tagOf(entry) === 'tr' ? [entry] : [];
+      if (!trs.length) continue;
+      for (const tr of trs) out.push({ tr, repeat: { id: id || 'rs', title, tag: name, item } });
+      item++;
+    }
+  }
+  return out;
 }
 
 /** The borders of a cell (`w:tcBorders`) as the cell attribute: `{ t, r, b, l }`, null for a side that is there to say "no line". */
@@ -2435,6 +2473,18 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
       return { name: attrOf(p, 'name') ?? '', type: value ? tagOf(value) : 'lpwstr', value: value ? textOfNode(value) : '' };
     });
     if (props.length) doc.customProps = props.filter((p) => p.name);
+  }
+  const revision = Number(coreProp('cp:revision'));
+  if (Number.isInteger(revision) && revision > 0) doc.revision = revision;
+  const lastBy = coreProp('cp:lastModifiedBy');
+  if (lastBy) doc.lastModifiedBy = lastBy;
+  const minutes = app && /<TotalTime>(\d+)<\/TotalTime>/.exec(app)?.[1];
+  if (minutes) doc.editMinutes = Number(minutes);
+  const template = app && /<Template>([^<]*)<\/Template>/.exec(app)?.[1];
+  if (template) doc.template = template;
+  if (settings) {
+    const vars = findKids(findKid(settings, 'docVars'), 'docVar');
+    if (vars.length) doc.variables = Object.fromEntries(vars.map((v) => [attrOf(v, 'name') ?? '', attrOf(v, 'val') ?? '']));
   }
   const blocks = await readGlossary(zip, sh);
   if (blocks.length) doc.buildingBlocks = blocks;

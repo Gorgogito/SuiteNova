@@ -295,7 +295,8 @@ export function computeFieldResults(doc: PMNode, ctx: RefContext): Map<number, s
   // the formulas of table cells: one reads the results of the others, so they are computed again until none changes (a chain of formulas is as long as it is)
   const formulas: { pos: number; formula: string }[] = [];
   doc.descendants((node, pos) => {
-    if (node.type.name === 'field' && node.attrs.kind === 'formula') formulas.push({ pos, formula: String(node.attrs.arg ?? '') });
+    // outside a table a formula is one of the fields of the text: it is not worked out here
+    if (node.type.name === 'field' && node.attrs.kind === 'formula' && inTable(doc, pos)) formulas.push({ pos, formula: String(node.attrs.arg ?? '') });
     return true;
   });
   if (formulas.length) {
@@ -315,6 +316,12 @@ export function computeFieldResults(doc: PMNode, ctx: RefContext): Map<number, s
   }
   return out;
 }
+
+const inTable = (doc: PMNode, pos: number): boolean => {
+  const $p = doc.resolve(pos);
+  for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'table') return true;
+  return false;
+};
 
 function seqAt(doc: PMNode, paraPos: number, label: string): number {
   let n = 0;

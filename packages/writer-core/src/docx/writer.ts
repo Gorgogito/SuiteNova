@@ -20,6 +20,7 @@ import { inheritedDef, isList, type ListDef, type ListLevel } from '../lists';
 import { anchorXml, keptAnchor } from './anchor';
 import { shapeStyleXml, type ShapeStyle } from './shape-style';
 import { splitInstr } from '../fields';
+import type { RowRepeat } from '../schema';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
 import { commentsExtendedXml, commentsXml, customXmlParts, footnotesXml, settingsXml, watermarkParagraph, type NoteOut } from './writer-parts';
 
@@ -845,7 +846,39 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
   out += `<w:tblGrid>${grid.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
   const occ: { left: number; span: number }[] = [];
   let rowIndex = 0;
+  // the open repeating section and item: their rows are wrapped in structured tags
+  let section: string | null = null;
+  let item: number | null = null;
+  const closeItem = () => {
+    if (item !== null) out += '</w:sdtContent></w:sdt>';
+    item = null;
+  };
+  const closeSection = () => {
+    closeItem();
+    if (section !== null) out += '</w:sdtContent></w:sdt>';
+    section = null;
+  };
+  const repeats: (RowRepeat | null)[] = [];
+  t.forEach((row) => repeats.push(row.attrs.repeat as RowRepeat | null));
+  for (let i = 1; i < repeats.length; i++) {
+    if (repeats[i]) continue;
+    const before = repeats[i - 1];
+    if (before && repeats.slice(i + 1).find(Boolean)?.id === before.id) repeats[i] = before;
+  }
   t.forEach((row) => {
+    const repeat = repeats[rowIndex] ?? null;
+    if (!repeat || repeat.id !== section) closeSection();
+    if (repeat) {
+      if (section === null) {
+        out += `<w:sdt><w:sdtPr>${repeat.title ? `<w:alias w:val="${esc(repeat.title)}"/>` : ''}${repeat.tag ? `<w:tag w:val="${esc(repeat.tag)}"/>` : ''}<w:id w:val="${ctx.sdtId++}"/><w15:repeatingSection/></w:sdtPr><w:sdtContent>`;
+        section = repeat.id;
+      }
+      if (item !== repeat.item) {
+        closeItem();
+        out += `<w:sdt><w:sdtPr><w:id w:val="${ctx.sdtId++}"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent>`;
+        item = repeat.item;
+      }
+    }
     out += rowIndex++ === 0 && t.attrs.headerRow ? '<w:tr><w:trPr><w:tblHeader/></w:trPr>' : '<w:tr>';
     let col = 0;
     const flushOcc = () => {
@@ -878,6 +911,7 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
     flushOcc();
     out += '</w:tr>';
   });
+  closeSection();
   return out + '</w:tbl>';
 }
 
@@ -1391,9 +1425,9 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   const created = doc.created && /^\d{4}-\d\d-\d\dT/.test(doc.created) ? doc.created : now;
   zip.file(
     'docProps/core.xml',
-    `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(doc.title ?? '')}</dc:title><dc:subject>${esc(doc.subject ?? '')}</dc:subject><dc:creator>${esc(doc.author ?? '')}</dc:creator><cp:keywords>${esc(doc.keywords ?? '')}</cp:keywords><dc:description>${esc(doc.description ?? '')}</dc:description><cp:category>${esc(doc.category ?? '')}</cp:category><dcterms:created xsi:type="dcterms:W3CDTF">${esc(created)}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
+    `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(doc.title ?? '')}</dc:title><dc:subject>${esc(doc.subject ?? '')}</dc:subject><dc:creator>${esc(doc.author ?? '')}</dc:creator><cp:keywords>${esc(doc.keywords ?? '')}</cp:keywords><dc:description>${esc(doc.description ?? '')}</dc:description><cp:category>${esc(doc.category ?? '')}</cp:category>${doc.lastModifiedBy ? `<cp:lastModifiedBy>${esc(doc.lastModifiedBy)}</cp:lastModifiedBy>` : ''}${doc.revision ? `<cp:revision>${doc.revision}</cp:revision>` : ''}<dcterms:created xsi:type="dcterms:W3CDTF">${esc(created)}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
   );
-  zip.file('docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Nova Writer</Application>${doc.company ? `<Company>${esc(doc.company)}</Company>` : ''}</Properties>`);
+  zip.file('docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Nova Writer</Application>${doc.template ? `<Template>${esc(doc.template)}</Template>` : ''}${doc.editMinutes !== undefined ? `<TotalTime>${doc.editMinutes}</TotalTime>` : ''}${doc.company ? `<Company>${esc(doc.company)}</Company>` : ''}</Properties>`);
   if (doc.customProps?.length) {
     zip.file(
       'docProps/custom.xml',

@@ -73,6 +73,14 @@ function Get-Facts($word, $path) {
       $facts["control $i"] = "tipo={0} titulo={1} etiqueta={2} texto={3}" -f $c.Type, $c.Title, $c.Tag, ([string]$c.Range.Text -replace "`r", "/")
       if ($c.Type -eq 9) { $facts["control $i"] += " elementos=$($c.RepeatingSectionItems.Count)" }
     }
+    # the fields of headers and footers
+    $i = 0
+    foreach ($sec in $d.Sections) {
+      foreach ($hf in @($sec.Headers(1), $sec.Footers(1))) {
+        foreach ($fl in $hf.Range.Fields) { $i++; $facts["campo de zona $i"] = "{0} => {1}" -f (([string]$fl.Code.Text).Trim() -replace "\s+", " "), [string]$fl.Result.Text }
+      }
+    }
+    foreach ($v in $d.Variables) { $facts["variable $($v.Name)"] = $v.Value }
     # where every floating object is and how the text goes around it
     $i = 0
     foreach ($s in $d.Shapes) {

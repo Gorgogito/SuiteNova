@@ -94,6 +94,12 @@ export function fieldInstr(f: FieldSpec): string {
   }
 }
 
+const RAW_FIELDS = new Set(
+  ('ADDRESSBLOCK ADVANCE AUTONUM AUTONUMLGL AUTONUMOUT AUTOTEXT AUTOTEXTLIST BARCODE BIDIOUTLINE COMMENTS COMPARE CREATEDATE DISPLAYBARCODE DOCPROPERTY DOCVARIABLE ' +
+    'EDITTIME EQ FILESIZE GOTOBUTTON GREETINGLINE INFO KEYWORDS LASTSAVEDBY LISTNUM MACROBUTTON MERGEBARCODE MERGEREC MERGESEQ NUMCHARS NUMWORDS PRINT PRINTDATE ' +
+    'PRIVATE QUOTE RD REVNUM SAVEDATE STYLEREF SUBJECT SYMBOL TA TC TEMPLATE USERADDRESS USERINITIALS USERNAME').split(' '),
+);
+
 /** Understand the instruction of a field; `null` when it is one we do not model. */
 export function parseFieldInstr(instr: string): FieldSpec | null {
   if (/^\s*=/.test(instr)) return { kind: 'formula', arg: instr.replace(/^\s*=\s*/, '').trim(), switches: null };
@@ -153,26 +159,10 @@ export function parseFieldInstr(instr: string): FieldSpec | null {
     case 'ASK':
     case 'FILLIN':
       return { kind: 'merge-rule', arg: word, switches: rest };
-    // fields Nova does not work out: kept as they are, with the result they had, so that Word can still update them
-    case 'STYLEREF':
-    case 'DOCPROPERTY':
-    case 'DOCVARIABLE':
-    case 'SAVEDATE':
-    case 'CREATEDATE':
-    case 'PRINTDATE':
-    case 'USERNAME':
-    case 'NUMWORDS':
-    case 'NUMCHARS':
-    case 'FILESIZE':
-    case 'SUBJECT':
-    case 'KEYWORDS':
-    case 'LASTSAVEDBY':
-    case 'TEMPLATE':
-    case 'QUOTE':
-    case 'COMMENTS':
-      return { kind: 'raw', arg: instr.trim(), switches: null };
     default:
-      return null;
+      // the rest of Word's fields are kept as they are, with their result. Not the ones whose result is real content
+      // (pictures, linked text) nor the legacy form fields, which stay as that content
+      return RAW_FIELDS.has(word) ? { kind: 'raw', arg: instr.trim(), switches: null } : null;
   }
 }
 

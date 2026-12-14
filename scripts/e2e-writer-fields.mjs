@@ -195,6 +195,79 @@ await check('sección repetida: crear, agregar y quitar un elemento', async () =
   await shot('seccion-repetida');
 });
 
+await check('fórmulas fuera de tabla, SET y números con letras', async () => {
+  await newLine();
+  const custom = async (code) => {
+    await textGroup('Partes rápidas');
+    await page.getByRole('menuitem', { name: 'Insertar campo…' }).click();
+    await dialog().getByLabel('Código del campo').fill(code);
+    await dialog().getByRole('button', { name: 'Aceptar' }).click();
+    await focus();
+    await page.keyboard.insertText(' ');
+  };
+  await custom('SET Precio "25"');
+  await custom('= Precio * 4');
+  await custom('= 1234 \\* CardText');
+  await custom('SYMBOL 169');
+  await page.keyboard.press('F9');
+  await page.waitForTimeout(300);
+  assert.deepEqual((await fields()).slice(-3).map((f) => f.result), ['100', 'Mil doscientos treinta y cuatro', '©']);
+});
+
+await check('sección repetida de filas de una tabla', async () => {
+  await page.evaluate(() => {
+    const c = window.__novaWriter.ctl;
+    const v = c.mainView;
+    // a new paragraph at the end of the text, outside the repeating section made above
+    const section = v.state.doc.child(v.state.doc.childCount - 1);
+    const end = v.state.doc.content.size - 1;
+    v.dispatch(v.state.tr.insert(end, section.type.schema.nodes.paragraph.create(null, section.type.schema.text('Tabla'))));
+    const { nodes } = v.state.schema;
+    const cell = (t) => nodes.table_cell.create(null, nodes.paragraph.create(null, v.state.schema.text(t)));
+    const table = nodes.table.create(null, ['Producto', 'Lápiz', 'Total'].map((t) => nodes.table_row.create(null, [cell(t), cell('x')])));
+    const last = v.state.doc.content.size - 1;
+    v.dispatch(v.state.tr.insert(last, table));
+    c.focus();
+  });
+  await page.locator('.ProseMirror td', { hasText: 'Lápiz' }).click();
+  await tab('Programador');
+  const pick = async (name) => {
+    await page.locator('button[aria-haspopup="menu"]', { hasText: 'Sección repetida' }).first().click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    await page.waitForTimeout(300);
+  };
+  const rows = () => page.locator('.ProseMirror tr.nw-row-repeat').count();
+  await pick('Sección repetida');
+  assert.equal(await rows(), 1);
+  await pick('Agregar elemento');
+  await pick('Agregar elemento');
+  assert.equal(await rows(), 3);
+  await pick('Quitar elemento');
+  assert.equal(await rows(), 2);
+  await shot('filas-repetidas');
+});
+
+await check('organizador: importar los bloques de una plantilla', async () => {
+  const b64 = await page.evaluate(async () => {
+    const w = window.__novaWriter;
+    const doc = w.ctl.toWriterDoc();
+    const block = { name: 'membrete', gallery: 'autoText', category: 'General', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Oficina central' }] }] };
+    const { data } = await w.docx.writeDocx({ ...doc, buildingBlocks: [block] });
+    let s = '';
+    for (const b of data) s += String.fromCharCode(b);
+    return btoa(s);
+  });
+  await tab('Insertar');
+  await textGroup('Partes rápidas');
+  await page.getByRole('menuitem', { name: 'Organizador de bloques de creación…' }).click();
+  await dialog().getByTestId('blocks-file').setInputFiles({ name: 'plantilla.dotx', mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64') });
+  await dialog().getByRole('status').waitFor();
+  assert.match(await dialog().getByRole('status').innerText(), /1$/);
+  assert.equal(await dialog().getByRole('option', { name: /membrete/ }).count(), 1);
+  await shot('importar');
+  await dialog().getByRole('button', { name: 'Cerrar' }).click();
+});
+
 await check('todo se conserva al guardar .docx y volver a abrir', async () => {
   await page.evaluate(() => {
     const c = window.__novaWriter.ctl;
@@ -209,6 +282,7 @@ await check('todo se conserva al guardar .docx y volver a abrir', async () => {
       c.body.descendants((n) => {
         if (n.type.name === 'field') out.push(`${n.attrs.kind}:${n.attrs.switches}:${n.attrs.result}`);
         if (n.type.name === 'content_control_block') out.push(`bloque:${n.attrs.kind}`);
+        if (n.type.name === 'table_row' && n.attrs.repeat) out.push(`fila:${n.attrs.repeat.item}`);
       });
       return { out, blocks: c.buildingBlocks.map((b) => `${b.gallery}/${b.name}`), props: c.customProps, company: c.company };
     });

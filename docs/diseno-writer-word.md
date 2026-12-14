@@ -198,3 +198,8 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
 - **Comprobado:** `scripts/e2e-writer-fields.mjs` (8 comprobaciones); el documento creado en Nova abierto en Word 16
   (mismos valores tras actualizar allí los campos, sección repetida con 2 elementos); y una plantilla de Word pasada por
   Nova, en la que Word ve los mismos 2 bloques de creación.
+- **Límites cerrados después (mismo día):** filas de tabla como sección repetida (antes se perdían al abrir: en una muestra con campos
+  y una tabla repetida, 25 diferencias → 4, las 4 de resultados con formato mezclado); bloques de creación importados desde
+  plantillas de Word; más campos calculados, variables del documento y números con letras (comprobados contra Word 16); y
+  corregido un fallo de la fase: una fórmula fuera de una tabla daba «!Error de sintaxis» al actualizar. 11 comprobaciones
+  en el e2e; Word ve las secciones repetidas creadas en Nova con sus 2 elementos.

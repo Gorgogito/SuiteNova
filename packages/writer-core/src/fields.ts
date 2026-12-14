@@ -1,6 +1,11 @@
 // Campos de Word: cómo se lee una instrucción y con qué texto se muestra. Sirve para «Insertar campo», «Actualizar campos»
 // y las zonas de encabezado y pie. Lo que no se sabe calcular devuelve null y el campo conserva el resultado que tenía.
 
+import { fieldFormula } from './field-formula';
+import { cardinalText, dollarText, ordinalText } from './number-words';
+
+const NOT_REPRESENTABLE = '¡Error! No se puede presentar el número con el formato especificado.';
+
 /** A field inside the instruction of another one is kept between these (private use characters): start, its result, end. */
 export const FIELD_OPEN = '\uE000';
 export const FIELD_SEP = '\uE001';
@@ -69,6 +74,14 @@ export interface FieldValues {
   /** The text of the nearest paragraph with that style. */
   styleText?: (style: string) => string | null;
   bookmarkText?: (name: string) => string | null;
+  /** The variables of the document (DOCVARIABLE). */
+  variables?: Record<string, string>;
+  template?: string;
+  revision?: number;
+  editMinutes?: number;
+  lastSavedBy?: string;
+  section?: number;
+  sectionPages?: number;
 }
 
 // ------------------------------------------------------------------------------------------------ formats
@@ -155,6 +168,15 @@ export function applyFieldFormat(value: string, switches: string | null | undefi
       // the case of the switch is the case of the letters
       case 'roman': if (whole) out = f[0] === 'R' ? toRoman(n).toUpperCase() : toRoman(n); break;
       case 'alphabetic': if (whole) out = f[0] === 'A' ? toLetters(n).toUpperCase() : toLetters(n); break;
+      case 'hex': if (whole) out = n.toString(16).toUpperCase(); break;
+      case 'cardtext':
+      case 'ordtext':
+      case 'dollartext': {
+        if (out.trim() === '' || !Number.isFinite(n)) break;
+        const words = f.toLowerCase() === 'cardtext' ? cardinalText(Math.round(n), locale) : f.toLowerCase() === 'ordtext' ? ordinalText(Math.round(n), locale) : dollarText(n, locale);
+        out = words ?? NOT_REPRESENTABLE;
+        break;
+      }
       case 'ordinal': if (whole) out = locale.startsWith('es') ? `${n}.º` : `${n}${['th', 'st', 'nd', 'rd'][n % 10 < 4 && Math.floor(n / 10) % 10 !== 1 ? n % 10 : 0]}`; break;
       default: break;
     }
@@ -219,10 +241,21 @@ const PROPERTY: Record<string, (v: FieldValues) => string | number | Date | null
 
 /** The text a field shows, or null when it cannot be worked out here (it keeps what it had). */
 export function evaluateField(instr: string, values: FieldValues): string | null {
+  const formula = /^\s*=/.test(instr);
   // the fields inside are worked out first; the one that cannot keeps its result
   const flat = splitInstr(instr)
-    .map((p) => (typeof p === 'string' ? p : quoted(evaluateField(p.instr, values) ?? p.result)))
+    .map((p) => (typeof p === 'string' ? p : ((v) => (formula ? v : quoted(v)))(evaluateField(p.instr, values) ?? p.result)))
     .join('');
+  if (formula) {
+    const cut = flat.search(/\\[*#]/);
+    const body = flat.slice(flat.indexOf('=') + 1, cut < 0 ? undefined : cut);
+    const n = fieldFormula(body, (name) => {
+      const text = values.bookmarkText?.(name);
+      const value = text === null || text === undefined ? NaN : Number(text.replace(/[^0-9.\-]/g, ''));
+      return Number.isFinite(value) && /\d/.test(text!) ? value : null;
+    });
+    return n === null ? null : applyFieldFormat(String(n), cut < 0 ? '' : flat.slice(cut), values.locale ?? 'es');
+  }
   const { name, args, switches, picture } = parseInstruction(flat);
   const locale = values.locale ?? 'es';
   const date = (d: Date | null | undefined, or: string): string | null => (d ? formatDate(d, picture ?? or, locale) : null);
@@ -240,7 +273,25 @@ export function evaluateField(instr: string, values: FieldValues): string | null
       case 'COMMENTS': return values.comments ?? '';
       case 'FILENAME': return values.fileName ?? null;
       case 'USERNAME':
-      case 'LASTSAVEDBY': return values.userName ?? null;
+      case 'LASTSAVEDBY': return values.lastSavedBy ?? values.userName ?? null;
+      case 'USERINITIALS': return values.userName === undefined ? null : values.userName.split(/\s+/).map((w) => w.charAt(0)).join('').toUpperCase();
+      case 'DOCVARIABLE': return Object.entries(values.variables ?? {}).find(([k]) => k.toLowerCase() === (args[0] ?? '').toLowerCase())?.[1] ?? 'Error: no se encuentra la variable del documento.';
+      case 'TEMPLATE': return values.template ?? null;
+      case 'REVNUM': return values.revision === undefined ? null : String(values.revision);
+      case 'EDITTIME': return values.editMinutes === undefined ? null : String(values.editMinutes);
+      case 'SECTION': return values.section === undefined ? null : String(values.section);
+      case 'SECTIONPAGES': return values.sectionPages === undefined ? null : String(values.sectionPages);
+      case 'SYMBOL': {
+        const code = Number(args[0]);
+        return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : (args[0] ?? '');
+      }
+      // the name of the macro comes first; what is left is the text of the button
+      case 'MACROBUTTON': return args.slice(1).join(' ');
+      case 'SET': return args.slice(1).join(' ');
+      case 'COMPARE': {
+        const [a, op, b] = args;
+        return a === undefined || b === undefined || !op || !/^(=|<>|<|>|<=|>=)$/.test(op) ? null : compare(a, op, b) ? '1' : '0';
+      }
       case 'PAGE': return values.page === undefined ? null : String(values.page);
       case 'NUMPAGES': return values.pages === undefined ? null : String(values.pages);
       case 'NUMWORDS': return values.words === undefined ? null : String(values.words);
@@ -275,7 +326,7 @@ export interface FieldInfo {
   category: string;
   description: string;
   /** What it needs: a date format, a property, a style, a bookmark, a sequence name or free text. */
-  takes?: 'date' | 'property' | 'style' | 'bookmark' | 'sequence' | 'text' | 'if' | 'formula';
+  takes?: 'date' | 'property' | 'style' | 'bookmark' | 'sequence' | 'text' | 'if' | 'formula' | 'compare' | 'variable';
   /** Whether «\*» formats make sense: letters or numbers. */
   format?: 'text' | 'number';
 }
@@ -303,6 +354,9 @@ export const FIELD_CATALOG: FieldInfo[] = [
   { name: 'IF', category: 'Ecuaciones y condiciones', description: 'Un texto u otro según una comparación.', takes: 'if' },
   { name: '=', category: 'Ecuaciones y condiciones', description: 'El resultado de una fórmula.', takes: 'formula' },
   { name: 'QUOTE', category: 'Ecuaciones y condiciones', description: 'Un texto literal.', takes: 'text', format: 'text' },
+  { name: 'COMPARE', category: 'Ecuaciones y condiciones', description: '1 si la comparación se cumple y 0 si no.', takes: 'compare' },
+  { name: 'DOCVARIABLE', category: 'Información del documento', description: 'Una variable del documento.', takes: 'variable', format: 'text' },
+  { name: 'SYMBOL', category: 'Ecuaciones y condiciones', description: 'Un carácter por su número.', takes: 'text' },
   { name: 'MERGEFIELD', category: 'Correspondencia', description: 'Una columna del origen de datos.', takes: 'text', format: 'text' },
 ];
 

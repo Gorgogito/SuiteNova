@@ -1371,4 +1371,5 @@
 .nw-codes .nw-field::after { content: attr(data-code); font-size: 11pt; font-family: Consolas, monospace; background: #e6e6e6; white-space: pre-wrap; }
 /* secciones repetidas */
 .nw-ccb-repeating { outline: 1px dashed #8a8a8a; outline-offset: 4px; }
+tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
 .nw-ccb-item + .nw-ccb-item { border-top: 1px dotted #b0b0b0; }

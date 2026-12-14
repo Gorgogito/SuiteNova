@@ -105,6 +105,8 @@ export function settingsXml(doc: WriterDoc, ctx: CtxLike): string {
     out += `<w:endnotePr><w:numFmt w:val="${fmt(doc.notes.endnoteFormat)}"/><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>`;
   }
   out += '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+  const vars = Object.entries(doc.variables ?? {});
+  if (vars.length) out += `<w:docVars>${vars.map(([k, v]) => `<w:docVar w:name="${esc(k)}" w:val="${esc(v)}"/>`).join('')}</w:docVars>`;
   return `${XML_HEAD}<w:settings ${W_NS}>${out}</w:settings>`;
 }
 

@@ -2,6 +2,18 @@ import { registerMessages } from '@suitenova/core-ui';
 
 registerMessages('en', {
   'Campo': 'Field',
+  'Importar…': 'Import…',
+  'Bloques importados: {n}': 'Imported blocks: {n}',
+  'El archivo no tiene Autotexto ni partes rápidas.': 'The file has no AutoText or Quick Parts.',
+  'No hay espacio en este equipo para tantos bloques.': 'There is no room on this computer for that many blocks.',
+  'No se pudo leer el archivo.': 'The file could not be read.',
+  'Word guarda los suyos en Normal.dotm y en Building Blocks.dotx, dentro de la carpeta AppData\\Roaming\\Microsoft.': 'Word keeps its own in Normal.dotm and Building Blocks.dotx, inside the AppData\\Roaming\\Microsoft folder.',
+  '1 si la comparación se cumple y 0 si no.': '1 if the comparison holds, 0 otherwise.',
+  'Una variable del documento.': 'A variable of the document.',
+  'Un carácter por su número.': 'A character by its number.',
+  'Variable': 'Variable',
+  'Nombre de la variable': 'Variable name',
+  'Convierte los párrafos, las tablas o las filas de una tabla seleccionados en un bloque que se puede repetir.': 'Turns the selected paragraphs, tables or table rows into a block that can be repeated.',
   'Insertar campo…': 'Insert field…',
   'Insertar campo': 'Insert field',
   'Editar campo…': 'Edit field…',

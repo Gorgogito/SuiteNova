@@ -279,9 +279,10 @@ describe('formulas in a table', () => {
     const t = nodeTypes.table!.create(null, [row(num('1,5')), row(num('2,25')), row(cellOf(fieldIn('SUM(ABOVE) \\# "0.00"')))]);
     expect(results(tableDoc(t), ',')).toEqual(['3,75']);
   });
-  it('a formula outside a table is a syntax error, and an error inside shows its message', () => {
+  it('a formula outside a table is left to the fields of the text, and an error inside shows its message', () => {
     const p = nodeTypes.paragraph!.create(null, [fieldIn('1+1')]);
-    expect(results(nodeTypes.doc!.create(null, [nodeTypes.section!.create({ id: 's' }, [p])]))).toEqual(['!Error de sintaxis']);
+    // the table pass says nothing about it: evaluateField works it out, as Word does (see fields.test.ts)
+    expect(results(nodeTypes.doc!.create(null, [nodeTypes.section!.create({ id: 's' }, [p])])).filter(Boolean)).toEqual([]);
     const t = nodeTypes.table!.create(null, [row(cellOf(fieldIn('1/0')))]);
     expect(results(tableDoc(t))).toEqual(['!División por cero']);
   });

@@ -27,8 +27,8 @@ export function fieldCommands(ui: WriterUI): CommandDef[] {
   add({ id: 'writer.blocks.manage', label: 'Organizador de bloques de creación…', icon: 'book', run: () => ui.openDialog('blocks') });
   add({ id: 'writer.blocks.expand', label: 'Completar Autotexto', icon: 'spell', shortcut: 'F3', description: 'Cambia el nombre de un Autotexto escrito antes del cursor por su contenido.', enabled: ready, run: () => exec(expandAutoText(c)) });
 
-  add({ id: 'writer.repeat.wrap', label: 'Sección repetida', icon: 'formInput', description: 'Convierte los párrafos y tablas seleccionados en un bloque que se puede repetir.', enabled: () => ready() && !repeating(), run: () => exec(wrapRepeating) });
-  add({ id: 'writer.repeat.add', label: 'Agregar elemento', icon: 'plus', enabled: () => ready() && !!repeating(), run: () => { const r = repeating(); if (r) exec(addItem(r.pos, r.item)); } });
+  add({ id: 'writer.repeat.wrap', label: 'Sección repetida', icon: 'formInput', description: 'Convierte los párrafos, las tablas o las filas de una tabla seleccionados en un bloque que se puede repetir.', enabled: () => ready() && !repeating(), run: () => exec(wrapRepeating) });
+  add({ id: 'writer.repeat.add', label: 'Agregar elemento', icon: 'plus', enabled: () => ready() && !!repeating(), run: () => { const r = repeating(); if (r) exec(addItem(r.pos, r.item, r.rows)); } });
   add({ id: 'writer.repeat.remove', label: 'Quitar elemento', icon: 'trash', enabled: () => ready() && !!repeating(), run: () => exec(removeItem) });
   return defs;
 }

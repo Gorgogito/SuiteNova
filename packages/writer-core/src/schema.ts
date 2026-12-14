@@ -959,6 +959,31 @@ const tNodes = tableNodes({
     },
   },
 });
+/** A row of a repeating section: the section it belongs to and which of its items it is. */
+export interface RowRepeat {
+  id: string;
+  title: string;
+  tag: string;
+  item: number;
+}
+{
+  const row = tNodes.table_row as NodeSpec;
+  const dom = row.toDOM!;
+  row.attrs = { ...row.attrs, repeat: { default: null } };
+  row.toDOM = (node) => (node.attrs.repeat ? ['tr', { class: 'nw-row-repeat', 'data-repeat': JSON.stringify(node.attrs.repeat) }, 0] : dom(node));
+  row.parseDOM = [
+    {
+      tag: 'tr',
+      getAttrs: (el) => {
+        try {
+          return { repeat: JSON.parse((el as HTMLElement).dataset.repeat ?? 'null') };
+        } catch {
+          return { repeat: null };
+        }
+      },
+    },
+  ];
+}
 // tables carry a flag for visible borders ("Table Grid" in Word)
 (tNodes.table as NodeSpec).attrs = {
   borders: { default: true },

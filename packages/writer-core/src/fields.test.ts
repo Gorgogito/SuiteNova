@@ -4,6 +4,7 @@ import { fieldInstr, parseFieldInstr } from './docx/shared';
 import { readDocx } from './docx/reader';
 import { writeDocx } from './docx/writer';
 import { nodeTypes, writerSchema } from './schema';
+import { emptyWriterDoc } from './docx/model';
 
 const day = new Date(2026, 2, 5, 17, 4, 9);
 const p = (...c: unknown[]) => nodeTypes.paragraph!.create(null, c as never);
@@ -85,5 +86,47 @@ describe('fields, controls and building blocks in .docx', () => {
     expect(back.customProps).toEqual([{ name: 'Proyecto', type: 'lpwstr', value: 'Nova' }]);
     expect(back.buildingBlocks?.[0]).toMatchObject({ name: 'despedida', gallery: 'autoText', category: 'General' });
     expect(JSON.stringify(back.buildingBlocks?.[0]!.content)).toContain('Atentamente');
+  });
+});
+
+describe('more fields', () => {
+  it('writes numbers in words as Word does', () => {
+    const say = (n: number, f: string, locale = 'es') => applyFieldFormat(String(n), `\\* ${f}`, locale);
+    expect([1, 21, 100, 101, 1001, 21000, 1234].map((n) => say(n, 'CardText'))).toEqual(['Uno', 'Veintiuno', 'Ciento', 'Ciento uno', 'Mil uno', 'Veintiuno mil', 'Mil doscientos treinta y cuatro']);
+    expect([1, 21, 101].map((n) => say(n, 'OrdText'))).toEqual(['Primero', 'Vigésimo primero', 'Centésimo primero']);
+    expect(say(1250, 'DollarText')).toBe('Mil doscientos cincuenta con 00/100');
+    expect(say(255, 'Hex')).toBe('FF');
+    expect([21, 101, 21000].map((n) => say(n, 'CardText', 'en'))).toEqual(['twenty-one', 'one hundred one', 'twenty-one thousand']);
+    expect([21, 101, 1250].map((n) => say(n, 'OrdText', 'en'))).toEqual(['twenty-first', 'one hundred first', 'one thousand two hundred fiftieth']);
+    expect(say(2000000, 'CardText')).toContain('¡Error!');
+  });
+  it('works out formulas outside tables', () => {
+    expect(evaluateField('= (2+3)*4^2', {})).toBe('80');
+    expect(evaluateField('= ROUND(2.567,1) + SUM(1,2,3)', {})).toBe('8.6');
+    expect(evaluateField('= Precio * 4 \\# "0.00"', { bookmarkText: (n) => (n === 'Precio' ? '25' : null) })).toBe('100.00');
+    expect(evaluateField('= Nada * 4', {})).toBeNull();
+    expect(evaluateField(`= ${FIELD_OPEN} PAGE ${FIELD_SEP}1${FIELD_CLOSE} + 1`, { page: 4 })).toBe('5');
+  });
+  it('works out variables, symbols and comparisons', () => {
+    expect(evaluateField('DOCVARIABLE cliente', { variables: { cliente: 'ACME' } })).toBe('ACME');
+    expect(evaluateField('SYMBOL 169', {})).toBe('©');
+    expect(evaluateField('COMPARE 5 > 3', {})).toBe('1');
+    expect(evaluateField('MACROBUTTON Saludar Pulse aquí', {})).toBe('Pulse aquí');
+    expect(parseFieldInstr('SYMBOL 169')).toEqual({ kind: 'raw', arg: 'SYMBOL 169', switches: null });
+    expect(parseFieldInstr('INCLUDEPICTURE "a.png"')).toBeNull();
+  });
+  it('keeps the rows of a repeating section and the variables', async () => {
+    const cell = (t: string) => nodeTypes.table_cell!.create(null, p(text(t)));
+    const row = (t: string, item: number | null) => nodeTypes.table_row!.create(item === null ? null : { repeat: { id: '7', title: 'Filas', tag: 'filas', item } }, [cell(t)]);
+    const base = (await readDocx((await writeDocx(emptyWriterDoc({ fontFamily: 'Calibri', fontSize: 11, lineHeight: 1, spaceAfter: 8 }))).data)).doc;
+    const table = nodeTypes.table!.create(null, [row('cabecera', null), row('uno', 0), row('dos', 1), row('total', null)]);
+    const body = writerSchema.nodes.doc!.create(null, nodeTypes.section!.create(base.body.firstChild!.attrs, [table]));
+    const back = (await readDocx((await writeDocx({ ...base, body, variables: { cliente: 'ACME' } })).data)).doc;
+    const rows: string[] = [];
+    back.body.descendants((n) => {
+      if (n.type.name === 'table_row') rows.push(`${n.textContent}:${(n.attrs.repeat as { item: number; tag: string } | null)?.item ?? '-'}:${(n.attrs.repeat as { tag: string } | null)?.tag ?? ''}`);
+    });
+    expect(rows).toEqual(['cabecera:-:', 'uno:0:filas', 'dos:1:filas', 'total:-:']);
+    expect(back.variables).toEqual({ cliente: 'ACME' });
   });
 });
