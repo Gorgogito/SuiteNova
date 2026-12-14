@@ -76,7 +76,7 @@ const focus = async () => {
   await page.evaluate(() => window.__novaWriter.ctl.focus());
 };
 const insertField = async (field, fill) => {
-  await textGroup('Partes rápidas');
+  await textGroup('Elementos rápidos');
   await page.getByRole('menuitem', { name: 'Insertar campo…' }).click();
   await dialog().getByRole('option', { name: field, exact: true }).click();
   if (fill) await fill();
@@ -163,11 +163,11 @@ await check('autotexto: guardar la selección, escribir su nombre y F3', async (
 
 await check('partes rápidas: el menú ofrece el bloque y la propiedad del documento', async () => {
   await newLine();
-  await textGroup('Partes rápidas');
+  await textGroup('Elementos rápidos');
   await shot('partes-rapidas');
   await page.getByRole('menuitem', { name: 'despedida' }).click();
   await focus();
-  await textGroup('Partes rápidas');
+  await textGroup('Elementos rápidos');
   await page.getByRole('menuitem', { name: 'Propiedad del documento' }).click();
   await page.getByRole('menuitem', { name: 'Título', exact: true }).click();
   await focus();
@@ -198,7 +198,7 @@ await check('sección repetida: crear, agregar y quitar un elemento', async () =
 await check('fórmulas fuera de tabla, SET y números con letras', async () => {
   await newLine();
   const custom = async (code) => {
-    await textGroup('Partes rápidas');
+    await textGroup('Elementos rápidos');
     await page.getByRole('menuitem', { name: 'Insertar campo…' }).click();
     await dialog().getByLabel('Código del campo').fill(code);
     await dialog().getByRole('button', { name: 'Aceptar' }).click();
@@ -258,7 +258,7 @@ await check('organizador: importar los bloques de una plantilla', async () => {
     return btoa(s);
   });
   await tab('Insertar');
-  await textGroup('Partes rápidas');
+  await textGroup('Elementos rápidos');
   await page.getByRole('menuitem', { name: 'Organizador de bloques de creación…' }).click();
   await dialog().getByTestId('blocks-file').setInputFiles({ name: 'plantilla.dotx', mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64') });
   await dialog().getByRole('status').waitFor();

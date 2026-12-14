@@ -9,6 +9,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { emptyDoc, formatPageNumber, markTypes, noteDoc, ptToPx, writerSchema, type SectionProps } from '@suitenova/writer-core';
 import { PAGE_GAP, type WriterCtl } from './doc';
 import { backspaceCommand, deleteCommand, enterCommand, shiftTabCommand, tabCommand } from './editing';
+import { shortcutScheme } from './shortcuts';
 
 const FIELD_RE = /<span class="nw-field[^"]*"([^>]*)>[^<]*<\/span>/g;
 
@@ -81,7 +82,7 @@ export function MiniPM({ doc, onChange, onBlur, onView, autoFocus, label, classN
         doc: doc ?? emptyDoc(),
         plugins: [
           history(),
-          keymap({ Enter: enterCommand, Tab: tabCommand, 'Shift-Tab': shiftTabCommand, Backspace: backspaceCommand, Delete: deleteCommand, 'Mod-z': undo, 'Mod-y': redo, 'Mod-b': toggleMark(markTypes.strong!), 'Mod-i': toggleMark(markTypes.em!), 'Mod-u': toggleMark(markTypes.underline!) }),
+          keymap({ Enter: enterCommand, Tab: tabCommand, 'Shift-Tab': shiftTabCommand, Backspace: backspaceCommand, Delete: deleteCommand, 'Mod-z': undo, 'Mod-y': redo, ...(shortcutScheme() === 'es' ? { 'Mod-n': toggleMark(markTypes.strong!), 'Mod-k': toggleMark(markTypes.em!), 'Mod-s': toggleMark(markTypes.underline!) } : { 'Mod-b': toggleMark(markTypes.strong!), 'Mod-i': toggleMark(markTypes.em!), 'Mod-u': toggleMark(markTypes.underline!) }) }),
           keymap(baseKeymap),
         ],
       }),

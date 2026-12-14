@@ -7,7 +7,7 @@ import { applyFormat, type CopiedFormat } from './format-tools';
 import { baseKeymap, chainCommands } from 'prosemirror-commands';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
-import { DOMParser as PMDOMParser, DOMSerializer, type Node as PMNode } from 'prosemirror-model';
+import { DOMParser as PMDOMParser, DOMSerializer, type Node as PMNode, Fragment, Slice } from 'prosemirror-model';
 import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state';
 import { columnResizing, TableView, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView, type EditorProps } from 'prosemirror-view';
@@ -1679,6 +1679,29 @@ export class WriterCtl {
   }
 
   /** The built-in styles and the spacing of the document become those of a style set. */
+  /**
+   * «Insertar texto de archivo»: pone en el cursor el contenido de otro documento. Sus secciones, encabezados,
+   * comentarios y propiedades no vienen; los estilos que aquí no existan se añaden.
+   */
+  insertDocument(other: WriterDoc): boolean {
+    const v = this.view;
+    if (!v || this.readOnly) return false;
+    const blocks: PMNode[] = [];
+    other.body.forEach((section) => section.forEach((b) => blocks.push(v.state.schema.nodeFromJSON(b.toJSON()))));
+    if (!blocks.length) return false;
+    const have = new Set(this.styles.map((s) => s.id));
+    const missing = (other.styles ?? []).filter((s) => !have.has(s.id));
+    if (missing.length) {
+      this.styles = [...this.styles, ...missing];
+      this.stylesChanged();
+    }
+    const own = new Set(this.listStyles.map((l) => l.name));
+    this.listStyles = [...this.listStyles, ...(other.listStyles ?? []).filter((l) => !own.has(l.name))];
+    v.dispatch(v.state.tr.replaceSelection(new Slice(Fragment.from(blocks), 0, 0)).scrollIntoView());
+    v.focus();
+    return true;
+  }
+
   applyStyleSet(set: StyleSet): void {
     const next = withStyleSet(set, this.styles, this.defaults);
     this.styles = next.styles;

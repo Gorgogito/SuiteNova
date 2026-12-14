@@ -1,6 +1,6 @@
 # Nova Writer frente a Microsoft Word, tercera ronda
 
-**Estado: aprobado** (2026-12-12): las 8 fases en este orden y con este alcance, con Carlito y Caladea en la fase 2. **Fases 1 y 2 hechas** (2026-12-12); la bitácora está en la sección 5.
+**Estado: aprobado** (2026-12-12): las 8 fases en este orden y con este alcance, con Carlito y Caladea en la fase 2. **Las 8 fases hechas** (2026-12-14); la bitácora está en la sección 5.
 
 ## 1. Cómo se comparó
 
@@ -235,3 +235,20 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   diferencias, y uno de Nova muestra sus 3 revisiones y al rechazarlas queda como estaba; en la aplicación de
   escritorio, nueva ventana y ver en paralelo (cada una en media pantalla) y PDF con una hoja vertical y otra apaisada.
 - **Sin comprobar:** el cuadro de guardar del PDF y el de abrir de «Ver en paralelo» en la aplicación de escritorio.
+
+### Fase 8 — cierre (2026-12-14)
+
+- **Atajos, medidos en Word:** este Word está en español y usa otros que Nova. Se añadió el juego de Word en español como
+  opción (el de por defecto no cambia), con `writer/shortcuts.ts`; se corrigió Ctrl+5 (tachaba; en Word es interlineado
+  1,5) y que Ctrl+Alt se comiera los caracteres de AltGr.
+- **Cinta:** Ordenar párrafos, Sombreado, Página en blanco e Insertar texto de archivo; nombres de Word («Vínculo»,
+  «Guiones», «Insertar nota al final», «Elementos rápidos»).
+- **Accesibilidad:** ningún control sin nombre en la cinta ni en 57 cuadros.
+- **Rendimiento:** con 106 páginas cada pulsación tardaba **376 ms**. Causas: un selector CSS de hermanos
+  (`.nw-gap + *`) que hacía recalcular los estilos de todo el documento, y la paginación en cada pulsación. Ahora ~**90 ms**.
+- **`.doc`:** imágenes en línea y flotantes, secciones, encabezados, pies y campos, probado con documentos hechos en
+  Word; convertidos a `.docx` y abiertos en Word coinciden en encabezados, secciones, imágenes, notas y campos. Sigue sin
+  estilos (el tamaño heredado del estilo se pierde: 12 pt salen como 11). Una muestra daba 4 páginas en Word contra 2 en
+  Nova; la causa es el modo de compatibilidad 2003 del `.doc`: convertido por Word al modo actual también da 2.
+- **Comprobado:** `scripts/e2e-writer-closing.mjs` (9 comprobaciones); `formats/doc-word.test.ts` usa los `.doc` de Word
+  si `NOVA_DOC_DIR` apunta a ellos.

@@ -142,7 +142,7 @@ await check('números de línea: se numera cada línea, reinicia por página y s
 });
 
 await check('división automática: se activa, se aplica al editor y se guarda en .docx', async () => {
-  await page.getByRole('button', { name: /^División silábica/ }).click();
+  await page.getByRole('button', { name: /^Guiones/ }).click();
   await page.getByRole('menuitem', { name: /^Automática/ }).click();
   await page.waitForTimeout(500);
   assert.equal(await page.locator('.ProseMirror.nw-hyphens').count(), 1);
@@ -162,7 +162,7 @@ await check('división automática: se activa, se aplica al editor y se guarda e
     return h > 16 * 1.5 * 3;
   });
   console.log(`      (información) el navegador ${splits ? 'SÍ' : 'NO'} divide palabras con hyphens:auto en español`);
-  await page.getByRole('button', { name: /^División silábica/ }).click();
+  await page.getByRole('button', { name: /^Guiones/ }).click();
   await page.getByRole('menuitem', { name: /^Sin guiones/ }).click();
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.ProseMirror.nw-hyphens').count(), 0);
@@ -171,7 +171,7 @@ await check('división automática: se activa, se aplica al editor y se guarda e
 await check('el guion opcional se inserta y sobrevive al .docx', async () => {
   await editor.click();
   await page.keyboard.press('Control+End');
-  await page.getByRole('button', { name: /^División silábica/ }).click();
+  await page.getByRole('button', { name: /^Guiones/ }).click();
   await page.getByRole('menuitem', { name: /Insertar guion opcional/ }).click();
   await page.waitForTimeout(300);
   const out = await ev(async () => {
@@ -196,7 +196,7 @@ await check('dividir palabras ahora: pone guiones opcionales y la palabra larga 
     await page.getByRole('menuitem', { name: /3/ }).first().click();
   });
   await page.waitForTimeout(600);
-  await page.getByRole('button', { name: /^División silábica/ }).click();
+  await page.getByRole('button', { name: /^Guiones/ }).click();
   await page.getByRole('menuitem', { name: /^Dividir palabras ahora/ }).click();
   await page.waitForTimeout(600);
   const txt = await ev(() => window.__novaWriter.ctl.state.doc.textContent);
@@ -225,7 +225,7 @@ await check('dividir palabras ahora: pone guiones opcionales y la palabra larga 
   assert.ok(breaks.length >= 1, 'la palabra no se parte en varias líneas');
   assert.ok(breaks.every((c) => c === '­'), JSON.stringify(breaks));
   await shot('guiones-opcionales');
-  await page.getByRole('button', { name: /^División silábica/ }).click();
+  await page.getByRole('button', { name: /^Guiones/ }).click();
   await page.getByRole('menuitem', { name: /^Quitar los guiones opcionales/ }).click();
   await page.waitForTimeout(400);
   assert.equal(await ev(() => window.__novaWriter.ctl.state.doc.textContent), 'electroencefalografistaanticonstitucionalmente');

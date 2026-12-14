@@ -147,7 +147,12 @@ describe('.doc reader', () => {
       if (n.isText && n.text === 'ejemplo') link = n.marks.find((m: any) => m.type.name === 'link')?.attrs.href ?? null;
     });
     expect(link).toBe('https://example.org/');
-    expect(plainText(doc.body)).toBe('Ver ejemplo y 3.');
+    expect(plainText(doc.body)).toBe('Ver ejemplo y #.');
+    const fields: unknown[] = [];
+    doc.body.descendants((n: any) => {
+      if (n.type.name === 'field') fields.push([n.attrs.kind, n.attrs.result]);
+    });
+    expect(fields).toEqual([['page', '3']]);
   });
 
   it('refuses encrypted and old files with a clear message', () => {

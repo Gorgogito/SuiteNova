@@ -39,6 +39,7 @@ function setup() {
     applyTemplate: () => undefined,
     openTemplateFile: async () => undefined,
     insertImage: () => undefined,
+    insertFile: () => undefined,
     pictureFromClipboard: () => undefined,
     pictureFromScreen: () => undefined,
     pictureIcons: () => undefined,

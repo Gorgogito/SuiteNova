@@ -52,12 +52,14 @@ export function parseShortcut(spec: string): ParsedShortcut {
   return result;
 }
 
-type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & Partial<Pick<KeyboardEvent, 'code'>>;
+type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & Partial<Pick<KeyboardEvent, 'code' | 'getModifierState'>>;
 
 export function matchesShortcut(e: KeyLike, s: ParsedShortcut): boolean {
   if ((e.ctrlKey || e.metaKey) !== s.ctrl) return false;
   if (e.altKey !== s.alt) return false;
   const key = e.key.toLowerCase();
+  // En teclados como el español AltGr llega como Ctrl+Alt: si la tecla escribe otro carácter (@, #, €), se escribe.
+  if (s.ctrl && s.alt && e.getModifierState?.('AltGraph') && key.length === 1 && key !== s.key) return false;
   if (s.key === '+') {
     // "+" is Shift+"=" on many layouts; accept both without requiring a specific shift state.
     return key === '+' || key === '=';

@@ -208,3 +208,41 @@ export function applyCharSpec(s: CharSpec): Command {
     return true;
   };
 }
+
+/**
+ * Ordena alfabéticamente los párrafos (o los elementos de lista) seleccionados, como «Ordenar» de Word con texto.
+ * Los números dentro del texto se comparan como números.
+ */
+export function sortParagraphs(descending: boolean): Command {
+  return (state, dispatch) => {
+    // con todo seleccionado (Ctrl+A) los extremos están fuera de los párrafos: se llevan al texto
+    const { $from, $to } = TextSelection.between(state.selection.$from, state.selection.$to);
+    const range = $from.blockRange($to, (node) => {
+      for (let i = 0; i < node.childCount; i++) if (node.child(i).type.name !== 'paragraph' && node.child(i).type.name !== 'list_item') return false;
+      return node.childCount > 1;
+    });
+    if (!range || range.endIndex - range.startIndex < 2) return false;
+    if (dispatch) {
+      const blocks = [];
+      for (let i = range.startIndex; i < range.endIndex; i++) blocks.push(range.parent.child(i));
+      const sorted = [...blocks].sort((a, b) => a.textContent.localeCompare(b.textContent, undefined, { numeric: true }) * (descending ? -1 : 1));
+      const tr = state.tr.replaceWith(range.start, range.end, sorted);
+      dispatch(tr.setSelection(TextSelection.between(tr.doc.resolve(range.start + 1), tr.doc.resolve(range.end - 1))).scrollIntoView());
+    }
+    return true;
+  };
+}
+
+/** Mayús+F3 de Word: MAYÚSCULAS → minúsculas → Cada Palabra → MAYÚSCULAS, según lo que haya seleccionado. */
+export function nextCase(state: EditorState): CaseMode {
+  let { from, to } = state.selection;
+  if (from === to) {
+    from = state.selection.$from.start();
+    to = state.selection.$from.end();
+  }
+  const text = state.doc.textBetween(from, to, ' ');
+  if (!/\p{L}/u.test(text)) return 'upper';
+  if (text === text.toUpperCase()) return 'lower';
+  if (text === text.toLowerCase()) return 'title';
+  return 'upper';
+}

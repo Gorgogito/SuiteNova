@@ -14,7 +14,7 @@ export function refsCommands(ui: WriterUI): CommandDef[] {
 
   // ---- notes
   add({ id: 'writer.note.footnote', label: 'Insertar nota al pie', icon: 'footnote', shortcut: 'Ctrl+Alt+F', description: 'Añade una nota al pie de la página en el punto donde está el cursor.', enabled: ready, run: () => c.insertNote('footnote') });
-  add({ id: 'writer.note.endnote', label: 'Insertar nota final', icon: 'footnote', shortcut: 'Ctrl+Alt+D', description: 'Añade una nota que se muestra al final del documento.', enabled: ready, run: () => c.insertNote('endnote') });
+  add({ id: 'writer.note.endnote', label: 'Insertar nota al final', icon: 'footnote', shortcut: 'Ctrl+Alt+D', description: 'Añade una nota que se muestra al final del documento.', enabled: ready, run: () => c.insertNote('endnote') });
   add({ id: 'writer.note.next', label: 'Siguiente nota', icon: 'arrowRight', enabled: () => c.notes().length > 0, run: () => c.stepNote(1) });
   add({ id: 'writer.note.prev', label: 'Nota anterior', icon: 'arrowLeft', enabled: () => c.notes().length > 0, run: () => c.stepNote(-1) });
   add({ id: 'writer.note.options', label: 'Opciones de notas…', icon: 'settings', run: () => ui.openDialog('noteOptions') });

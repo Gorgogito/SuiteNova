@@ -1,4 +1,4 @@
-// Cuadros de campos («Insertar campo», «Fecha y hora») y de bloques de creación, y el menú «Partes rápidas».
+// Cuadros de campos («Insertar campo», «Fecha y hora») y de bloques de creación, y el menú «Elementos rápidos».
 import { Button, Checkbox, Input, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger, Select } from '@fluentui/react-components';
 import { Icon, getLocale, t } from '@suitenova/core-ui';
 import { DATE_PICTURES, FIELD_CATALOG, collectBookmarks, displayCode, evaluateField, fieldInstr, formatDate, codeToInstr, parseFieldInstr, type BuildingBlock } from '@suitenova/writer-core';
@@ -216,7 +216,7 @@ export function DateTimeDialog({ ui, onClose }: { ui: WriterUI; onClose: () => v
 
 // ------------------------------------------------------------------------------------------------ building blocks
 
-const GALLERY: Record<BuildingBlock['gallery'], string> = { autoText: 'Autotexto', quickPart: 'Partes rápidas' };
+const GALLERY: Record<BuildingBlock['gallery'], string> = { autoText: 'Autotexto', quickPart: 'Elementos rápidos' };
 
 export function SaveBlockDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
   const c = ui.ctl;
@@ -256,7 +256,7 @@ export function SaveBlockDialog({ ui, onClose }: { ui: WriterUI; onClose: () => 
         <label htmlFor="bb-gallery">{t('Galería')}</label>
         <Select id="bb-gallery" value={gallery} onChange={(_e, d) => setGallery(d.value as BuildingBlock['gallery'])}>
           <option value="autoText">{t('Autotexto')}</option>
-          <option value="quickPart">{t('Partes rápidas')}</option>
+          <option value="quickPart">{t('Elementos rápidos')}</option>
         </Select>
       </div>
       <div style={field}>
@@ -362,7 +362,7 @@ export function BlocksDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
   );
 }
 
-/** «Partes rápidas» of the Insert tab: the blocks by gallery, the document properties and the field and block dialogs. */
+/** «Elementos rápidos» of the Insert tab: the blocks by gallery, the document properties and the field and block dialogs. */
 export function QuickPartsMenu({ ui }: { ui: WriterUI }) {
   const c = ui.ctl;
   const [open, setOpen] = useState(false);
@@ -386,7 +386,7 @@ export function QuickPartsMenu({ ui }: { ui: WriterUI }) {
   return (
     <Menu open={open} onOpenChange={(_e, d) => setOpen(d.open)} positioning="below-start">
       <MenuTrigger disableButtonEnhancement>
-        <button type="button" className="nv-btn nv-btn--small" aria-label={t('Partes rápidas')} title={t('Partes rápidas')} disabled={!c.view}>
+        <button type="button" className="nv-btn nv-btn--small" aria-label={t('Elementos rápidos')} title={t('Elementos rápidos')} disabled={!c.view}>
           <Icon name="book" />
         </button>
       </MenuTrigger>

@@ -83,7 +83,7 @@ registerMessages('en', {
   'Formatos disponibles': 'Available formats',
   'Actualizar automáticamente': 'Update automatically',
   'Autotexto': 'AutoText',
-  'Partes rápidas': 'Quick Parts',
+  'Elementos rápidos': 'Quick Parts',
   'Crear bloque de creación': 'Create building block',
   'Galería': 'Gallery',
   'Descripción': 'Description',

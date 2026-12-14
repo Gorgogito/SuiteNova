@@ -346,6 +346,8 @@ function ParagraphGroup({ ui }: { ui: WriterUI }) {
             ],
           }}
         />
+        <Item item={{ kind: 'dropdown', id: 'shadeMenu', label: 'Sombreado', icon: 'fillColor', size: 'small', iconOnly: true, entries: ['yellow', 'green', 'blue', 'orange', 'gray', 'none'].map((k) => ({ kind: 'command' as const, command: `writer.shade.${k}` })) }} />
+        <Item item={{ kind: 'dropdown', id: 'sortMenu', label: 'Ordenar', icon: 'arrowDownAZ', size: 'small', iconOnly: true, entries: ['asc', 'desc'].map((k) => ({ kind: 'command' as const, command: `writer.para.sort.${k}` })) }} />
         <Item item={btn('writer.paragraphDialog')} />
       </Row>
     </Rows>
@@ -462,7 +464,8 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
               { kind: 'command' as const, command: 'writer.cover.remove' },
             ],
           },
-          { kind: 'button', command: 'writer.pageBreak', size: 'large', keytip: 'PB' },
+          { kind: 'button', command: 'writer.blankPage', size: 'small', keytip: 'BL' },
+          { kind: 'button', command: 'writer.pageBreak', size: 'small', keytip: 'PB' },
           {
             kind: 'dropdown',
             id: 'breaksInsertMenu',
@@ -553,7 +556,8 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           { kind: 'button', command: 'writer.field.date', size: 'small', keytip: 'FD2' },
           { kind: 'dropdown', id: 'fieldMenu', label: 'Campo', icon: 'code', size: 'small', iconOnly: true, keytip: 'FP', entries: ['page', 'pages', 'insert', 'edit', 'codes'].map((k) => ({ kind: 'command' as const, command: `writer.field.${k}` })) },
           { kind: 'dropdown', id: 'dropCapMenu', label: 'Letra capital', icon: 'dropCap', size: 'small', iconOnly: true, keytip: 'LC', entries: ['none', 'drop', 'margin', 'options'].map((k) => ({ kind: 'command' as const, command: `writer.dropCap.${k}` })) },
-          { kind: 'custom', id: 'quickParts', label: 'Partes rápidas', keytip: 'QP', render: () => <QuickPartsMenu ui={ui} /> },
+          { kind: 'button', command: 'writer.insert.file', size: 'small', iconOnly: true, keytip: 'IF' },
+          { kind: 'custom', id: 'quickParts', label: 'Elementos rápidos', keytip: 'QP', render: () => <QuickPartsMenu ui={ui} /> },
         ],
       },
     ],
@@ -666,7 +670,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           {
             kind: 'dropdown',
             id: 'hyphenationMenu',
-            label: 'División silábica',
+            label: 'Guiones',
             icon: 'caseSensitive',
             size: 'large',
             keytip: 'GU',

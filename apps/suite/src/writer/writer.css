@@ -275,7 +275,7 @@
 .nw-sheet.nw-measuring .nw-gap-row {
   display: none !important;
 }
-.nw-sheet:not(.nw-measuring) .nw-gap + * {
+.nw-sheet:not(.nw-measuring) .nw-after-gap {
   margin-top: 0 !important;
 }
 

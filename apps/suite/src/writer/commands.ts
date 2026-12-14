@@ -41,6 +41,7 @@ import {
   listAncestor,
   markActive,
   markAttr,
+  applyStyle,
   selectAll,
   selectionParagraph,
   setAlign,
@@ -50,6 +51,18 @@ import {
   toggleMarkByName,
   updateParagraphs,
 } from './editing';
+
+import { applyShortcuts } from './shortcuts';
+import { changeCase, nextCase, sortParagraphs } from './format-tools';
+
+const PARAGRAPH_SHADES: [string, string | null, string][] = [
+  ['yellow', '#fff2cc', 'Sombreado amarillo'],
+  ['green', '#e2efda', 'Sombreado verde'],
+  ['blue', '#ddebf7', 'Sombreado azul'],
+  ['orange', '#fce4d6', 'Sombreado naranja'],
+  ['gray', '#d9d9d9', 'Sombreado gris'],
+  ['none', null, 'Sin sombreado'],
+];
 
 export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'combine' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap' | 'field' | 'dateTime' | 'saveBlock' | 'blocks';
 
@@ -75,6 +88,7 @@ export interface WriterUI {
   applyTemplate(doc: WriterDoc): void;
   openTemplateFile(): Promise<void>;
   insertImage(): void;
+  insertFile(): void;
   pictureFromClipboard(): void;
   pictureFromScreen(): void;
   pictureIcons(): void;
@@ -174,6 +188,17 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   add({ id: 'writer.fontShrink', label: 'Disminuir tamaño de fuente', icon: 'minus', shortcut: 'Ctrl+Shift+<', enabled: ready, run: () => exec(setMark(markTypes.fontSize!, { value: nextFontSize(curSize(), false) })) });
   add({ id: 'writer.clearFormat', label: 'Borrar formato', icon: 'eraser', shortcut: 'Ctrl+Space', enabled: ready, run: () => exec(clearFormatting()) });
 
+  add({ id: 'writer.doubleUnderline', label: 'Subrayado doble', icon: 'underline', enabled: ready, checked: () => !!st() && markAttr(st()!, markTypes.underline!, 'style') === 'double', run: () => exec(setMark(markTypes.underline!, markAttr(st()!, markTypes.underline!, 'style') === 'double' ? null : { style: 'double' })) });
+  for (const [id, value, label] of [['writer.smallCaps', 'small', 'Versalitas'], ['writer.allCaps', 'all', 'Todo en mayúsculas']] as const) {
+    add({ id, label, icon: 'caseSensitive', enabled: ready, checked: () => !!st() && markAttr(st()!, markTypes.caps!, 'value') === value, run: () => exec(setMark(markTypes.caps!, markAttr(st()!, markTypes.caps!, 'value') === value ? null : { value })) });
+  }
+  add({ id: 'writer.case.cycle', label: 'Alternar entre mayúsculas, minúsculas y título', icon: 'caseSensitive', enabled: ready, run: () => exec(changeCase(nextCase(st()!))) });
+  add({ id: 'writer.indent.hanging', label: 'Sangría francesa', icon: 'indentMore', enabled: ready, run: () => exec(updateParagraphs((n) => ({ indentLeft: (n.attrs.indentLeft ?? 0) + 36, indentFirst: -36 }))) });
+  add({ id: 'writer.indent.unhang', label: 'Reducir la sangría francesa', icon: 'indentLess', enabled: ready, run: () => exec(updateParagraphs((n) => ({ indentLeft: Math.max(0, (n.attrs.indentLeft ?? 0) - 36), indentFirst: (n.attrs.indentLeft ?? 0) > 36 ? n.attrs.indentFirst : null }))) });
+  add({ id: 'writer.para.reset', label: 'Quitar el formato de párrafo', icon: 'eraser', description: 'Quita la alineación, las sangrías y el espaciado puestos a mano; queda el del estilo.', enabled: ready, run: () => exec(updateParagraphs({ align: null, indentLeft: 0, indentRight: 0, indentFirst: null, spaceBefore: null, spaceAfter: null, lineHeight: null })) });
+  for (const level of [0, 1, 2, 3]) add({ id: `writer.heading.${level}`, label: level ? `Aplicar Título ${level}` : 'Aplicar estilo Normal', icon: 'document', enabled: ready, run: () => exec(applyStyle(c.styles, level ? `Heading${level}` : 'Normal')) });
+  for (const [kind, label, icon] of [['date', 'Insertar campo de fecha', 'calendar'], ['time', 'Insertar campo de hora', 'clock']] as const) add({ id: `writer.insert.${kind}`, label, icon, enabled: ready, run: () => exec(insertNode(nodeTypes.field!.create({ kind }))) });
+
   // ---- paragraph
   const aligns: [string, 'left' | 'center' | 'right' | 'justify', string, string, string][] = [
     ['writer.alignLeft', 'left', 'Alinear a la izquierda', 'alignLeft', 'Ctrl+L'],
@@ -203,9 +228,14 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   add({ id: 'writer.pageBreakBefore', label: 'Salto de página antes', enabled: ready, checked: () => !!selectionParagraph(st()!)?.attrs.pageBreakBefore, run: () => exec(updateParagraphs((n) => ({ pageBreakBefore: !n.attrs.pageBreakBefore }))) });
   add({ id: 'writer.showMarks', label: 'Mostrar marcas de formato', icon: 'pilcrow', shortcut: 'Ctrl+Shift+8', checked: () => c.showMarks, run: () => { c.showMarks = !c.showMarks; c.touch(); } });
 
+  for (const [id, descending, label] of [['asc', false, 'Ordenar de la A a la Z'], ['desc', true, 'Ordenar de la Z a la A']] as const) add({ id: `writer.para.sort.${id}`, label, icon: 'arrowDownAZ', enabled: () => ready() && !st()!.selection.empty, run: () => exec(sortParagraphs(descending)) });
+  for (const [id, color, label] of PARAGRAPH_SHADES) add({ id: `writer.shade.${id}`, label, icon: 'fillColor', enabled: ready, checked: () => !!st() && (selectionParagraph(st()!)?.attrs.shade ?? null) === color, run: () => exec(updateParagraphs({ shade: color, shadeRef: null, pattern: null })) });
+
   // ---- insert
+  add({ id: 'writer.blankPage', label: 'Página en blanco', icon: 'file', enabled: ready, run: () => { exec(insertPageBreak()); exec(insertPageBreak()); } });
+  add({ id: 'writer.insert.file', label: 'Insertar texto de archivo…', icon: 'open', description: 'Pone en el cursor el contenido de otro documento (.docx, .rtf, .odt, .doc o texto).', enabled: ready, run: () => ui.insertFile() });
   add({ id: 'writer.pageBreak', label: 'Salto de página', icon: 'pageBreak', shortcut: 'Ctrl+Enter', enabled: ready, run: () => exec(insertPageBreak()) });
-  add({ id: 'writer.link', label: 'Hipervínculo…', icon: 'link', shortcut: 'Ctrl+K', enabled: ready, run: () => ui.openDialog('link') });
+  add({ id: 'writer.link', label: 'Vínculo…', icon: 'link', shortcut: 'Ctrl+K', enabled: ready, run: () => ui.openDialog('link') });
   add({ id: 'writer.unlink', label: 'Quitar hipervínculo', icon: 'unlink', enabled: () => !!st() && markActive(st()!, markTypes.link!), run: () => { ui.openDialog('link', { remove: true }); } });
   add({ id: 'writer.image', label: 'Imagen…', icon: 'image', enabled: ready, run: () => ui.insertImage() });
   add({ id: 'writer.image.clipboard', label: 'Imagen del portapapeles', icon: 'paste', description: 'Inserta la imagen que hay en el portapapeles del sistema.', enabled: ready, run: () => ui.pictureFromClipboard() });
@@ -325,5 +355,5 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   void createTable;
   void insertBlockAfterCursor;
   void setStyle;
-  return defs;
+  return applyShortcuts(defs);
 }

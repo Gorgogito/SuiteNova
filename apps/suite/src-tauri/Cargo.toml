@@ -1,6 +1,6 @@
 [package]
 name = "suitenova"
-version = "0.0.19"
+version = "0.0.20"
 description = "SuiteNova – suite ofimática libre"
 license = "MPL-2.0"
 edition = "2021"

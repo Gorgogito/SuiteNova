@@ -11,6 +11,7 @@ import type { ModuleInfo } from '../modules';
 import { backstageEntries, fileCommands } from '../options';
 import { useCloseGuard } from '../close-guard';
 import { closeThisWindow, isTauri, openModuleWindow } from '../platform';
+import { shortcutScheme, subscribeShortcutScheme } from './shortcuts';
 import { writerCommands, type WriterDialog, type WriterUI } from './commands';
 import { reviewerCss } from './review';
 import { makeSerializable } from './serializable';
@@ -195,6 +196,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textFileRef = useRef<HTMLInputElement>(null);
   const insertImageFile = (f: File) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -277,6 +279,25 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         } else {
           ctl.loadText(new TextDecoder('utf-8').decode(file.data), file.name);
         }
+      } catch (e) {
+        window.alert(t('No se pudo abrir "{name}": {error}', { name: file.name, error: (e as Error).message }));
+      }
+    },
+    [ctl],
+  );
+
+  const insertTextFile = useCallback(
+    async (file: File) => {
+      try {
+        const data = new Uint8Array(await file.arrayBuffer());
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.txt')) {
+          ctl.view?.pasteText(new TextDecoder('utf-8').decode(data));
+          return;
+        }
+        const r = lower.endsWith('.rtf') ? readRtf(data) : lower.endsWith('.odt') ? await readOdt(data) : lower.endsWith('.doc') ? readDoc(data) : await readDocx(data);
+        ctl.insertDocument(r.doc);
+        if (r.warnings.length) window.alert(t('El texto se insertó, pero:') + '\n\n' + [...new Set(r.warnings)].slice(0, 12).join('\n'));
       } catch (e) {
         window.alert(t('No se pudo abrir "{name}": {error}', { name: file.name, error: (e as Error).message }));
       }
@@ -444,6 +465,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         }
       },
       insertImage: () => fileRef.current?.click(),
+      insertFile: () => textFileRef.current?.click(),
       pictureFromClipboard: () => void sources.fromClipboard(),
       pictureFromScreen: () => void sources.fromScreen(),
       pictureIcons: () => sources.openIcons(),
@@ -453,6 +475,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
     [ctl, loadFile, module.name],
   );
 
+  const scheme = useSyncExternalStore(subscribeShortcutScheme, shortcutScheme);
   useEffect(() => {
     const offs = [
       registry.registerAll(coreCommands),
@@ -465,7 +488,20 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
       offs.forEach((o) => o());
       unsub();
     };
-  }, [registry, ui, ctl]);
+  }, [registry, ui, ctl, scheme]);
+  // en Word en español Ctrl+A abre un documento; el editor, si no, seleccionaría todo
+  useEffect(() => {
+    if (scheme !== 'es') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'a') return;
+      if (!(e.target as HTMLElement | null)?.closest?.('.ProseMirror')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      registry.run('writer.open');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [registry, scheme]);
   useEffect(() => registry.invalidate(), [registry, zoom]);
 
   useEffect(() => {
@@ -717,6 +753,20 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         )}
         {spellTarget?.issue && <ReviewMenu host={writerHost(ctl)} viewId="main" issue={spellTarget.issue} x={spellTarget.x} y={spellTarget.y} onClose={() => setSpellTarget(null)} onThesaurus={() => { ctl.showThesaurus = true; ctl.touch(); }} onOptions={() => { setDialogArg(undefined); setDialog('reviewOptions'); }} />}
         {controlPos !== null && <ControlPopup ctl={ctl} pos={controlPos} onClose={() => setControlPos(null)} />}
+        <input
+          ref={textFileRef}
+          type="file"
+          data-testid="insert-file"
+          accept=".docx,.dotx,.rtf,.odt,.doc,.txt"
+          hidden
+          aria-hidden="true"
+          tabIndex={-1}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void insertTextFile(f);
+          }}
+        />
         <input
           ref={fileRef}
           type="file"

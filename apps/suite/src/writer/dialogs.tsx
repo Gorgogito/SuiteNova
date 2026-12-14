@@ -3,7 +3,8 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { t } from '@suitenova/core-ui';
 import { isSafeHref, markTypes, ptToPx, type PageSetup } from '@suitenova/writer-core';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { WriterDialog, WriterUI } from './commands';
+import { writerCommands, type WriterDialog, type WriterUI } from './commands';
+import { applyShortcuts, setShortcutScheme, shortcutScheme } from './shortcuts';
 import { ColumnsDialog, WatermarkDialog } from './dlg-layout';
 import { ProtectDialog, UnprotectDialog, UserDialog } from './dlg-review';
 import { BookmarkDialog, CaptionDialog, CiteDialog, IndexMarkDialog, NoteOptionsDialog, SourcesDialog, TocDialog, XRefDialog } from './dlg-refs';
@@ -237,21 +238,53 @@ function PageSetupDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void })
 }
 
 // ------------------------------------------------------------------------------------------------ about / shortcuts
-const SHORTCUTS: [string, string][] = [
-  ['Ctrl+N / O / S', 'Nuevo / Abrir / Guardar'],
-  ['Ctrl+Z / Y', 'Deshacer / Rehacer'],
-  ['Ctrl+B / I / U', 'Negrita / Cursiva / Subrayado'],
-  ['Ctrl+L / E / R / J', 'Izquierda / Centrar / Derecha / Justificar'],
-  ['Ctrl+Shift+L', 'Viñetas'],
+/** Lo que no es un comando (lo trata el editor) o no cambia con el juego de atajos. */
+const FIXED_SHORTCUTS: [string, string][] = [
   ['Tab / Mayús+Tab', 'Sangría de lista o siguiente celda'],
-  ['Ctrl+Enter', 'Salto de página'],
-  ['Ctrl+K', 'Hipervínculo'],
-  ['Ctrl+F / H', 'Buscar / Reemplazar'],
-  ['Ctrl+P', 'Imprimir o guardar como PDF'],
-  ['Ctrl+Espacio', 'Borrar formato'],
   ['Alt', 'Atajos de la cinta (KeyTips)'],
   ['Alt+Q', 'Decirme qué quiero hacer'],
 ];
+
+const KEY_NAMES: Record<string, string> = { Space: 'Espacio', Left: '←', Right: '→', Up: '↑', Down: '↓', Shift: 'Mayús' };
+const keyLabel = (keys: string) => keys.replace(/Space|Left|Right|Up|Down|Shift/g, (k) => t(KEY_NAMES[k]!));
+
+function ShortcutsDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
+  const [scheme, setScheme] = useState(shortcutScheme());
+  const defs = applyShortcuts(writerCommands(ui), scheme);
+  const rows: [string, string][] = [
+    ...defs.filter((d) => d.shortcut).map((d): [string, string] => [keyLabel((Array.isArray(d.shortcut) ? d.shortcut : [d.shortcut!]).join(', ')), d.label]),
+    ...(scheme === 'intl' ? [['Ctrl+A', 'Seleccionar todo'] as [string, string]] : []),
+    ...FIXED_SHORTCUTS,
+  ];
+  return (
+    <Modal title={t('Atajos de teclado')} onClose={onClose} actions={<Button appearance="primary" onClick={onClose}>{t('Cerrar')}</Button>}>
+      <label className="nw-check">
+        <input
+          type="checkbox"
+          checked={scheme === 'es'}
+          onChange={(e) => {
+            const next = e.target.checked ? 'es' : 'intl';
+            setShortcutScheme(next);
+            setScheme(next);
+          }}
+        />
+        {t('Usar los atajos de Word en español (Ctrl+N negrita, Ctrl+G guardar…)')}
+      </label>
+      <table className="nw-shortcuts">
+        <tbody>
+          {rows.map(([k, d]) => (
+            <tr key={`${k}-${d}`}>
+              <th scope="row">
+                <kbd>{k}</kbd>
+              </th>
+              <td>{t(d)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Modal>
+  );
+}
 
 export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: WriterDialog | null; arg: unknown; onClose: () => void }) {
   if (!kind) return null;
@@ -412,21 +445,6 @@ export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: Wri
         </Modal>
       );
     case 'shortcuts':
-      return (
-        <Modal title={t('Atajos de teclado')} onClose={onClose} actions={<Button appearance="primary" onClick={onClose}>{t('Cerrar')}</Button>}>
-          <table className="nw-shortcuts">
-            <tbody>
-              {SHORTCUTS.map(([k, d]) => (
-                <tr key={k}>
-                  <th scope="row">
-                    <kbd>{k}</kbd>
-                  </th>
-                  <td>{t(d)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Modal>
-      );
+      return <ShortcutsDialog ui={ui} onClose={onClose} />;
   }
 }

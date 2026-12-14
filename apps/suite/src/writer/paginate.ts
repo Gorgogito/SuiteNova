@@ -61,6 +61,9 @@ export interface PaginationState {
 export const paginationKey = new PluginKey<PaginationState>('pagination');
 
 const EPS = 0.75;
+/** A partir de este coste una paginación se aplaza hasta que se deja de escribir. */
+const SLOW_MEASURE_MS = 40;
+const MAX_WAIT_MS = 2000;
 
 interface Line {
   top: number;
@@ -541,6 +544,13 @@ function buildDecorations(doc: PMNode, breaks: PageBreak[], colModes: Record<str
     const sig = endnotes.signature(doc);
     if (sig) decos.push(Decoration.widget(Math.max(0, doc.content.size - 1), () => endnotes.render(doc, en) ?? document.createElement('span'), { side: 1, key: `en:${sig}:${[...en].join(',')}`, ignoreSelection: true, stopEvent: () => true }));
   }
+  // El bloque que sigue a un salto pierde su margen superior. Se marca aquí y no con «.nw-gap + *»: un selector de
+  // hermanos así obliga al navegador a recalcular los estilos de todo el documento en cada pulsación.
+  for (const b of breaks) {
+    if (b.kind === 'endnote' || b.kind === 'row') continue;
+    const node = b.pos >= 0 && b.pos < doc.content.size ? doc.nodeAt(b.pos) : null;
+    if (node?.isBlock) decos.push(Decoration.node(b.pos, b.pos + node.nodeSize, { class: 'nw-after-gap' }));
+  }
   doc.forEach((node, off) => {
     if (node.type.name === 'section' && colModes[node.attrs.id] === 'paged' && (node.attrs.cols?.count ?? 1) > 1) decos.push(Decoration.node(off, off + node.nodeSize, { class: 'nw-paged' }));
   });
@@ -664,8 +674,34 @@ export function paginationPlugin(hooks: PaginationHooks): Plugin<PaginationState
         }
         hooks.onLayout(layout.pages);
       };
+      // En un documento grande medir cuesta mucho (hay que recolocarlo entero): mientras se escribe se espera a una
+      // pausa, como la paginación en segundo plano de Word. Los saltos ya puestos siguen en su sitio entretanto.
+      let timer = 0;
+      let waitingSince = 0;
+      let cost = 0;
+      const measure = (view: EditorView) => {
+        raf = 0;
+        waitingSince = 0;
+        const t0 = performance.now();
+        run(view);
+        // el coste real incluye recolocar la página después de quitar el modo de medida
+        void view.dom.offsetHeight;
+        cost = performance.now() - t0;
+      };
       const schedule = (view: EditorView) => {
-        if (!raf) raf = requestAnimationFrame(() => run(view));
+        if (cost < SLOW_MEASURE_MS) {
+          if (!raf) raf = requestAnimationFrame(() => measure(view));
+          return;
+        }
+        const now = performance.now();
+        waitingSince ||= now;
+        // nunca más de `MAX_WAIT_MS` sin paginar, aunque no se pare de escribir
+        if (timer && now - waitingSince > MAX_WAIT_MS) return;
+        clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = 0;
+          if (!raf) raf = requestAnimationFrame(() => measure(view));
+        }, Math.min(600, Math.max(250, cost * 3)));
       };
       schedule(initial);
       return {
@@ -674,6 +710,7 @@ export function paginationPlugin(hooks: PaginationHooks): Plugin<PaginationState
         },
         destroy() {
           alive = false;
+          clearTimeout(timer);
           if (raf) cancelAnimationFrame(raf);
         },
       };

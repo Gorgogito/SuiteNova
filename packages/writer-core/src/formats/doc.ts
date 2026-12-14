@@ -1,16 +1,20 @@
 import type { Mark, Node as PMNode } from 'prosemirror-model';
 import { isCfb, readCfb } from '../crypto/cfb';
+import { newAnchorKey, type Anchor } from '../docx/anchor';
+import { parseFieldInstr } from '../docx/shared';
+import { findBlip, floatingPictures, type Blip } from './doc-pictures';
 import { emptyWriterDoc, makeSection, type ReadResult, type WriterDoc } from '../docx/model';
 import { noteBodyOf } from '../notes';
 import { defaultPage } from '../page';
-import { defaultSection, newSectionId } from '../sections';
+import { defaultSection, newSectionId, type SectionProps } from '../sections';
 import { nodeTypes, writerSchema } from '../schema';
 import { DEFAULT_DOC_DEFAULTS } from '../styles';
 
 /**
  * Reader of binary Word documents (.doc, Word 97 to 2003). It recovers the text with its paragraphs, tables, character
  * formatting (bold, italic, underline, strike, size, colour, super/subscript), alignment, indents, spacing, heading
- * levels, hyperlinks, footnotes and the page size. Pictures, text boxes, headers and footers, list numbering and
+ * levels, hyperlinks, footnotes, the sections with their page setup, headers and footers, the fields Nova knows, and the
+ * PNG, JPEG and bitmap pictures, inline or floating. Text boxes, drawn shapes, EMF/WMF pictures, list numbering and
  * styles are not imported (see docs/LIMITACIONES.md).
  */
 
@@ -57,6 +61,11 @@ interface ChProps {
   color?: string;
   hl?: string;
   vert?: number;
+  /** The character is a special one (a picture among them), and where its picture is in the «Data» stream. */
+  spec?: boolean;
+  pic?: number;
+  /** The data at that place is not a picture (form fields, OLE). */
+  data?: boolean;
 }
 interface PaProps {
   istd: number;
@@ -90,6 +99,9 @@ function chProps(sprms: Sprm[]): ChProps {
       case 0x6870: p.color = '#' + [s.data[0]!, s.data[1]!, s.data[2]!].map((v) => v.toString(16).padStart(2, '0')).join(''); break;
       case 0x2a0c: if (ICO[s.data[0]!]) p.hl = ICO[s.data[0]!]; break;
       case 0x2a48: p.vert = s.data[0]; break;
+      case 0x0855: p.spec = s.data[0] !== 0; break;
+      case 0x6a03: p.pic = u32(s.data); break;
+      case 0x0806: p.data = s.data[0] !== 0; break;
     }
   }
   return p;
@@ -158,6 +170,8 @@ export function readDoc(bytes: Uint8Array): ReadResult {
   const lwBase = 34 + csw * 2 + 2;
   const ccpText = u32(word, lwBase + 12);
   const ccpFtn = u32(word, lwBase + 16);
+  const ccpHdd = u32(word, lwBase + 20);
+  const dataStream = entries.find((e) => e.path === 'Data')?.data ?? new Uint8Array(0);
   const cslw = u16(word, 34 + csw * 2);
   const fcBase = lwBase + cslw * 4 + 2;
   const pair = (idx: number): [number, number] => [u32(word, fcBase + idx * 8), u32(word, fcBase + idx * 8 + 4)];
@@ -165,6 +179,11 @@ export function readDoc(bytes: Uint8Array): ReadResult {
   const [fcChpx, lcbChpx] = pair(12);
   const [fcPapx, lcbPapx] = pair(13);
   const [fcSed, lcbSed] = pair(6);
+  const [fcHdd, lcbHdd] = pair(11);
+  const [fcDop, lcbDop] = pair(31);
+  const [fcSpaMom, lcbSpaMom] = pair(40);
+  const [fcSpaHdr, lcbSpaHdr] = pair(41);
+  const [fcDgg, lcbDgg] = pair(50);
 
   // piece table
   let p = fcClx;
@@ -229,29 +248,124 @@ export function readDoc(bytes: Uint8Array): ReadResult {
     return r && r.start <= fc && fc < r.end ? r.props : null;
   };
 
-  // page setup of the first section
-  let page = { ...defaultPage() };
+  // the sections: where each one ends and its page setup
+  interface Sect {
+    end: number;
+    props: SectionProps;
+  }
+  const sects: Sect[] = [];
   try {
-    if (lcbSed) {
-      const sedFc = u32(table, fcSed + 8 + 2);
+    const count = lcbSed ? Math.floor((lcbSed - 4) / 16) : 0;
+    for (let i = 0; i < count; i++) {
+      const props = defaultSection();
+      const page = { ...defaultPage() };
+      const sedFc = u32(table, fcSed + (count + 1) * 4 + i * 12 + 2);
       if (sedFc !== 0xffffffff && sedFc + 2 < word.length) {
         const cb = u16(word, sedFc);
-        for (const s of parseSprms(word.subarray(sedFc + 2, sedFc + 2 + cb))) {
+        for (const sp of parseSprms(word.subarray(sedFc + 2, sedFc + 2 + cb))) {
           const tw = (v: number) => v / 20;
-          switch (s.op) {
-            case 0xb01f: page.width = tw(u16(s.data)); break;
-            case 0xb020: page.height = tw(u16(s.data)); break;
-            case 0xb021: page.marginLeft = tw(u16(s.data)); break;
-            case 0xb022: page.marginRight = tw(u16(s.data)); break;
-            case 0x9023: page.marginTop = tw(Math.abs(s16(s.data))); break;
-            case 0x9024: page.marginBottom = tw(Math.abs(s16(s.data))); break;
+          switch (sp.op) {
+            case 0xb01f: page.width = tw(u16(sp.data)); break;
+            case 0xb020: page.height = tw(u16(sp.data)); break;
+            case 0xb021: page.marginLeft = tw(u16(sp.data)); break;
+            case 0xb022: page.marginRight = tw(u16(sp.data)); break;
+            case 0x9023: page.marginTop = tw(Math.abs(s16(sp.data))); break;
+            case 0x9024: page.marginBottom = tw(Math.abs(s16(sp.data))); break;
+            case 0xb017: page.headerDistance = tw(u16(sp.data)); break;
+            case 0xb018: page.footerDistance = tw(u16(sp.data)); break;
+            case 0x3009: props.start = sp.data[0] === 0 || sp.data[0] === 1 ? 'continuous' : sp.data[0] === 3 ? 'evenPage' : sp.data[0] === 4 ? 'oddPage' : 'nextPage'; break;
+            case 0x300a: props.titlePg = sp.data[0] === 1; break;
+            case 0x500b: props.cols = { ...props.cols, count: u16(sp.data) + 1 }; break;
+            case 0x900c: props.cols = { ...props.cols, space: tw(u16(sp.data)) }; break;
+            case 0x3011: if (sp.data[0] === 1) props.pgNumStart ??= 1; break;
+            case 0x501c: if (props.pgNumStart !== null) props.pgNumStart = u16(sp.data); break;
+            case 0x7044: if (props.pgNumStart !== null) props.pgNumStart = u32(sp.data); break;
           }
         }
       }
+      sects.push({ end: u32(table, fcSed + (i + 1) * 4), props: { ...props, id: newSectionId(), page } });
     }
   } catch {
-    page = { ...defaultPage() };
+    sects.length = 0;
   }
+  if (!sects.length) sects.push({ end: ccpText, props: { ...defaultSection(), id: newSectionId() } });
+  const sectionEnds = new Set(sects.slice(0, -1).map((x) => x.end - 1));
+
+  // floating objects: the character 0x08 at a position of the main text or of the header story
+  interface Spa {
+    spid: number;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    flags: number;
+  }
+  const spaOf = (fc: number, lcb: number): Map<number, Spa> => {
+    const out = new Map<number, Spa>();
+    if (!lcb || fc + lcb > table.length) return out;
+    const count = Math.floor((lcb - 4) / 30);
+    for (let i = 0; i < count; i++) {
+      const at = fc + (count + 1) * 4 + i * 26;
+      out.set(u32(table, fc + i * 4), { spid: u32(table, at), left: u32(table, at + 4) | 0, top: u32(table, at + 8) | 0, right: u32(table, at + 12) | 0, bottom: u32(table, at + 16) | 0, flags: u16(table, at + 20) });
+    }
+    return out;
+  };
+  const mainSpas = spaOf(fcSpaMom, lcbSpaMom);
+  const headerSpas = spaOf(fcSpaHdr, lcbSpaHdr);
+  let floats = new Map<number, Blip>();
+  try {
+    floats = floatingPictures(table, fcDgg, lcbDgg, word);
+  } catch {
+    warnings.push('No se pudieron leer las imágenes flotantes del .doc.');
+  }
+
+  const dataUri = (blip: Blip): string => {
+    let bin = '';
+    for (let i = 0; i < blip.data.length; i += 0x8000) bin += String.fromCharCode(...blip.data.subarray(i, i + 0x8000));
+    return `data:${blip.mime};base64,${btoa(bin)}`;
+  };
+  const skipped = () => warnings.push('Parte de los dibujos del .doc no se importa (formas, cuadros de texto e imágenes EMF, WMF o TIFF).');
+
+  /** An inline picture: its header (PICF) in the «Data» stream says the size; the records after it hold the file. */
+  const inlinePicture = (at: number): PMNode | null => {
+    if (at + 36 > dataStream.length) return null;
+    const lcb = u32(dataStream, at);
+    const cbHeader = u16(dataStream, at + 4);
+    // a picture linked by name keeps the name between the header and the records
+    const name = u16(dataStream, at + 6) === 0x66 ? 1 + (dataStream[at + cbHeader] ?? 0) : 0;
+    const blip = findBlip(dataStream, at + cbHeader + name, Math.min(dataStream.length, at + lcb));
+    if (!blip) return null;
+    const goal = (o: number) => u16(dataStream, at + o);
+    const px = (twips: number, scale: number) => Math.max(1, Math.round((twips * (scale || 1000)) / 1000 / 15));
+    return nodeTypes.image!.create({ src: dataUri(blip), width: px(goal(28), goal(32)), height: px(goal(30), goal(34)) });
+  };
+
+  const floatingPicture = (spa: Spa): PMNode | null => {
+    const blip = floats.get(spa.spid);
+    if (!blip) return null;
+    const bx = (spa.flags >> 1) & 3;
+    const by = (spa.flags >> 3) & 3;
+    const wr = (spa.flags >> 5) & 15;
+    const behind = wr === 3 && !!(spa.flags & 0x4000);
+    const emu = (twips: number) => twips * 635;
+    const x = Math.round(spa.left / 15);
+    const y = Math.round(spa.top / 15);
+    const wrap = wr === 1 ? 'topBottom' : wr === 3 ? (behind ? 'behind' : 'front') : 'left';
+    const anchor: Anchor = {
+      h: { rel: bx === 1 ? 'page' : bx === 2 ? 'column' : 'margin', offset: emu(spa.left) },
+      v: { rel: by === 1 ? 'page' : by === 2 ? 'paragraph' : 'margin', offset: emu(spa.top) },
+      wrap: wr === 1 ? 'topAndBottom' : wr === 3 ? 'none' : wr === 4 ? 'tight' : wr === 5 ? 'through' : 'square',
+      behind,
+      dist: [0, 0, 114300, 114300],
+      z: 251658240,
+      overlap: true,
+      inCell: true,
+      locked: false,
+      key: newAnchorKey(),
+      base: { wrap, x, y },
+    };
+    return nodeTypes.image!.create({ src: dataUri(blip), width: Math.max(1, Math.round((spa.right - spa.left) / 15)), height: Math.max(1, Math.round((spa.bottom - spa.top) / 15)), wrap, x, y, anchor });
+  };
 
   // build the document
   const defaultSize = DEFAULT_DOC_DEFAULTS.fontSize;
@@ -284,16 +398,17 @@ export function readDoc(bytes: Uint8Array): ReadResult {
     cell: boolean;
     rowEnd: boolean;
     brk?: boolean;
+    /** The paragraph ends a section. */
+    sectionEnd?: boolean;
   }
-  const build = (from: number, to: number, notes: PMNode[][] | null): Para[] => {
+  const build = (from: number, to: number, notes: PMNode[][] | null, spas: Map<number, Spa> = mainSpas, spaBase = 0): Para[] => {
     const paras: Para[] = [];
     let inl: PMNode[] = [];
     let buf = '';
     let bufMarks: Mark[] = [];
     let bufKey = '';
-    let fieldDepth = 0;
-    let instr = '';
-    let inInstr = false;
+    // open fields: their instruction and where their result starts in the paragraph
+    const fields: { instr: string; inInstr: boolean; mark: number | null }[] = [];
     let link: string | null = null;
     let noteIdx = 0;
     let pendingBreak = false;
@@ -315,27 +430,37 @@ export function readDoc(bytes: Uint8Array): ReadResult {
       if (!ch) continue;
       const code = ch.charCodeAt(0);
       const c = findRun(chRuns, fcs[cp]!, chHint);
+      const field = fields[fields.length - 1];
       if (code === 0x13) {
-        fieldDepth++;
-        inInstr = true;
-        instr = '';
+        fields.push({ instr: '', inInstr: true, mark: null });
         continue;
       }
       if (code === 0x14) {
-        inInstr = false;
-        const m = /HYPERLINK\s+"([^"]+)"/i.exec(instr);
+        if (!field) continue;
+        field.inInstr = false;
+        const m = /HYPERLINK\s+"([^"]+)"/i.exec(field.instr);
         link = m && /^(https?:|mailto:)/i.test(m[1]!) ? m[1]! : null;
+        flush();
+        field.mark = inl.length;
+        bufKey = '';
         continue;
       }
       if (code === 0x15) {
-        fieldDepth = Math.max(0, fieldDepth - 1);
         flush();
         link = null;
-        inInstr = false;
+        bufKey = '';
+        const done = fields.pop();
+        // a field Nova knows stays a field (PAGE, DATE…), with what Word last showed; links and tables of contents stay text
+        if (!done || done.mark === null || /^\s*(HYPERLINK|TOC|PAGEREF|EMBED|SHAPE|INCLUDEPICTURE|FORM)/i.test(done.instr) || fields.some((f) => f.inInstr)) continue;
+        const spec = parseFieldInstr(done.instr);
+        const result = inl.slice(done.mark);
+        if (!spec || spec.kind === 'raw' || result.some((n) => !n.isText)) continue;
+        const node = nodeTypes.field!.create({ kind: spec.kind, arg: spec.arg, switches: spec.switches, result: result.map((n) => n.text).join('') || null }, null, result[0]?.marks ?? marks(c, null));
+        inl.splice(done.mark, inl.length - done.mark, node);
         continue;
       }
-      if (inInstr) {
-        instr += ch;
+      if (field?.inInstr) {
+        field.instr += ch;
         continue;
       }
       if (code === 0x0d || code === 0x07) {
@@ -343,7 +468,8 @@ export function readDoc(bytes: Uint8Array): ReadResult {
         const pa = findRun(paRuns, fcs[cp]!, paHint);
         const isCellMark = code === 0x07;
         const rowEnd = isCellMark && inl.length === 0 && (pa?.ttp ?? false);
-        paras.push({ brk: pendingBreak, inl, pa, cell: isCellMark, rowEnd: rowEnd || (isCellMark && inl.length === 0 && (paras[paras.length - 1]?.cell ?? false) && !!pa?.inTable && !!pa?.ttp) });
+        for (const f of fields) f.mark = null; // a field over several paragraphs stays as its text
+        paras.push({ sectionEnd: sectionEnds.has(cp) && notes !== null, brk: pendingBreak, inl, pa, cell: isCellMark, rowEnd: rowEnd || (isCellMark && inl.length === 0 && (paras[paras.length - 1]?.cell ?? false) && !!pa?.inTable && !!pa?.ttp) });
         inl = [];
         pendingBreak = false;
         bufKey = '';
@@ -351,7 +477,13 @@ export function readDoc(bytes: Uint8Array): ReadResult {
       }
       if (code === 0x0c) {
         flush();
-        pendingBreak = true;
+        // the last character of a section closes its last paragraph; anywhere else it is a page break
+        if (notes !== null && sectionEnds.has(cp)) {
+          paras.push({ sectionEnd: true, brk: pendingBreak, inl, pa: findRun(paRuns, fcs[cp]!, paHint), cell: false, rowEnd: false });
+          inl = [];
+          pendingBreak = false;
+          bufKey = '';
+        } else pendingBreak = true;
         continue;
       }
       if (code === 0x0b) {
@@ -375,7 +507,13 @@ export function readDoc(bytes: Uint8Array): ReadResult {
         continue;
       }
       if (code === 0x01 || code === 0x08) {
-        warnings.push('Las imágenes y objetos dibujados del .doc no se importan.');
+        const spa = code === 0x08 ? spas.get(cp - spaBase) : null;
+        const picture = code === 0x08 ? (spa ? floatingPicture(spa) : null) : c?.pic !== undefined && !c.data ? inlinePicture(c.pic) : null;
+        if (picture) {
+          flush();
+          inl.push(picture);
+          bufKey = '';
+        } else skipped();
         continue;
       }
       if (code < 0x20) continue;
@@ -383,7 +521,6 @@ export function readDoc(bytes: Uint8Array): ReadResult {
     }
     flush();
     if (inl.length) paras.push({ inl, pa: null, cell: false, rowEnd: false });
-    void fieldDepth;
     return paras;
   };
 
@@ -418,6 +555,7 @@ export function readDoc(bytes: Uint8Array): ReadResult {
   }
   const paras = build(0, mainEnd, footnotes);
 
+  const assemble = (list: Para[]): PMNode[] => {
   const blocks: PMNode[] = [];
   let rowCells: PMNode[] = [];
   let cellParas: PMNode[] = [];
@@ -459,7 +597,7 @@ export function readDoc(bytes: Uint8Array): ReadResult {
     }
     listItems = [];
   };
-  for (const pr of paras) {
+  for (const pr of list) {
     if (pr.cell) {
       if (pr.rowEnd) {
         if (rowCells.length) rows.push(nodeTypes.table_row!.create(null, rowCells));
@@ -487,10 +625,49 @@ export function readDoc(bytes: Uint8Array): ReadResult {
   if (rowCells.length) rows.push(nodeTypes.table_row!.create(null, rowCells));
   flushTable();
   flushList();
+  return blocks;
+  };
+
+  // headers and footers: six stories per section after the six of the note separators
+  const parts: Record<string, PMNode> = {};
+  const facing = lcbDop > 0 && !!(table[fcDop]! & 1);
+  if (ccpHdd > 0 && lcbHdd >= 8) {
+    const base = ccpText + ccpFtn;
+    const stories = Math.floor(lcbHdd / 4);
+    const story = (k: number): string | null => {
+      if (k + 1 >= stories) return null;
+      const from = u32(table, fcHdd + k * 4);
+      const to = u32(table, fcHdd + (k + 1) * 4);
+      if (to <= from || to > ccpHdd) return null;
+      // the last mark only separates the stories
+      const content = assemble(build(base + from, base + to - 1, null, headerSpas, base));
+      const id = `hf${k}`;
+      parts[id] = nodeTypes.doc!.create(null, content.length ? content : [nodeTypes.paragraph!.create()]);
+      return id;
+    };
+    sects.forEach((sec, i) => {
+      const k = 6 + i * 6;
+      sec.props.header = { even: facing ? story(k) : null, default: story(k + 1), first: story(k + 4) };
+      sec.props.footer = { even: facing ? story(k + 2) : null, default: story(k + 3), first: story(k + 5) };
+    });
+  }
+
+  const sections: PMNode[] = [];
+  let start = 0;
+  for (let i = 0; i < paras.length; i++) {
+    if (i < paras.length - 1 && !paras[i]!.sectionEnd) continue;
+    const blocks = assemble(paras.slice(start, i + 1));
+    const props = sects[Math.min(sections.length, sects.length - 1)]!.props;
+    sections.push(makeSection(blocks.length ? blocks : [nodeTypes.paragraph!.create()], sections.length < sects.length ? props : { ...props, id: newSectionId() }));
+    start = i + 1;
+  }
+  if (!sections.length) sections.push(makeSection([nodeTypes.paragraph!.create()], sects[0]!.props));
   if (paras.some((x) => x.pa?.ilfo)) warnings.push('Las listas del .doc se importan como viñetas: la numeración original no se conserva.');
-  warnings.push('Los encabezados, pies de página y estilos del .doc no se importan.');
+  warnings.push('Los estilos del .doc no se importan: queda el formato de cada texto.');
 
   const doc = emptyWriterDoc({ ...DEFAULT_DOC_DEFAULTS }) as WriterDoc;
-  doc.body = nodeTypes.doc!.create(null, [makeSection(blocks.length ? blocks : [nodeTypes.paragraph!.create()], { ...defaultSection(), id: newSectionId(), page })]);
+  doc.body = nodeTypes.doc!.create(null, sections);
+  doc.parts = parts;
+  doc.evenAndOdd = facing;
   return { doc, warnings: [...new Set(warnings)] };
 }
