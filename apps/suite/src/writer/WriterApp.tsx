@@ -42,6 +42,7 @@ import { LineNumbersLayer } from './LineNumbers';
 import { ZonesLayer } from './ZonesLayer';
 import { NavPane } from './NavPane';
 import { ReviewPane } from './ReviewPane';
+import { StyleInspector } from './StyleInspector';
 import { NotePopup } from './NotePopup';
 import { HRuler, TabKindButton, VRuler } from './Ruler';
 import { SETTING_LIGHT_PAGE } from './commands-layout';
@@ -477,6 +478,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
           </div>
         </div>
         {ctl.showReview && <ReviewPane ctl={ctl} />}
+        <StyleInspector ctl={ctl} />
         {ctl.showThesaurus && <ThesaurusPane host={writerThesaurusHost(ctl)} onClose={() => { ctl.showThesaurus = false; ctl.touch(); }} />}
         {ctl.showEditor && <EditorPane host={writerHost(ctl)} onClose={() => { ctl.showEditor = false; ctl.touch(); }} onOptions={() => { setDialogArg(undefined); setDialog('reviewOptions'); }} />}
         </div>

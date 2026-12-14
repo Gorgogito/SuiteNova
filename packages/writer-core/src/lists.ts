@@ -13,6 +13,8 @@ export interface ListLevel {
   /** Indent of the text and how far to its left the number starts (pt). */
   left: number;
   hanging: number;
+  /** The tab stop of the number, when the level has one of its own (pt). */
+  tab?: number;
   /** What follows the number. */
   suffix?: 'space' | 'nothing';
   align?: string;

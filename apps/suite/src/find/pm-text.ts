@@ -43,16 +43,18 @@ export interface DocMatch {
   match: Match;
 }
 
-const MARKS: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'underline' };
+const MARKS: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'underline', strike: 'strike', superscript: 'superscript', subscript: 'subscript', highlight: 'highlight', smallcaps: 'caps', hidden: 'vanish' };
+/** Filters by the value of a mark: the filter, the mark and its attribute. */
+const VALUES: Record<string, [string, string]> = { font: ['fontFamily', 'value'], size: ['fontSize', 'value'], color: ['color', 'value'], charstyle: ['cstyle', 'id'] };
 
 /** Every text node of the range has the mark (so «find bold» finds text that is all bold). */
-function allMarked(doc: PMNode, from: number, to: number, mark: string): boolean {
+function allMarked(doc: PMNode, from: number, to: number, mark: string, attr?: string, value?: string): boolean {
   let any = false;
   let all = true;
   doc.nodesBetween(from, to, (n) => {
     if (n.isText) {
       any = true;
-      if (!n.marks.some((m) => m.type.name === mark)) all = false;
+      if (!n.marks.some((m) => m.type.name === mark && (!attr || String(m.attrs[attr]) === value))) all = false;
     }
     return true;
   });
@@ -70,6 +72,7 @@ export function findRanges(doc: PMNode, q: Compiled, filters: FindFilters = {}):
     let ok = true;
     for (const [id, v] of Object.entries(filters)) {
       if (MARKS[id]) ok &&= v !== true || allMarked(doc, from, to, MARKS[id]!);
+      else if (VALUES[id]) ok &&= typeof v !== 'string' || !v || allMarked(doc, from, to, VALUES[id]![0], VALUES[id]![1], v);
       else if (id === 'style' && typeof v === 'string' && v) ok &&= ((doc.resolve(from).parent.attrs.style as string | null) || 'Normal') === v;
     }
     if (ok) out.push({ from, to, match: m });

@@ -26,6 +26,7 @@ import { imageCommands } from './commands-image';
 import { objectLayoutCommands } from './commands-object-layout';
 import './messages-object-layout';
 import { listCommands } from './commands-list';
+import { textFormatCommands } from './commands-textformat';
 import './messages-list';
 import {
   FONT_SIZES,
@@ -48,7 +49,7 @@ import {
   updateParagraphs,
 } from './editing';
 
-export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart';
+export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap';
 
 export interface WriterUI {
   ctl: WriterCtl;
@@ -294,6 +295,7 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   defs.push(...objectCommands(ui));
   defs.push(...objectLayoutCommands(ui));
   defs.push(...listCommands(ui));
+  defs.push(...textFormatCommands(ui));
   defs.push(...wordArtCommands(ui));
   defs.push(...smartArtCommands(ui));
   defs.push(...chartCommands(ui));

@@ -1,4 +1,6 @@
 export * from './line-metrics';
+export * from './para-format';
+export { textFxOf, textFxFromXml, type TextFx } from './docx/text-fx';
 export * from './lists';
 export { keptAnchor, newAnchorKey, type Anchor, type AnchorAxis } from './docx/anchor';
 export * from './schema';

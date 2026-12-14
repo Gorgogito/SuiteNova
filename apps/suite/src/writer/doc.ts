@@ -65,10 +65,12 @@ import {
 } from '@suitenova/writer-core';
 import { removeCommentMarks } from './review';
 import { selectionParagraph } from './editing';
-import { PARAGRAPH_STYLES, applyThemeTo, rethemeNode, styleById, tableCssVars, type ParagraphStyleDef } from '@suitenova/writer-core';
+import { bordersOf, TEXT_EFFECTS, STYLE_BY_ID, withCharacterStyles, applyThemeTo, rethemeNode, styleById, tableCssVars, type ParagraphStyleDef } from '@suitenova/writer-core';
 import { officeTheme, type DocTheme } from '@suitenova/theme-core';
 import { backspaceCommand, deleteCommand, enterCommand, shiftTabCommand, tabCommand } from './editing';
 import { tabsPlugin } from './tabs';
+import { textDecorPlugin } from './text-decor';
+import { withStyleSet, type StyleSet } from './style-sets';
 import { formsPlugin } from './forms';
 import { WriterRuntime } from './macros';
 import { isSpellLang } from '@suitenova/spell-core';
@@ -202,6 +204,8 @@ export class WriterCtl {
   category?: string;
   pageSpecs: PageSpec[] = [{ section: 0, blank: false, notes: [], number: 1, inSection: 0 }];
   showMarks = false;
+  /** The style inspector is open. */
+  styleInspector = false;
   /** Modo «Seleccionar objetos»: arrastrar elige con un recuadro las formas que quedan dentro. */
   selectObjects = false;
   /** Autocorrección al escribir (se guarda en este equipo). */
@@ -497,6 +501,7 @@ export class WriterCtl {
       readPlugin(),
       notesPlugin(() => this.notesOptions),
       tabsPlugin(),
+      textDecorPlugin(),
       formsPlugin(),
       shapeSelectionPlugin(),
       imageObjectsPlugin(),
@@ -658,7 +663,7 @@ export class WriterCtl {
     this.parts = new Map(Object.entries(doc.parts));
     this.evenAndOdd = doc.evenAndOdd;
     this.defaults = doc.defaults;
-    this.styles = doc.styles ?? defaultStyles();
+    this.styles = doc.styles ? withCharacterStyles(doc.styles) : defaultStyles();
     this.listStyles = doc.listStyles ?? [];
     this.title = doc.title;
     this.author = doc.author;
@@ -1434,12 +1439,17 @@ export class WriterCtl {
   }
 
   /** Un estilo nuevo con el formato del párrafo y del texto donde está la selección. */
-  styleFromSelection(name: string): ParagraphStyleDef {
+  styleFromSelection(name: string, type?: 'character'): ParagraphStyleDef {
     const st = this.state;
-    const def: ParagraphStyleDef = { id: '', name };
+    const def: ParagraphStyleDef = { id: '', name, ...(type ? { type } : {}) };
     if (!st) return def;
     const p = selectionParagraph(st);
     const a = p?.attrs ?? {};
+    // a character style only says what the letters have of their own
+    if (type) {
+      this.letterFormat(def, st);
+      return def;
+    }
     const base = styleById(this.styles, a.style);
     Object.assign(def, base ? { ...base, id: '', name, hidden: undefined, heading: undefined, wordName: undefined } : {});
     if (a.align) def.align = a.align;
@@ -1447,16 +1457,31 @@ export class WriterCtl {
     if (a.spaceBefore !== null && a.spaceBefore !== undefined) def.spaceBefore = a.spaceBefore;
     if (a.spaceAfter !== null && a.spaceAfter !== undefined) def.spaceAfter = a.spaceAfter;
     if (a.lineHeight && !a.lineRule) def.lineHeight = a.lineHeight;
+    if (a.border) def.border = bordersOf(a.border) ?? undefined;
+    if (a.shade) def.shade = a.shade;
+    if (a.pattern) def.pattern = a.pattern;
+    this.letterFormat(def, st);
+    return def;
+  }
+
+  /** Puts in a style the format of the letters where the selection is. */
+  private letterFormat(def: ParagraphStyleDef, st: EditorState): void {
     const marks = st.selection.empty ? (st.storedMarks ?? st.selection.$from.marks()) : st.doc.resolve(Math.min(st.selection.from + 1, st.selection.to)).marks();
     for (const m of marks) {
-      if (m.type.name === 'fontFamily') def.fontFamily = m.attrs.value;
-      else if (m.type.name === 'fontSize') def.fontSize = m.attrs.value;
-      else if (m.type.name === 'strong') def.bold = true;
-      else if (m.type.name === 'em') def.italic = true;
-      else if (m.type.name === 'underline') def.underline = true;
-      else if (m.type.name === 'color') def.color = m.attrs.value;
+      const name = m.type.name;
+      if (name === 'fontFamily') def.fontFamily = m.attrs.value;
+      else if (name === 'fontSize') def.fontSize = m.attrs.value;
+      else if (name === 'strong') def.bold = true;
+      else if (name === 'em') def.italic = true;
+      else if (name === 'underline') def.underline = true;
+      else if (name === 'color') def.color = m.attrs.value;
+      else if (name === 'strike' || name === 'dstrike' || name === 'vanish' || (TEXT_EFFECTS as readonly string[]).includes(name)) (def as unknown as Record<string, unknown>)[name] = true;
+      else if (name === 'caps') def.caps = m.attrs.value;
+      else if (name === 'spacing') def.spacing = m.attrs.value;
+      else if (name === 'scale') def.scale = m.attrs.value;
+      else if (name === 'position') def.position = m.attrs.value;
+      else if (name === 'kern') def.kern = m.attrs.value;
     }
-    return def;
   }
 
   private stylesChanged(): void {
@@ -1476,6 +1501,20 @@ export class WriterCtl {
     this.listStyles = this.listStyles.filter((s) => s.name !== name);
     this.dirty = true;
     this.touch();
+  }
+
+  /** Changes the defaults of the document (font, spacing, default tab stops…). */
+  setDefaults(patch: Partial<DocDefaults>): void {
+    this.defaults = { ...this.defaults, ...patch };
+    this.stylesChanged();
+  }
+
+  /** The built-in styles and the spacing of the document become those of a style set. */
+  applyStyleSet(set: StyleSet): void {
+    const next = withStyleSet(set, this.styles, this.defaults);
+    this.styles = next.styles;
+    this.defaults = next.defaults;
+    this.stylesChanged();
   }
 
   /** Cambia un estilo existente (o lo añade si no está). */
@@ -1498,23 +1537,27 @@ export class WriterCtl {
 
   /** Quita un estilo propio; los párrafos que lo usaban pasan a Normal. */
   deleteStyle(id: string): void {
-    if (PARAGRAPH_STYLES.some((s) => s.id === id)) return;
+    if (STYLE_BY_ID.has(id)) return;
+    // a linked style goes with both halves
+    const link = this.styles.find((s) => s.id === id)?.link;
+    const gone = new Set([id, ...(link && !STYLE_BY_ID.has(link) ? [link] : [])]);
     const v = this.mainView;
     if (v) {
       const tr = v.state.tr;
       v.state.doc.descendants((n, pos) => {
-        if (n.type.name === 'paragraph' && n.attrs.style === id) tr.setNodeMarkup(pos, undefined, { ...n.attrs, style: null });
+        if (n.type.name === 'paragraph' && gone.has(n.attrs.style)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, style: null });
+        for (const m of n.marks) if (m.type.name === 'cstyle' && gone.has(m.attrs.id)) tr.removeMark(pos, pos + n.nodeSize, m);
         return true;
       });
       if (tr.docChanged) v.dispatch(tr);
     }
-    this.styles = this.styles.filter((s) => s.id !== id);
+    this.styles = this.styles.filter((s) => !gone.has(s.id));
     this.stylesChanged();
   }
 
   /** Devuelve un estilo integrado a su definición original. */
   resetStyle(id: string): void {
-    const orig = PARAGRAPH_STYLES.find((s) => s.id === id);
+    const orig = STYLE_BY_ID.get(id);
     if (orig) this.upsertStyle({ ...orig });
   }
 

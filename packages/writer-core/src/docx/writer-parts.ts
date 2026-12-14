@@ -94,7 +94,7 @@ export function settingsXml(doc: WriterDoc, ctx: CtxLike): string {
     const crypt = p.hash ? ` w:cryptProviderType="rsaAES" w:cryptAlgorithmClass="hash" w:cryptAlgorithmType="typeAny" w:cryptAlgorithmSid="14" w:cryptSpinCount="${p.hash.spin}" w:hash="${p.hash.hash}" w:salt="${p.hash.salt}"` : '';
     out += `<w:documentProtection w:edit="${p.mode}" w:enforcement="1"${crypt}/>`;
   }
-  out += '<w:defaultTabStop w:val="720"/>';
+  out += `<w:defaultTabStop w:val="${Math.round((doc.defaults.tabStop ?? 36) * 20)}"/>`;
   if (doc.autoHyphenate) out += '<w:autoHyphenation/>';
   if (doc.evenAndOdd) out += '<w:evenAndOddHeaders/>';
   const fmt = (f: string) => (f === 'symbols' ? 'chicago' : f);

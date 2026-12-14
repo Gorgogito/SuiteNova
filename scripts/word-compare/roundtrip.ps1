@@ -27,6 +27,38 @@ function Get-Facts($word, $path) {
       $i++
       if ($p.Range.ListFormat.ListType) { $facts["item $i"] = '[{0}] nivel={1} izq={2} primera={3} estilo={4}' -f ([string]$p.Range.ListFormat.ListString -replace '[^ -~]', { 'u{0:X4}' -f [int][char]$_.Value }), $p.Range.ListFormat.ListLevelNumber, [math]::Round($p.LeftIndent, 0), [math]::Round($p.FirstLineIndent, 0), $p.Style.NameLocal }
     }
+    # the look of the text and of every paragraph: only what is not the default
+    $i = 0
+    foreach ($p in $d.Paragraphs) {
+      $i++
+      $r = $p.Range
+      $x = @()
+      $k = 0
+      foreach ($w in $r.Words) {
+        if (++$k -gt 4 -or $w.Text -eq "`r") { break }   # the paragraph mark keeps no format of its own in Nova
+        $f = $w.Font
+        $v = @()
+        foreach ($n in 'Shadow', 'Outline', 'Emboss', 'Engrave', 'Hidden', 'Kerning', 'Position', 'Spacing', 'Bold', 'Italic') { if ($f.$n) { $v += "$n=$($f.$n)" } }
+        if ($f.Scaling -ne 100) { $v += "Scaling=$($f.Scaling)" }
+        if ($f.Glow.Radius -gt 0) { $v += "Glow=$([math]::Round($f.Glow.Radius, 1))/$($f.Glow.Color.RGB)" }
+        if ($f.Reflection.Type -gt 0) { $v += "Reflection=$($f.Reflection.Type)" }
+        if ($f.Line.Visible -eq -1) { $v += "TextLine=$($f.Line.ForeColor.RGB)/$([math]::Round($f.Line.Weight, 1))" }
+        if ($f.Borders.Item(1).LineStyle) { $v += "CharBorder=$($f.Borders.Item(1).LineStyle)" }
+        $cs = [string]$w.CharacterStyle.NameLocal
+        if ($cs -and $w.CharacterStyle.Type -eq 2 -and $w.CharacterStyle.NameLocal -notmatch 'Fuente de|Default Paragraph') { $v += "estilo=$cs" }
+        if ($v) { $x += "w$k{$($v -join ' ')}" }
+      }
+      foreach ($side in -1, -2, -3, -4, -5) {
+        try { $b = $p.Borders.Item($side); if ($b.LineStyle) { $x += "borde$side=$($b.LineStyle)/$($b.LineWidth)/$($b.Color)" } } catch {}
+      }
+      if ($x -match 'borde') { $x += "dist=$($p.Borders.DistanceFromLeft),$($p.Borders.DistanceFromTop)" }
+      if ($p.Shading.BackgroundPatternColor -ne -16777216) { $x += "fondo=$($p.Shading.BackgroundPatternColor)" }
+      if ($p.Shading.Texture) { $x += "trama=$($p.Shading.Texture)" }
+      $tabs = @($p.TabStops | Where-Object { $_.CustomTab } | ForEach-Object { '{0}/{1}/{2}' -f $_.Position, $_.Alignment, $_.Leader })
+      if ($tabs) { $x += "tabs=$($tabs -join ',')" }
+      if ($p.DropCap.Position) { $x += "capitular=$($p.DropCap.Position)/$($p.DropCap.LinesToDrop)/$($p.DropCap.DistanceFromText)" }
+      if ($x) { $facts["formato $i"] = "[$($p.Style.NameLocal)] " + ($x -join ' ') }
+    }
     # where every floating object is and how the text goes around it
     $i = 0
     foreach ($s in $d.Shapes) {

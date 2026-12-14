@@ -779,13 +779,24 @@ Todo lo que pidió el usuario para Writer: comentarios (con respuestas y resolve
 - **`.odt`:** lee y escribe texto, formato, estilos de título, listas, tablas, imágenes, notas, encabezados y pies, secciones con columnas y tamaño de página. No guarda comentarios, cambios controlados, formas ni marca de agua (se avisa); no lee marcos de texto ni dibujos. Las **ecuaciones** se guardan como objeto de fórmula (MathML con el código TeX) y se leen de vuelta, también las de otros programas; **no se han comprobado con LibreOffice** y no llevan imagen de respaldo.
 - **`.doc` (solo lectura):** texto, párrafos, tablas, formato de carácter (negrita, cursiva, subrayado, tachado, tamaño, color, super/subíndice), alineación, sangrías, espaciado, títulos, hipervínculos, notas al pie y tamaño de la primera sección. **No** importa imágenes, cuadros de texto, encabezados y pies, estilos ni la numeración de las listas (las listas salen como viñetas); un solo salto de sección se ignora (todo queda en una). No se guarda `.doc`: hay que exportar a `.docx`, `.rtf` u `.odt`.
 - **Macros:** **no es VBA real.** Es Nova Basic, un subconjunto de VBA con intérprete propio (el mismo de Base y Calc) y un modelo de objetos de Word reducido: `Application`, `ActiveDocument`/`ThisDocument`, `Selection`, `Range` (texto, fuente, formato de párrafo, estilo, buscar y reemplazar), `Paragraphs`, `Tables` (`Add`, `Cell`, filas y columnas), `Bookmarks`, `Comments`, `Revisions`, `Sections`/`PageSetup`. No existen `Fields`, `Shapes`, `InlineShapes`, `ContentControls`, `UserForms`, eventos de ratón o teclado ni la API de Windows. **No se abren `.docm` ni se importan o ejecutan los `vbaProject.bin`** de Word, y tampoco se genera un `.docm`. Las macros se guardan dentro del `.docx` en una parte propia que Word ignora. Un documento con macros abre con el contenido activo deshabilitado hasta que se pulsa "Habilitar contenido" (como en Word); se ejecutan `AutoOpen`/`Document_Open` al habilitarlo. Una macro es un solo paso de "deshacer". Límite de 20 millones de instrucciones y 20 s.
-- **Otros:** los estilos **integrados** de un `.docx` (Título, Título 1-6, Cita, Leyenda…) se reconocen por su nombre y toman el aspecto de Nova Writer (no el que les dé el archivo); no hay EMF/WMF; interlineado "exacto" y bordes individuales de celda no se conservan.
+- **Otros:** los estilos **integrados** de un `.docx` (Título, Título 1-6, Cita, Leyenda…) se reconocen por su nombre y toman el aspecto que les da el archivo (solo lo que Nova entiende de un estilo); no hay EMF/WMF; interlineado "exacto" y bordes individuales de celda no se conservan.
 - Ctrl+A/C/V/X son los atajos nativos del navegador; el resto se lista en Ayuda → Atajos de teclado.
+
+### Texto y párrafo (ronda 3, fase 5)
+- **Qué hay:** sombra, contorno, relieve, grabado y texto oculto; escala, posición e interletraje de caracteres; efectos de texto de Word 2010 (resplandor, sombra difuminada, reflejo, contorno, relleno degradado); «Bordes y sombreado» de párrafo (lados, línea entre párrafos, color, grosor, relleno y trama); «Tabulaciones»; letra capital (en el texto o en el margen); estilos de carácter y vinculados; conjuntos de estilos; Inspector de estilos; y «Buscar» por formato de letra, fuente, tamaño, color y estilo de carácter (los comodines de Word ya existían).
+- **Formato de la marca de párrafo:** Nova no lo guarda (el formato que Word pone solo en el signo «¶» se pierde).
+- **Quitar con formato directo** algo que da el estilo de carácter (por ejemplo, quitar la negrita a una palabra con «Texto en negrita») no se conserva: la palabra vuelve a verse como su estilo.
+- **Resultado de un campo:** conserva un solo formato de letra (el del primer trozo), aunque en Word tenga varios.
+- **Escala de caracteres:** en pantalla cada palabra escalada es una caja propia; no se parte al final de la línea y las líneas pueden cortarse en otro punto que en Word.
+- **Efectos de texto:** en pantalla son una aproximación con CSS; los de Word 2010 se guardan como vienen y los efectos en 3D no se dibujan. El reflejo de un texto largo lo convierte en una caja que no se parte.
+- **Conjuntos de estilos:** son seis propios de Nova, no los de Word; cambian los estilos del documento y los valores predeterminados.
+- **Letra capital:** la colocación vertical se calcula con una altura de mayúscula aproximada; puede variar unos píxeles respecto a Word.
+- **Bordes:** no hay borde de página desde este cuadro ni líneas artísticas; los estilos de línea de Word que Nova no dibuja se muestran como línea sencilla.
 
 ### Comportamientos distintos de Word
 - Sobre los saltos de página automáticos: los párrafos de menos de 4 líneas no se parten entre páginas y en los demás quedan al menos 2 líneas a cada lado; los títulos se mantienen con el párrafo siguiente; una fila de tabla nunca se divide entre dos páginas.
 - Las líneas justificadas inmediatamente antes de un salto de página dentro de un párrafo se ven alineadas a la izquierda.
-- Las tabulaciones personalizadas se editan en la regla; las predeterminadas se muestran cada 1,27 cm.
+- Las tabulaciones personalizadas se editan en la regla o en «Tabulaciones…»; las predeterminadas usan la distancia del documento.
 - Pegar desde Word usa el HTML del portapapeles; la fidelidad depende de lo que Word ponga allí.
 
 ## Nova Calc (Fase 1, beta)

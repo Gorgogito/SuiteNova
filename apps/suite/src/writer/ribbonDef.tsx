@@ -25,7 +25,9 @@ import { GraphicEffectsItems, GraphicFillItems, GraphicOutlineItems, GraphicStyl
 import { writerGraphicsHost } from './graphics-host';
 import { writerPictureHost } from './pichost';
 import { FONT_NAMES, FONT_SIZES, type WriterUI } from './commands';
-import { markAttr, selectionParagraph, setMark, setStyle } from './editing';
+import { markAttr, selectionParagraph, setMark, applyStyle } from './editing';
+import { TEXT_FX_PRESETS } from './commands-textformat';
+import { STYLE_SETS } from './style-sets';
 import { ThemeColorsMenu, ThemeEffectsMenu, ThemeFontsMenu, ThemeSwatches, ThemesMenu } from '../themes';
 import type { ColorRef } from '@suitenova/theme-core';
 import { writerThemeHost } from './theme-host';
@@ -59,11 +61,15 @@ function StyleSelect({ ui }: { ui: WriterUI }) {
   const c = useCtl(ui);
   const cur = (c.state && selectionParagraph(c.state)?.attrs.style) || 'Normal';
   return (
-    <select className="nv-select" style={{ width: 120 }} aria-label={t('Estilo de párrafo')} title={t('Estilo de párrafo')} value={cur} onChange={(e) => run(ui, setStyle(e.target.value))}>
-      {c.styles.filter((x) => !x.hidden).map((s) => (
-        <option key={s.id} value={s.id}>
-          {t(s.name)}
-        </option>
+    <select className="nv-select" style={{ width: 120 }} aria-label={t('Estilo de párrafo')} title={t('Estilo de párrafo')} value={cur} onChange={(e) => run(ui, applyStyle(c.styles, e.target.value))}>
+      {(['paragraph', 'character'] as const).map((kind) => (
+        <optgroup key={kind} label={t(kind === 'paragraph' ? 'Estilos de párrafo' : 'Estilos de carácter')}>
+          {c.styles.filter((x) => !x.hidden && (x.type === 'character') === (kind === 'character')).map((s) => (
+            <option key={s.id} value={s.id}>
+              {t(s.name)}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
   );
@@ -227,6 +233,17 @@ function FontGroup({ ui }: { ui: WriterUI }) {
         <ColorMenu ui={ui} kind="highlight" />
         <ColorMenu ui={ui} kind="color" />
         <Sep />
+        <Item
+          item={{
+            kind: 'dropdown',
+            id: 'textFxMenu',
+            label: 'Efectos de texto',
+            icon: 'sparkles',
+            size: 'small',
+            iconOnly: true,
+            entries: [...TEXT_FX_PRESETS.map((p) => ({ kind: 'command' as const, command: `writer.textfx.${p.id}` })), { kind: 'separator' as const }, { kind: 'command' as const, command: 'writer.textfx.clear' }],
+          }}
+        />
         <Item item={btn('writer.fontDialog')} />
       </Row>
     </Rows>
@@ -311,6 +328,22 @@ function ParagraphGroup({ ui }: { ui: WriterUI }) {
         <Item item={btn('writer.alignRight')} />
         <Item item={btn('writer.alignJustify')} />
         <Sep />
+        <Item
+          item={{
+            kind: 'dropdown',
+            id: 'bordersMenu',
+            label: 'Bordes',
+            icon: 'borders',
+            size: 'small',
+            iconOnly: true,
+            entries: [
+              ...['bottom', 'top', 'left', 'right', 'outside', 'all', 'none'].map((k) => ({ kind: 'command' as const, command: `writer.borders.${k}` })),
+              { kind: 'separator' as const },
+              { kind: 'command' as const, command: 'writer.bordersDialog' },
+              { kind: 'command' as const, command: 'writer.tabsDialog' },
+            ],
+          }}
+        />
         <Item item={btn('writer.paragraphDialog')} />
       </Row>
     </Rows>
@@ -384,6 +417,8 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
               { kind: 'command' as const, command: 'writer.style.new' },
               { kind: 'command' as const, command: 'writer.style.modify' },
               { kind: 'command' as const, command: 'writer.style.update' },
+              { kind: 'separator' as const },
+              { kind: 'command' as const, command: 'writer.styleInspector' },
             ],
           },
         ],
@@ -516,6 +551,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           { kind: 'button', command: 'writer.field.page', size: 'small', keytip: 'FP' },
           { kind: 'button', command: 'writer.field.pages', size: 'small', keytip: 'FT' },
           { kind: 'button', command: 'writer.field.date', size: 'small', keytip: 'FD2' },
+          { kind: 'dropdown', id: 'dropCapMenu', label: 'Letra capital', icon: 'dropCap', size: 'small', iconOnly: true, keytip: 'LC', entries: ['none', 'drop', 'margin', 'options'].map((k) => ({ kind: 'command' as const, command: `writer.dropCap.${k}` })) },
         ],
       },
     ],
@@ -532,6 +568,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
         icon: 'palette',
         items: [
           { kind: 'custom', id: 'themeGallery', label: 'Temas', keytip: 'TM', render: () => <ThemesMenu host={writerThemeHost(ui)} size="large" /> },
+          { kind: 'dropdown', id: 'styleSetMenu', label: 'Conjuntos de estilos', icon: 'paintbrush', size: 'large', keytip: 'Q', entries: STYLE_SETS.map((s) => ({ kind: 'command' as const, command: `writer.styleSet.${s.id}` })) },
           { kind: 'custom', id: 'themeColors', label: 'Colores', keytip: 'TC', render: () => <ThemeColorsMenu host={writerThemeHost(ui)} /> },
           { kind: 'custom', id: 'themeFonts', label: 'Fuentes', keytip: 'TF', render: () => <ThemeFontsMenu host={writerThemeHost(ui)} /> },
           { kind: 'custom', id: 'themeEffects', label: 'Efectos', keytip: 'TE', render: () => <ThemeEffectsMenu host={writerThemeHost(ui)} /> },

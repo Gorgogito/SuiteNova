@@ -13,6 +13,7 @@ import { ChartDialog } from './dlg-chart';
 import { ObjectLayoutDialog } from './dlg-object-layout';
 import { ListDialog, type ListDialogMode } from './dlg-list';
 import { FontDialog, ParagraphDialog, SymbolDialog } from './dlg-format';
+import { BordersDialog, DropCapDialog, TabsDialog } from './dlg-textformat';
 import { AutoCorrectDialog } from './dlg-autocorrect';
 import { LineNumbersDialog, PageBordersDialog } from './dlg-page';
 import { ImageFormatDialog } from './dlg-image';
@@ -266,6 +267,12 @@ export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: Wri
       return <FontDialog ui={ui} onClose={onClose} />;
     case 'paragraph':
       return <ParagraphDialog ui={ui} onClose={onClose} />;
+    case 'borders':
+      return <BordersDialog ui={ui} onClose={onClose} />;
+    case 'tabs':
+      return <TabsDialog ui={ui} onClose={onClose} />;
+    case 'dropCap':
+      return <DropCapDialog ui={ui} onClose={onClose} />;
     case 'symbol':
       return <SymbolDialog ui={ui} onClose={onClose} />;
     case 'imageText':

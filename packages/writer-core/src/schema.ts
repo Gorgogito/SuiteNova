@@ -1,6 +1,7 @@
 import type { ColorRef } from '@suitenova/theme-core';
 import { keptAnchor } from './docx/anchor';
 import { fontStack, LINE_HEIGHT_CSS, singleLine } from './line-metrics';
+import { borderCss, shadeCss, TEXT_EFFECT_CSS, TEXT_EFFECTS, type DropCap, type ParaBorders, type ShadePattern } from './para-format';
 import { Schema, type DOMOutputSpec, type MarkSpec, type Node as PMNode, type NodeSpec } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import { drawingSvg, partsShapes, type SmartArtParts } from '@suitenova/smartart-core';
@@ -79,6 +80,28 @@ export interface ParagraphStyleDef {
   colorRef?: ColorRef;
   /** The font is the theme's `major` (headings) or `minor` (body) one. */
   fontTheme?: 'major' | 'minor';
+  /** A character style: it formats letters, not paragraphs. */
+  type?: 'character';
+  /** The other half of a linked style (the character style of a paragraph style, or the other way round). */
+  link?: string;
+  strike?: boolean;
+  dstrike?: boolean;
+  caps?: 'all' | 'small';
+  /** Extra space between letters, width of the letters (percent), raise over the baseline and size from which pairs are kerned. */
+  spacing?: number;
+  scale?: number;
+  position?: number;
+  kern?: number;
+  shadow?: boolean;
+  outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  vanish?: boolean;
+  /** Borders and shading of a paragraph style. */
+  border?: ParaBorders;
+  shade?: string;
+  shadeRef?: ColorRef;
+  pattern?: ShadePattern;
 }
 
 export const BODY_FONT = 'Calibri';
@@ -118,7 +141,21 @@ export const PARAGRAPH_STYLES: ParagraphStyleDef[] = [
   { id: 'CoverMeta', name: 'Datos de portada', wordName: 'Cover Meta', hidden: true, fontSize: 12, color: '#595959', spaceAfter: 2 },
 ];
 
-export const STYLE_BY_ID = new Map(PARAGRAPH_STYLES.map((s) => [s.id, s]));
+/** Built-in character styles. */
+export const CHARACTER_STYLES: ParagraphStyleDef[] = [
+  { id: 'Strong', name: 'Texto en negrita', type: 'character', wordName: 'Strong', bold: true },
+  { id: 'Emphasis', name: 'Énfasis', type: 'character', wordName: 'Emphasis', italic: true },
+  { id: 'IntenseEmphasis', name: 'Énfasis intenso', type: 'character', wordName: 'Intense Emphasis', italic: true, color: '#2f5496', colorRef: { slot: 'accent1', tint: -0.25 } },
+  { id: 'SubtleEmphasis', name: 'Énfasis sutil', type: 'character', wordName: 'Subtle Emphasis', italic: true, color: '#404040', colorRef: { slot: 'tx1', tint: 0.25 } },
+  { id: 'SubtleReference', name: 'Referencia sutil', type: 'character', wordName: 'Subtle Reference', caps: 'small', color: '#5a5a5a', colorRef: { slot: 'tx1', tint: 0.35 } },
+  { id: 'IntenseReference', name: 'Referencia intensa', type: 'character', wordName: 'Intense Reference', bold: true, caps: 'small', color: '#4472c4', colorRef: { slot: 'accent1' }, spacing: 0.25 },
+  { id: 'BookTitle', name: 'Título del libro', type: 'character', wordName: 'Book Title', bold: true, italic: true, spacing: 0.25 },
+];
+
+export const STYLE_BY_ID = new Map([...PARAGRAPH_STYLES, ...CHARACTER_STYLES].map((s) => [s.id, s]));
+
+/** CSS class of a character style. */
+export const charStyleClass = (id: string): string => `nw-cs-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
 /** Effective space after for a paragraph without explicit spacing (Word 2013+ defaults). */
 export const DEFAULT_SPACE_AFTER = 8;
@@ -141,13 +178,13 @@ function paragraphDOM(node: PMNode): DOMOutputSpec {
   if (a.spaceAfter !== null) css.push(`margin-bottom:${ptCss(a.spaceAfter)}`);
   // a multiple goes through the font's own line (see line-metrics); exact and «at least» are points
   if (a.lineHeight) css.push(a.lineRule === 'exact' || a.lineRule === 'atLeast' ? `--nw-exact:${a.lineHeight}pt` : `--nw-mult:${a.lineHeight};--nw-exact:initial`);
-  if (a.shade) css.push(`background-color:${a.shade}`);
-  if (a.border && a.border.sides === 'bottom') css.push(`border-bottom:${a.border.width ?? 0.5}pt ${({ double: 'double', triple: 'double', dotted: 'dotted', wave: 'dashed' } as Record<string, string>)[a.border.style as string] ?? 'solid'} ${a.border.color ?? '#000'};padding-bottom:${a.border.space ?? 1}pt`);
-  else if (a.border) css.push(`border:${a.border.width ?? 0.5}pt solid ${a.border.color ?? '#000'};padding:${a.border.space ?? 1}pt`);
+  css.push(...shadeCss(a.shade, a.pattern), ...borderCss(a.border, a.indentLeft, a.indentRight));
   const attrs: Record<string, string> = { class: `nw-p ${styleClass(a.style)}${a.ins ? ' nw-pins' : ''}${a.del ? ' nw-pdel' : ''}` };
   if (css.length) attrs.style = css.join(';');
   if (a.tag) attrs['data-tag'] = a.tag;
   if (a.tabs?.length) attrs['data-tabs'] = JSON.stringify(a.tabs);
+  // borders, shading and drop cap travel with copy and paste
+  if (a.border || a.pattern || a.dropCap) attrs['data-pfmt'] = JSON.stringify({ border: a.border, shade: a.shade, pattern: a.pattern, dropCap: a.dropCap });
   if (a.keepLines) attrs['data-keep-lines'] = '1';
   if (a.columnBreakBefore) attrs['data-col-break'] = '1';
   if (a.noLineNumbers) attrs['data-no-ln'] = '1';
@@ -297,11 +334,14 @@ const nodes: Record<string, NodeSpec> = {
       /** Tracked change on the paragraph mark: inserted or deleted (merged with the next paragraph when accepted). */
       ins: { default: null },
       del: { default: null },
-      /** Paragraph shading (#rrggbb) and a border: a box, or only the line below (`sides: 'bottom'`, with a Word line `style`: single, double, dotted, wave, triple). */
+      /** Paragraph shading (#rrggbb), a pattern over it and its borders (`ParaBorders`: a line for each side and one between paragraphs). */
       shade: { default: null },
       /** The shading as a theme colour (`ColorRef`), when it is one; `shade` keeps the colour it has now. */
       shadeRef: { default: null },
       border: { default: null },
+      pattern: { default: null },
+      /** A dropped capital (`DropCap`) made of the first letters. */
+      dropCap: { default: null },
     },
     parseDOM: [
       { tag: 'p', getAttrs: (dom) => paraFromDom(dom as HTMLElement, null) },
@@ -713,7 +753,9 @@ const nodes: Record<string, NodeSpec> = {
 function paraFromDom(dom: HTMLElement, style: string | null) {
   const s = dom.style;
   const pt = (v: string) => (v.endsWith('pt') ? parseFloat(v) : v.endsWith('px') ? (parseFloat(v) * 72) / 96 : 0);
+  const fmt = safeJson(dom.dataset?.pfmt) as { border?: ParaBorders; shade?: string; pattern?: ShadePattern; dropCap?: DropCap } | null;
   return {
+    ...(fmt ? { border: fmt.border ?? null, shade: fmt.shade ?? null, pattern: fmt.pattern ?? null, dropCap: fmt.dropCap ?? null } : {}),
     style,
     tag: dom.getAttribute('data-tag'),
     align: (['left', 'center', 'right', 'justify'].includes(s.textAlign) ? s.textAlign : null) as Align | null,
@@ -741,7 +783,25 @@ const LIST_CSS: Record<ListFormat, string> = { decimal: 'decimal', lowerLetter: 
 export const isSafeHref = (h: string): boolean => /^(https?:|mailto:|tel:|#)/i.test(h.trim());
 const safeHref = (h: string): string => (isSafeHref(h) ? h : '#');
 
+/** A mark that is only on or off and draws itself with a class. */
+const flag = (name: string, css?: string): MarkSpec => ({
+  parseDOM: [{ tag: `span.nw-${name}` }],
+  toDOM: () => ['span', { class: `nw-${name}`, ...(css ? { style: css } : {}) }, 0],
+});
+/** A mark with one number. */
+const numeric = (name: string, css: (v: number) => string): MarkSpec => ({
+  attrs: { value: {} },
+  parseDOM: [{ tag: `span[data-nw-${name}]`, getAttrs: (dom) => ({ value: Number((dom as HTMLElement).getAttribute(`data-nw-${name}`)) || 0 }) }],
+  toDOM: (m) => ['span', { class: `nw-${name}`, [`data-nw-${name}`]: String(m.attrs.value), style: css(m.attrs.value) }, 0],
+});
+
 const marks: Record<string, MarkSpec> = {
+  /** A character style; it is the outermost, so that the direct formatting wins over it. */
+  cstyle: {
+    attrs: { id: {} },
+    parseDOM: [{ tag: 'span[data-cstyle]', getAttrs: (dom) => ({ id: (dom as HTMLElement).dataset.cstyle }) }],
+    toDOM: (m) => ['span', { class: charStyleClass(m.attrs.id), 'data-cstyle': m.attrs.id }, 0],
+  },
   /** A comment anchor; several comments can cover the same text. */
   comment: {
     attrs: { id: {} },
@@ -799,6 +859,27 @@ const marks: Record<string, MarkSpec> = {
     toDOM: (m) => ['u', { ...(m.attrs.style !== 'single' ? { class: `nw-u-${m.attrs.style}` } : {}), ...(m.attrs.color ? { style: `text-decoration-color:${m.attrs.color}` } : {}) }, 0],
   },
   /** Double strikethrough. */
+  ...Object.fromEntries(TEXT_EFFECTS.map((e) => [e, flag(e, TEXT_EFFECT_CSS[e])])),
+  /** Hidden text: not shown unless the formatting marks are on. */
+  vanish: flag('vanish', 'display:var(--nw-hidden,none)'),
+  /** Width of the letters, percent. The width on screen is set by the editor, which measures the words. */
+  scale: numeric('scale', () => ''),
+  /** Raised (or lowered) over the baseline, points. */
+  position: numeric('position', (v) => `vertical-align:${v}pt`),
+  /** Size from which the pairs of letters are kerned. */
+  kern: numeric('kern', () => 'font-kerning:normal'),
+  /** A border around the letters. */
+  charborder: {
+    attrs: { style: { default: 'single' }, width: { default: 0.5 }, color: { default: null }, space: { default: 0 } },
+    parseDOM: [{ tag: 'span[data-charborder]', getAttrs: (dom) => safeJson((dom as HTMLElement).dataset.charborder) as Record<string, unknown> }],
+    toDOM: (m) => ['span', { 'data-charborder': JSON.stringify(m.attrs), style: `border:${m.attrs.width}pt ${m.attrs.style === 'double' ? 'double' : m.attrs.style === 'dotted' ? 'dotted' : String(m.attrs.style).startsWith('dash') ? 'dashed' : 'solid'} ${m.attrs.color ?? 'currentColor'};padding:0 ${m.attrs.space}pt` }, 0],
+  },
+  /** Text effects of Word 2010 (glow, shadow, reflection, outline, fill): their `w14` elements and the CSS that shows them. */
+  textfx: {
+    attrs: { xml: {}, css: { default: '' } },
+    parseDOM: [{ tag: 'span[data-textfx]', getAttrs: (dom) => ({ xml: (dom as HTMLElement).dataset.textfx, css: (dom as HTMLElement).dataset.textfxcss ?? '' }) }],
+    toDOM: (m) => ['span', { 'data-textfx': m.attrs.xml, 'data-textfxcss': m.attrs.css, style: m.attrs.css }, 0],
+  },
   dstrike: { excludes: 'strike', parseDOM: [{ tag: 'span.nw-dstrike' }], toDOM: () => ['span', { class: 'nw-dstrike' }, 0] },
   /** Character spacing in points (positive expands, negative condenses). */
   spacing: {
@@ -939,4 +1020,4 @@ export function wordCount(doc: PMNode | string): number {
 }
 
 /** The marks that are formatting of text (what a tracked change of formatting records), as opposed to links, comments and tracked changes. */
-export const FORMAT_MARKS: readonly string[] = ['strong', 'em', 'underline', 'strike', 'dstrike', 'spacing', 'superscript', 'subscript', 'color', 'highlight', 'fontFamily', 'fontSize', 'caps'];
+export const FORMAT_MARKS: readonly string[] = ['cstyle', 'strong', 'em', 'underline', 'strike', 'dstrike', 'spacing', 'superscript', 'subscript', 'color', 'highlight', 'fontFamily', 'fontSize', 'caps', ...TEXT_EFFECTS, 'vanish', 'scale', 'position', 'kern', 'charborder', 'textfx'];

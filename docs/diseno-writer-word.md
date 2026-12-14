@@ -166,3 +166,19 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   imprimir); un documento creado en Nova abierto en Word 16 da la posición y el ajuste esperados.
 - **Pendiente para la fase 7:** la vista de impresión baja todo el texto unos 11 px respecto a la pantalla (con o sin
   objetos); se vio al probar esta fase.
+
+### Fase 5 — texto y párrafo que faltaban (2026-12-13)
+
+- **Medido antes:** un documento hecho en Word con efectos, escala, posición, interletraje, texto oculto, borde de
+  carácter, efectos de Word 2010, capitular, bordes por lado, trama y estilos de carácter volvía de Nova con
+  **31 diferencias**. **Ahora: 0** (sin contar el formato de la marca de párrafo, que Nova no guarda).
+  `roundtrip.ps1` compara ahora también ese formato letra a letra y párrafo a párrafo.
+- **Al comparar de nuevo los documentos de fases anteriores** salieron pérdidas que no se medían antes; se corrigieron
+  la de los estilos integrados (tomaban el aspecto de Nova y no el del archivo), la de la tabulación propia de cada
+  nivel de lista y la del formato del resultado de un campo.
+- `writer-core`: `para-format.ts` (bordes por lado, trama, capitular, efectos) y `docx/text-fx.ts` (efectos `w14`).
+- **Interfaz:** «Efectos de texto» y «Bordes» en Inicio, «Letra capital» en Insertar > Texto, «Conjuntos de estilos»
+  en Diseño, Inspector de estilos, cuadros «Bordes y sombreado», «Tabulaciones» y «Letra capital», opciones nuevas en
+  «Fuente» y en «Estilos», y filtros de formato en «Buscar».
+- **Comprobado:** `scripts/e2e-writer-textformat.mjs` (11 comprobaciones) y el documento creado en Nova por esa prueba,
+  abierto en Word 16.

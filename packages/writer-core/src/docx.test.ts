@@ -190,7 +190,7 @@ describe('lectura de un DOCX al estilo de Word', () => {
     const r = await build(`<w:p><w:pPr><w:pStyle w:val="Hijo"/></w:pPr><w:r><w:t>uno</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Hijo"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t>dos</w:t></w:r></w:p>`, {}, styles);
     const def = r.doc.styles!.find((s) => s.id === 'Hijo')!;
     expect(def).toMatchObject({ name: 'Mi hijo', fontFamily: 'Georgia', fontSize: 12, spaceAfter: 12, indentLeft: 36, bold: true, underline: true });
-    expect(r.doc.styles!.filter((s) => !PARAGRAPH_STYLES.some((x) => x.id === s.id)).map((s) => s.id)).toEqual(['Hijo']); // solo los usados
+    expect(r.doc.styles!.filter((s) => s.type !== 'character' && !PARAGRAPH_STYLES.some((x) => x.id === s.id)).map((s) => s.id)).toEqual(['Hijo']); // solo los usados
     const b = flat(r.doc);
     expect(b.child(0).attrs.style).toBe('Hijo');
     expect(b.child(1).firstChild!.marks.map((m) => m.type.name)).toEqual(['em']); // lo directo se conserva

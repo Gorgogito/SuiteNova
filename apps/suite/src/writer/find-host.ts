@@ -15,6 +15,7 @@ registerMessages('en', {
   'Cursiva': 'Italic',
   'Subrayado': 'Underline',
   'Estilo de párrafo': 'Paragraph style',
+  'Versalitas o mayúsculas': 'Small caps or all caps',
   'número, +3 o -2': 'number, +3 or -2',
   'No hay una página {n}.': 'There is no page {n}.',
   'Escribe un número de página.': 'Type a page number.',
@@ -37,7 +38,18 @@ export function writerFindHost(ctl: WriterCtl): FindHost {
           { id: 'bold', label: 'Negrita', kind: 'bool' },
           { id: 'italic', label: 'Cursiva', kind: 'bool' },
           { id: 'underline', label: 'Subrayado', kind: 'bool' },
-          { id: 'style', label: 'Estilo de párrafo', kind: 'select', options: ctl.styles.filter((s) => !s.hidden).map((s) => ({ value: s.id, label: s.name })) },
+          { id: 'strike', label: 'Tachado', kind: 'bool' },
+          { id: 'superscript', label: 'Superíndice', kind: 'bool' },
+          { id: 'subscript', label: 'Subíndice', kind: 'bool' },
+          { id: 'highlight', label: 'Resaltado', kind: 'bool' },
+          { id: 'smallcaps', label: 'Versalitas o mayúsculas', kind: 'bool' },
+          { id: 'hidden', label: 'Oculto', kind: 'bool' },
+          // the fonts, sizes, colours and character styles the document uses
+          { id: 'font', label: 'Fuente', kind: 'select', options: used(ctl, 'fontFamily', 'value') },
+          { id: 'size', label: 'Tamaño', kind: 'select', options: used(ctl, 'fontSize', 'value') },
+          { id: 'color', label: 'Color de fuente', kind: 'select', options: used(ctl, 'color', 'value') },
+          { id: 'charstyle', label: 'Estilo de carácter', kind: 'select', options: used(ctl, 'cstyle', 'id').map((o) => ({ value: o.value, label: ctl.styles.find((s) => s.id === o.value)?.name ?? o.label })) },
+          { id: 'style', label: 'Estilo de párrafo', kind: 'select', options: ctl.styles.filter((s) => !s.hidden && s.type !== 'character').map((s) => ({ value: s.id, label: s.name })) },
         ],
         goTo: [
           { id: 'page', label: 'Página', hint: t('número, +3 o -2') },
@@ -85,6 +97,16 @@ export function writerFindHost(ctl: WriterCtl): FindHost {
       return null;
     },
   };
+}
+
+/** The values a mark takes in the document, to choose among them. */
+function used(ctl: WriterCtl, mark: string, attr: string): { value: string; label: string }[] {
+  const out = new Set<string>();
+  ctl.body.descendants((n) => {
+    for (const m of n.marks) if (m.type.name === mark) out.add(String(m.attrs[attr]));
+    return true;
+  });
+  return [...out].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((v) => ({ value: v, label: v }));
 }
 
 /** The paragraphs whose style is a heading (position of the paragraph and its text). */

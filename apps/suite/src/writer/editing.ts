@@ -107,6 +107,33 @@ export const setAlign = (a: Align): Command => updateParagraphs({ align: a });
 export const setStyle = (id: string): Command =>
   updateParagraphs({ style: id === 'Normal' ? null : id, align: null, spaceBefore: null, spaceAfter: null, lineHeight: null });
 
+/**
+ * Applies a style as Word does: a character style goes to the selected letters (or to the word at the cursor); a linked paragraph style
+ * does too when only part of a paragraph is selected; otherwise it is the style of the paragraphs.
+ */
+export function applyStyle(styles: { id: string; type?: string; link?: string }[], id: string): Command {
+  return (state, dispatch, view) => {
+    const def = styles.find((s) => s.id === id);
+    const { from, to, empty, $from, $to } = state.selection;
+    const partial = !empty && $from.parent === $to.parent && to - from < $from.parent.content.size;
+    const charId = def?.type === 'character' ? id : partial && def?.link ? def.link : null;
+    if (!charId) return setStyle(id)(state, dispatch, view);
+    if (!dispatch) return true;
+    const mark = markTypes.cstyle!.create({ id: charId });
+    let a = from, b = to;
+    if (empty) {
+      const text = $from.parent.textContent;
+      let s = $from.parentOffset, e = s;
+      while (s > 0 && /\S/.test(text[s - 1]!)) s--;
+      while (e < text.length && /\S/.test(text[e]!)) e++;
+      a = $from.start() + s;
+      b = $from.start() + e;
+    }
+    dispatch(a === b ? state.tr.addStoredMark(mark) : state.tr.addMark(a, b, mark).scrollIntoView());
+    return true;
+  };
+}
+
 export function selectionParagraph(state: EditorState): PMNode | null {
   const { $from } = state.selection;
   for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === 'paragraph') return $from.node(d);

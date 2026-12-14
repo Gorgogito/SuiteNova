@@ -1,18 +1,26 @@
 import { Button, Checkbox, Input, Select } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
-import { PARAGRAPH_STYLES, styleClass, styleCss, type ParagraphStyleDef } from '@suitenova/writer-core';
+import { charStyleClass, STYLE_BY_ID, styleClass, styleCss, type ParagraphStyleDef } from '@suitenova/writer-core';
 import { useState } from 'react';
 import type { WriterUI } from './commands';
 import { FONT_NAMES } from './commands';
 import { Modal, field, focusDocSoon } from './dialogs';
-import { setStyle } from './editing';
+import { applyStyle } from './editing';
+import './messages-textformat';
 
 const PT_PER_CM = 28.3465;
 const num = (s: string, fallback: number): number => {
   const v = Number(s.replace(',', '.'));
   return Number.isFinite(v) ? v : fallback;
 };
-const isBuiltin = (id: string) => PARAGRAPH_STYLES.some((s) => s.id === id);
+const isBuiltin = (id: string) => STYLE_BY_ID.has(id);
+type Kind = 'paragraph' | 'character' | 'linked';
+const kindOf = (s: ParagraphStyleDef): Kind => (s.type === 'character' ? 'character' : s.link ? 'linked' : 'paragraph');
+/** What a linked style gives to the letters. */
+const letters = (s: ParagraphStyleDef): ParagraphStyleDef => {
+  const { align: _a, indentLeft: _i, spaceBefore: _b, spaceAfter: _s, lineHeight: _l, next: _n, tabs: _t, border: _bd, pattern: _p, heading: _h, basedOn: _bo, ...rest } = s;
+  return { ...rest, type: 'character' };
+};
 
 /** Muestra de un estilo con su propio aspecto. */
 function Preview({ def, ui, text }: { def: ParagraphStyleDef; ui: WriterUI; text?: string }) {
@@ -20,9 +28,15 @@ function Preview({ def, ui, text }: { def: ParagraphStyleDef; ui: WriterUI; text
     // on white paper in every theme: it shows how the text looks in the document
     <div className="nw-doc" style={{ pointerEvents: 'none', flex: 1, minWidth: 0, background: '#fff', color: '#000', borderRadius: 3, padding: '1px 6px' }}>
       <style>{styleCss([def], ui.ctl.defaults, ui.ctl.theme)}</style>
-      <p className={`nw-p ${styleClass(def.id)}`} style={{ margin: 0 }}>
-        {text ?? def.name}
-      </p>
+      {def.type === 'character' ? (
+        <p className="nw-p" style={{ margin: 0 }}>
+          <span className={charStyleClass(def.id)}>{text ?? def.name}</span>
+        </p>
+      ) : (
+        <p className={`nw-p ${styleClass(def.id)}`} style={{ margin: 0 }}>
+          {text ?? def.name}
+        </p>
+      )}
     </div>
   );
 }
@@ -33,6 +47,7 @@ export function StyleEditDialog({ ui, id, onClose }: { ui: WriterUI; id: string 
   const existing = id ? c.styles.find((s) => s.id === id) : undefined;
   const [def, setDef] = useState<ParagraphStyleDef>(() => (existing ? { ...existing } : c.styleFromSelection(t('Estilo nuevo'))));
   const [error, setError] = useState('');
+  const [kind, setKind] = useState<Kind>(() => kindOf(def));
   const [cm, setCm] = useState(String(Math.round(((def.indentLeft ?? 0) / PT_PER_CM) * 100) / 100));
   const set = (patch: Partial<ParagraphStyleDef>) => setDef((d) => ({ ...d, ...patch }));
   const clean = <K extends keyof ParagraphStyleDef>(k: K, v: ParagraphStyleDef[K] | undefined | false | '') => set({ [k]: v === false || v === '' || v === undefined ? undefined : v } as Partial<ParagraphStyleDef>);
@@ -41,17 +56,30 @@ export function StyleEditDialog({ ui, id, onClose }: { ui: WriterUI; id: string 
     if (!name) return setError(t('El estilo necesita un nombre.'));
     if (!existing && c.styles.some((s) => s.name.toLowerCase() === name.toLowerCase())) return setError(t('Ya existe un estilo con ese nombre.'));
     const out = { ...def, name, indentLeft: Math.round(num(cm, 0) * PT_PER_CM * 10) / 10 || undefined };
-    if (existing) c.upsertStyle({ ...out, id: existing.id });
-    else {
-      const created = c.addStyle(out);
-      // un estilo nuevo se aplica al párrafo en el que está el cursor
+    if (existing) {
+      c.upsertStyle({ ...out, id: existing.id });
+      const other = existing.link ? c.styles.find((s) => s.id === existing.link) : undefined;
+      // the two halves of a linked style keep the same letters
+      if (other && existing.type !== 'character') c.upsertStyle({ ...letters(out), id: other.id, name: other.name, link: existing.id });
+    } else {
+      let made: ParagraphStyleDef;
+      if (kind === 'character') made = c.addStyle(letters(out));
+      else {
+        made = c.addStyle({ ...out, type: undefined });
+        if (kind === 'linked') {
+          const half = c.addStyle({ ...letters(out), name: `${name} ${t('Carácter')}`, link: made.id });
+          c.upsertStyle({ ...made, link: half.id });
+        }
+      }
+      // un estilo nuevo se aplica a donde está el cursor
       const v = c.view;
-      if (v) setStyle(created.id)(v.state, v.dispatch);
+      if (v) applyStyle(c.styles, made.id)(v.state, v.dispatch);
     }
     onClose();
     focusDocSoon(ui);
   };
-  const others = c.styles.filter((s) => !s.hidden && s.id !== def.id);
+  const others = c.styles.filter((s) => !s.hidden && s.type !== 'character' && s.id !== def.id);
+  const chars = kind === 'character';
   return (
     <Modal
       title={existing ? t('Modificar estilo') : t('Crear un estilo')}
@@ -82,16 +110,34 @@ export function StyleEditDialog({ ui, id, onClose }: { ui: WriterUI; id: string 
           <Input id="st-name" value={def.name} disabled={!!existing && isBuiltin(existing.id)} onChange={(_e, v) => { set({ name: v.value }); setError(''); }} />
         </div>
         <div style={field}>
-          <label htmlFor="st-next">{t('Estilo del párrafo siguiente')}</label>
-          <Select id="st-next" value={def.next ?? ''} onChange={(_e, v) => clean('next', v.value)}>
-            <option value="">{t('(el mismo estilo)')}</option>
-            {others.map((s) => (
-              <option key={s.id} value={s.id}>
-                {t(s.name)}
-              </option>
-            ))}
+          <label htmlFor="st-kind">{t('Tipo de estilo')}</label>
+          <Select
+            id="st-kind"
+            value={kind}
+            disabled={!!existing}
+            onChange={(_e, v) => {
+              setKind(v.value as Kind);
+              set({ type: v.value === 'character' ? 'character' : undefined });
+            }}
+          >
+            <option value="paragraph">{t('Párrafo')}</option>
+            <option value="character">{t('Carácter')}</option>
+            <option value="linked">{t('Vinculado (párrafo y carácter)')}</option>
           </Select>
         </div>
+        {!chars && (
+          <div style={field}>
+            <label htmlFor="st-next">{t('Estilo del párrafo siguiente')}</label>
+            <Select id="st-next" value={def.next ?? ''} onChange={(_e, v) => clean('next', v.value)}>
+              <option value="">{t('(el mismo estilo)')}</option>
+              {others.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {t(s.name)}
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
         <div style={field}>
           <label htmlFor="st-font">{t('Fuente')}</label>
           <Select id="st-font" value={def.fontFamily ?? ''} onChange={(_e, v) => clean('fontFamily', v.value)}>
@@ -119,7 +165,7 @@ export function StyleEditDialog({ ui, id, onClose }: { ui: WriterUI; id: string 
           </Button>
         </label>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+      <div style={{ display: chars ? 'none' : 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
         <div style={field}>
           <label htmlFor="st-al">{t('Alineación')}</label>
           <Select id="st-al" value={def.align ?? ''} onChange={(_e, v) => clean('align', (v.value || undefined) as ParagraphStyleDef['align'])}>
@@ -147,7 +193,7 @@ export function StyleEditDialog({ ui, id, onClose }: { ui: WriterUI; id: string 
         </div>
       </div>
       <div aria-label={t('Vista previa')} style={{ border: '1px solid var(--colorNeutralStroke2)', borderRadius: 6, padding: 12, marginTop: 6 }}>
-        <Preview def={{ ...def, indentLeft: num(cm, 0) * PT_PER_CM }} ui={ui} text={t('Texto de ejemplo con este estilo')} />
+        <Preview def={chars ? { ...def, id: def.id || 'Nuevo', type: 'character' } : { ...def, indentLeft: num(cm, 0) * PT_PER_CM }} ui={ui} text={t('Texto de ejemplo con este estilo')} />
       </div>
       {error && (
         <p role="alert" style={{ color: 'var(--colorPaletteRedForeground1)' }}>
@@ -168,7 +214,7 @@ export function StylesDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
   const sel = list.find((s) => s.id === picked) ?? list[0]!;
   const apply = (id: string) => {
     const v = c.view;
-    if (v) setStyle(id)(v.state, v.dispatch);
+    if (v) applyStyle(c.styles, id)(v.state, v.dispatch);
     onClose();
     focusDocSoon(ui);
   };
@@ -220,7 +266,7 @@ export function StylesDialog({ ui, onClose }: { ui: WriterUI; onClose: () => voi
             style={{ padding: '4px 10px', cursor: 'pointer', background: s.id === sel.id ? 'var(--colorBrandBackground2)' : undefined, borderBottom: '1px solid var(--colorNeutralStroke3)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
           >
             <Preview def={s} ui={ui} text={t(s.name)} />
-            <small style={{ whiteSpace: 'nowrap', color: 'var(--colorNeutralForeground3)' }}>{s.id === current ? t('en uso') : isBuiltin(s.id) ? '' : t('propio')}</small>
+            <small style={{ whiteSpace: 'nowrap', color: 'var(--colorNeutralForeground3)' }}>{[s.type === 'character' ? t('Carácter') : '', s.id === current ? t('en uso') : isBuiltin(s.id) ? '' : t('propio')].filter(Boolean).join(' · ')}</small>
           </div>
         ))}
       </div>

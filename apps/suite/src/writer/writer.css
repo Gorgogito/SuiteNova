@@ -90,9 +90,11 @@
   outline: none;
   white-space: pre-wrap;
   word-wrap: break-word;
-  tab-size: 48px;
   caret-color: #000;
 }
+/* hidden text shows with the formatting marks, dotted underneath as in Word */
+.nw-marks .nw-doc { --nw-hidden: inline; }
+.nw-marks .nw-vanish { text-decoration: underline dotted; }
 .nw-doc .nw-p:empty::after,
 .nw-doc .nw-p > br:only-child {
   content: '';
@@ -1348,3 +1350,18 @@
   outline: 2px solid var(--nv-ruler-fg);
   outline-offset: 1px;
 }
+
+/* ---- style inspector ---- */
+.nw-inspector {
+  width: 250px;
+  flex: none;
+  overflow: auto;
+  padding: 8px 12px;
+  border-left: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font-size: 12px;
+}
+.nw-inspector header { display: flex; justify-content: space-between; align-items: center; }
+.nw-inspector h4 { margin: 10px 0 2px; }
+.nw-inspector p { margin: 0 0 6px; }

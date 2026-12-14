@@ -132,6 +132,7 @@ export function measureTabs(view: EditorView): Map<number, number> {
     const container = (p.parentElement as HTMLElement) ?? p;
     const cs = getComputedStyle(container);
     const origin = container.getBoundingClientRect().left + (parseFloat(cs.paddingLeft) || 0) * scale;
+    const every = parseFloat(cs.tabSize) && cs.tabSize.endsWith('px') ? parseFloat(cs.tabSize) : DEFAULT_STOP_PX;
     const sorted = [...stops].sort((a, b) => a.pos - b.pos);
     const saved = spans.map((s) => s.getAttribute('style'));
     for (const s of spans) s.style.width = '0px';
@@ -141,7 +142,7 @@ export function measureTabs(view: EditorView): Map<number, number> {
       let stopPx: number;
       if (stop) stopPx = stop.pos * PX;
       else {
-        stopPx = (Math.floor((x + 1) / DEFAULT_STOP_PX) + 1) * DEFAULT_STOP_PX;
+        stopPx = (Math.floor((x + 1) / every) + 1) * every;
         stop = { pos: stopPx / PX, kind: 'left' };
       }
       let w = stopPx - x;

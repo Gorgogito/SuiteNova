@@ -3,7 +3,9 @@ import { borderXml, novaStyleId, tableStyleXml, tblLookXml } from './tablestyles
 import JSZip from 'jszip';
 import { ruleLabel } from '../mailmerge';
 import { Node as PMNode, type Mark } from 'prosemirror-model';
-import { PARAGRAPH_STYLES, writerSchema, type ListFormat } from '../schema';
+import { CHARACTER_STYLES, writerSchema, type ListFormat, type ParagraphStyleDef } from '../schema';
+import { bordersOf, SIDES, TEXT_EFFECTS, type BorderSide, type DropCap, type ShadePattern } from '../para-format';
+import { defaultStyles } from '../styles';
 import { esc } from './xml';
 import { EMU_PER_PX, ptToTwips, sectionPropsOf, type CommentData, type WriteResult, type WriterDoc } from './model';
 import { columnWidths, noRefs, type SectionProps } from '../sections';
@@ -157,11 +159,33 @@ function rFontsXml(name: string, which?: 'major' | 'minor' | null, eastAsia = fa
 
 const UNDERLINE_TO_FILE: Record<string, string> = { single: 'single', double: 'double', thick: 'thick', dotted: 'dotted', dash: 'dash', dotDash: 'dotDash', wavy: 'wave' };
 
+/** A line of `w:pBdr` or `w:bdr`. */
+const lineXml = (tag: string, l: BorderSide): string => `<w:${tag} w:val="${l.style}" w:sz="${Math.round(l.width * 8)}" w:space="${Math.round(l.space)}" w:color="${l.color ? hex(l.color) : 'auto'}"/>`;
+
+/** `w:pBdr` and `w:shd` of a paragraph or of a paragraph style. */
+function boxXml(border: unknown, shade: string | null | undefined, shadeRef: ColorRef | null | undefined, pattern: ShadePattern | null | undefined): string {
+  const b = bordersOf(border);
+  let out = b ? `<w:pBdr>${SIDES.map((s) => (b[s] ? lineXml(s, b[s]!) : '')).join('')}</w:pBdr>` : '';
+  if (shade || pattern) out += `<w:shd w:val="${pattern ? esc(pattern.val) : 'clear'}" w:color="${pattern?.color ? hex(pattern.color) : 'auto'}" w:fill="${shade ? colorVal(shade, shadeRef) : 'auto'}"${shade ? themeAttrs(shadeRef, true) : ''}/>`;
+  return out;
+}
+
 function rPr(marks: readonly Mark[], extra = '', tail = ''): string {
   let dstrike = '', spacing = '';
   let fonts = '', b = '', i = '', strike = '', color = '', sz = '', u = '', shd = '', va = '', style = '', caps = '', lang = '', noProof = '';
+  let vanish = '', scale = '', kern = '', position = '', bdr = '', textfx = '', cstyle = '';
+  const effects = TEXT_EFFECTS.filter((e) => marks.some((m) => m.type.name === e));
+  // in the order of the schema
+  const fx = (['outline', 'shadow', 'emboss', 'imprint'] as const).map((e) => (effects.includes(e) ? `<w:${e}/>` : '')).join('');
   for (const m of marks) {
     switch (m.type.name) {
+      case 'cstyle': cstyle = `<w:rStyle w:val="${esc(m.attrs.id)}"/>`; break;
+      case 'vanish': vanish = '<w:vanish/>'; break;
+      case 'scale': scale = `<w:w w:val="${Math.round(m.attrs.value)}"/>`; break;
+      case 'kern': kern = `<w:kern w:val="${Math.round(m.attrs.value * 2)}"/>`; break;
+      case 'position': position = `<w:position w:val="${Math.round(m.attrs.value * 2)}"/>`; break;
+      case 'charborder': bdr = lineXml('bdr', m.attrs as BorderSide); break;
+      case 'textfx': textfx = String(m.attrs.xml); break;
       case 'strong': b = '<w:b/><w:bCs/>'; break;
       case 'em': i = '<w:i/><w:iCs/>'; break;
       case 'underline': u = `<w:u w:val="${UNDERLINE_TO_FILE[m.attrs.style] ?? 'single'}"${m.attrs.color ? ` w:color="${hex(m.attrs.color)}"` : ''}/>`; break;
@@ -180,8 +204,9 @@ function rPr(marks: readonly Mark[], extra = '', tail = ''): string {
       case 'lang': lang = `<w:lang w:val="${esc(m.attrs.value)}"/>`; break;
     }
   }
-  // schema order of w:rPr: rStyle, rFonts, b, i, caps/smallCaps, strike, color, sz, highlight/shd, u, vertAlign, lang
-  const inner = extra + style + fonts + b + i + caps + strike + dstrike + noProof + color + spacing + sz + u + shd + va + lang + tail;
+  // schema order of w:rPr: rStyle, rFonts, b, i, caps/smallCaps, strike, effects, noProof, vanish, color, spacing, w, kern, position, sz, u,
+  // bdr, shd, vertAlign, lang and then the Word 2010 effects (the ones of a WordArt, when there are, instead of the letter's own)
+  const inner = extra + (style || cstyle) + fonts + b + i + caps + strike + dstrike + fx + noProof + vanish + color + spacing + scale + kern + position + sz + u + bdr + shd + va + lang + (tail.startsWith('<w14:') ? tail : textfx + tail);
   return inner ? `<w:rPr>${inner}</w:rPr>` : '';
 }
 
@@ -698,24 +723,39 @@ interface ListRef {
   level: number;
 }
 
-export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, list?: ListRef): string {
+/** The paragraph of a dropped capital (its letters, framed) followed by the rest of the paragraph; null when it has no letters to drop. */
+function dropCapXml(p: PMNode, cap: DropCap, ctx: Ctx, part: PartCtx, rels: RelSink): string | null {
+  let start = -1;
+  p.forEach((child, offset) => {
+    if (start < 0 && child.isText) start = offset;
+  });
+  const end = start + cap.chars;
+  if (start < 0 || end > p.content.size) return null;
+  const marks = [writerSchema.marks.fontSize!.create({ value: cap.size }), ...(cap.position ? [writerSchema.marks.position!.create({ value: cap.position })] : []), ...(cap.font ? [writerSchema.marks.fontFamily!.create({ value: cap.font })] : [])];
+  const letters: PMNode[] = [];
+  p.cut(0, end).forEach((child) => letters.push(child.isText ? child.mark(marks.reduce((set, m) => m.addToSet(set), child.marks)) : child));
+  const frame = p.type.create({ ...p.attrs, dropCap: null, indentFirst: 0, spaceBefore: null, spaceAfter: 0, lineHeight: cap.line, lineRule: 'exact', keepNext: false }, letters);
+  const framePr = `<w:framePr w:dropCap="${cap.type}" w:lines="${cap.lines}"${cap.space ? ` w:hSpace="${ptToTwips(cap.space)}"` : ''} w:wrap="around" w:vAnchor="text" w:hAnchor="${cap.type === 'margin' ? 'page' : 'text'}"/>`;
+  return paragraphXml(frame, ctx, part, rels, undefined, framePr) + paragraphXml(p.type.create({ ...p.attrs, dropCap: null, indentFirst: 0 }, p.content.cut(end)), ctx, part, rels);
+}
+
+export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, list?: ListRef, framePr = ''): string {
   const a = p.attrs;
+  if (a.dropCap && !list) {
+    const split = dropCapXml(p, a.dropCap as DropCap, ctx, part, rels);
+    if (split) return split;
+  }
   let ppr = '';
   if (a.style && a.style !== 'Normal') ppr += `<w:pStyle w:val="${esc(a.style)}"/>`;
   if (a.keepNext) ppr += '<w:keepNext/>';
   if (a.keepLines) ppr += '<w:keepLines/>';
   if (a.pageBreakBefore) ppr += '<w:pageBreakBefore/>';
+  if (framePr) ppr += '<w:keepNext/>' + framePr;
   if (a.noLineNumbers) ppr += '<w:suppressLineNumbers/>';
   if (list) ppr += `<w:numPr><w:ilvl w:val="${list.level}"/><w:numId w:val="${list.numId}"/></w:numPr>`;
   // a heading outside the numbering of its style says so
   else if (ctx.linkedStyles.has(a.style)) ppr += '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>';
-  if (a.border) {
-    const b = a.border as { width?: number; color?: string; space?: number; sides?: string; style?: string };
-    const val = ['single', 'double', 'dotted', 'wave', 'triple'].includes(b.style ?? '') ? b.style : 'single';
-    const side = (s: string) => `<w:${s} w:val="${val}" w:sz="${Math.round((b.width ?? 0.5) * 8)}" w:space="${Math.round(b.space ?? 1)}" w:color="${hex(b.color ?? '#000000')}"/>`;
-    ppr += b.sides === 'bottom' ? `<w:pBdr>${side('bottom')}</w:pBdr>` : `<w:pBdr>${side('top')}${side('left')}${side('bottom')}${side('right')}</w:pBdr>`;
-  }
-  if (a.shade) ppr += `<w:shd w:val="clear" w:color="auto" w:fill="${colorVal(a.shade, a.shadeRef)}"${themeAttrs(a.shadeRef, true)}/>`;
+  ppr += boxXml(a.border, a.shade, a.shadeRef, a.pattern);
   if (Array.isArray(a.tabs) && a.tabs.length) {
     ppr += '<w:tabs>' + (a.tabs as { pos: number; kind: string; leader?: string }[]).map((t) => `<w:tab w:val="${t.kind}"${t.leader && t.leader !== 'none' ? ` w:leader="${t.leader}"` : ''} w:pos="${ptToTwips(t.pos)}"/>`).join('') + '</w:tabs>';
   }
@@ -735,6 +775,7 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
   }
   if (a.contextual) ppr += '<w:contextualSpacing/>';
   if (a.align) ppr += `<w:jc w:val="${a.align === 'justify' ? 'both' : a.align}"/>`;
+  if (framePr) ppr += '<w:textAlignment w:val="baseline"/>';
   if (typeof a.outlineLevel === 'number') ppr += `<w:outlineLvl w:val="${a.outlineLevel}"/>`;
   if (a.ins || a.del) {
     ppr += '<w:rPr>';
@@ -954,7 +995,7 @@ function numberingXml(ctx: Ctx): { xml: string; rels: string[] } {
       (l.suffix ? `<w:suff w:val="${l.suffix}"/>` : '') +
       `<w:lvlText w:val="${esc(l.text)}"/>` +
       (picture !== undefined ? `<w:lvlPicBulletId w:val="${picture}"/>` : '') +
-      `<w:lvlJc w:val="${l.align ?? 'left'}"/><w:pPr><w:ind ${ind}/></w:pPr>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:lvl>`
+      `<w:lvlJc w:val="${l.align ?? 'left'}"/><w:pPr>${l.tab !== undefined ? `<w:tabs><w:tab w:val="num" w:pos="${ptToTwips(l.tab)}"/></w:tabs>` : ''}<w:ind ${ind}/></w:pPr>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:lvl>`
     );
   };
   let abstracts = '';
@@ -970,15 +1011,50 @@ function numberingXml(ctx: Ctx): { xml: string; rels: string[] } {
   return { xml: `${XML_HEAD}<w:numbering ${W_NS}>${pictures}${abstracts}${nums}</w:numbering>`, rels };
 }
 
+/** The letter formatting of a style, in the order of the schema. */
+function styleRunXml(s: ParagraphStyleDef): string {
+  let rp = '';
+  if (s.fontFamily) rp += s.fontTheme ? rFontsXml(s.fontFamily, s.fontTheme).replace(/ w:cs="[^"]*"/, '') : `<w:rFonts w:ascii="${esc(s.fontFamily)}" w:hAnsi="${esc(s.fontFamily)}"/>`;
+  if (s.bold) rp += '<w:b/>';
+  if (s.italic) rp += '<w:i/>';
+  if (s.caps) rp += s.caps === 'small' ? '<w:smallCaps/>' : '<w:caps/>';
+  if (s.strike) rp += '<w:strike/>';
+  if (s.dstrike) rp += '<w:dstrike/>';
+  for (const e of ['outline', 'shadow', 'emboss', 'imprint'] as const) if (s[e]) rp += `<w:${e}/>`;
+  if (s.vanish) rp += '<w:vanish/>';
+  if (s.color) rp += `<w:color w:val="${colorVal(s.color, s.colorRef)}"${themeAttrs(s.colorRef)}/>`;
+  if (s.spacing) rp += `<w:spacing w:val="${Math.round(s.spacing * 20)}"/>`;
+  if (s.scale) rp += `<w:w w:val="${Math.round(s.scale)}"/>`;
+  if (s.kern !== undefined) rp += `<w:kern w:val="${Math.round(s.kern * 2)}"/>`;
+  if (s.position) rp += `<w:position w:val="${Math.round(s.position * 2)}"/>`;
+  if (s.fontSize) rp += `<w:sz w:val="${Math.round(s.fontSize * 2)}"/><w:szCs w:val="${Math.round(s.fontSize * 2)}"/>`;
+  if (s.underline) rp += '<w:u w:val="single"/>';
+  return rp;
+}
+
+function charStyleXml(s: ParagraphStyleDef): string {
+  const rp = styleRunXml(s) + (s.shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex(s.shade)}"/>` : '');
+  return `<w:style w:type="character" w:styleId="${esc(s.id)}"><w:name w:val="${esc(s.wordName ?? s.name)}"/><w:basedOn w:val="DefaultParagraphFont"/>${s.link ? `<w:link w:val="${esc(s.link)}"/>` : ''}<w:qFormat/>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:style>`;
+}
+
 function stylesXml(doc: WriterDoc, ctx: Ctx): string {
   const d = doc.defaults;
   const fontEl = rFontsXml(d.fontFamily, d.fontTheme, true);
-  let out = `${XML_HEAD}<w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr>${fontEl}<w:sz w:val="${Math.round(d.fontSize * 2)}"/><w:szCs w:val="${Math.round(d.fontSize * 2)}"/><w:lang w:val="es-ES" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>`;
+  const kern = d.kern ? `<w:kern w:val="${Math.round(d.kern * 2)}"/>` : '';
+  let out = `${XML_HEAD}<w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr>${fontEl}${kern}<w:sz w:val="${Math.round(d.fontSize * 2)}"/><w:szCs w:val="${Math.round(d.fontSize * 2)}"/><w:lang w:val="es-ES" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>`;
   out += `<w:pPrDefault><w:pPr><w:spacing w:after="${ptToTwips(d.spaceAfter)}" w:line="${Math.round(d.lineHeight * 240)}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`;
-  for (const s of doc.styles ?? PARAGRAPH_STYLES) {
+  const styles = doc.styles ?? defaultStyles();
+  // a text may use a character style the table lacks
+  const have = new Set(styles.map((s) => s.id));
+  for (const s of [...styles, ...CHARACTER_STYLES.filter((c) => !have.has(c.id))]) {
+    if (s.type === 'character') {
+      out += charStyleXml(s);
+      continue;
+    }
     const name = s.wordName ?? (s.heading ? `heading ${s.heading}` : s.id === 'Caption' ? 'caption' : s.id === 'Title' ? 'Title' : s.id === 'Normal' ? 'Normal' : s.name);
     let ppr = '';
     if (s.heading) ppr += '<w:keepNext/><w:keepLines/>';
+    ppr += boxXml(s.border, s.shade, s.shadeRef, s.pattern);
     if (s.tabs?.length) ppr += '<w:tabs>' + s.tabs.map((t) => `<w:tab w:val="${t.kind}"${t.leader && t.leader !== 'none' ? ` w:leader="${t.leader}"` : ''} w:pos="${ptToTwips(t.pos)}"/>`).join('') + '</w:tabs>';
     const sp: string[] = [];
     if (s.spaceBefore !== undefined) sp.push(`w:before="${ptToTwips(s.spaceBefore)}"`);
@@ -991,14 +1067,8 @@ function stylesXml(doc: WriterDoc, ctx: Ctx): string {
     if (linked && linkedNum !== undefined) ppr = ppr.replace(/^(<w:keepNext\/><w:keepLines\/>)?/, `$1<w:numPr><w:ilvl w:val="${linked.level}"/><w:numId w:val="${linkedNum}"/></w:numPr>`);
     if (s.align) ppr += `<w:jc w:val="${s.align}"/>`;
     if (s.heading) ppr += `<w:outlineLvl w:val="${s.heading - 1}"/>`;
-    let rp = '';
-    if (s.fontFamily) rp += s.fontTheme ? rFontsXml(s.fontFamily, s.fontTheme).replace(/ w:cs="[^"]*"/, '') : `<w:rFonts w:ascii="${esc(s.fontFamily)}" w:hAnsi="${esc(s.fontFamily)}"/>`;
-    if (s.bold) rp += '<w:b/>';
-    if (s.italic) rp += '<w:i/>';
-    if (s.color) rp += `<w:color w:val="${colorVal(s.color, s.colorRef)}"${themeAttrs(s.colorRef)}/>`;
-    if (s.fontSize) rp += `<w:sz w:val="${Math.round(s.fontSize * 2)}"/><w:szCs w:val="${Math.round(s.fontSize * 2)}"/>`;
-    if (s.underline) rp += '<w:u w:val="single"/>';
-    out += `<w:style w:type="paragraph" w:styleId="${s.id}"${s.id === 'Normal' ? ' w:default="1"' : ''}><w:name w:val="${esc(name)}"/>${s.id !== 'Normal' ? `<w:basedOn w:val="${s.basedOn ?? 'Normal'}"/>` : ''}${s.next ? `<w:next w:val="${s.next}"/>` : ''}${s.hidden ? '' : '<w:qFormat/>'}${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:style>`;
+    const rp = styleRunXml(s);
+    out += `<w:style w:type="paragraph" w:styleId="${s.id}"${s.id === 'Normal' ? ' w:default="1"' : ''}><w:name w:val="${esc(name)}"/>${s.id !== 'Normal' ? `<w:basedOn w:val="${s.basedOn ?? 'Normal'}"/>` : ''}${s.next ? `<w:next w:val="${s.next}"/>` : ''}${s.link ? `<w:link w:val="${esc(s.link)}"/>` : ''}${s.hidden ? '' : '<w:qFormat/>'}${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${rp ? `<w:rPr>${rp}</w:rPr>` : ''}</w:style>`;
   }
   out += '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>';
   out += '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>';

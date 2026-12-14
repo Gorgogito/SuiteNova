@@ -1,7 +1,7 @@
 /** Herramientas de formato de Writer sin interfaz: cambiar mayúsculas y minúsculas, y Copiar formato. */
 import type { Mark, Node as PMNode } from 'prosemirror-model';
 import { TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
-import { markTypes } from '@suitenova/writer-core';
+import { FORMAT_MARKS, markTypes } from '@suitenova/writer-core';
 import { setMark } from './editing';
 
 export type CaseMode = 'sentence' | 'lower' | 'upper' | 'title' | 'toggle';
@@ -88,7 +88,6 @@ export function changeCase(mode: CaseMode): Command {
 
 // ---------------------------------------------------------------------------------------------- Copiar formato
 /** Marcas que forman parte del «formato» y que Copiar formato traslada. */
-const FORMAT_MARKS = ['strong', 'em', 'underline', 'strike', 'dstrike', 'superscript', 'subscript', 'color', 'highlight', 'fontFamily', 'fontSize', 'caps', 'spacing'];
 /** Atributos de párrafo que viajan con el formato. */
 const FORMAT_PARA = ['align', 'indentLeft', 'indentRight', 'indentFirst', 'spaceBefore', 'spaceAfter', 'lineHeight', 'lineRule', 'style', 'keepNext', 'keepLines', 'pageBreakBefore', 'shade', 'border', 'tabs'];
 
@@ -164,6 +163,14 @@ export interface CharSpec {
   subscript: boolean;
   caps: 'all' | 'small' | null;
   spacing: number | null;
+  shadow: boolean;
+  outline: boolean;
+  emboss: boolean;
+  imprint: boolean;
+  vanish: boolean;
+  scale: number | null;
+  position: number | null;
+  kern: number | null;
 }
 
 /** Aplica de una vez el formato de carácter del cuadro «Fuente» a la selección (o al punto de inserción). */
@@ -183,6 +190,14 @@ export function applyCharSpec(s: CharSpec): Command {
       ['subscript', s.subscript ? {} : null],
       ['caps', s.caps ? { value: s.caps } : null],
       ['spacing', s.spacing ? { value: s.spacing } : null],
+      ['shadow', s.shadow ? {} : null],
+      ['outline', s.outline ? {} : null],
+      ['emboss', s.emboss ? {} : null],
+      ['imprint', s.imprint ? {} : null],
+      ['vanish', s.vanish ? {} : null],
+      ['scale', s.scale ? { value: s.scale } : null],
+      ['position', s.position ? { value: s.position } : null],
+      ['kern', s.kern !== null ? { value: s.kern } : null],
     ];
     let cur = state;
     const d = (tr: Transaction) => {

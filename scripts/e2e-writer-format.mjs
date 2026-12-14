@@ -131,6 +131,8 @@ await check('Copiar formato: el formato de una palabra pasa a otra con un clic e
   // «negra» en negrita y rojo
   await page.keyboard.press('Home');
   for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+  // the editor hears of the selection a moment later: keys sent by a script can overtake it
+  await page.waitForFunction(() => { const s = window.__novaWriter.ctl.view.state.selection; return s.to - s.from === 5; });
   await page.keyboard.press('Control+B');
   await ev(() => {
     const v = window.__novaWriter.ctl.view;

@@ -2,7 +2,9 @@ import { borderOfXml, optionsOfTblLook, styleOfNovaId } from './tablestyles';
 import JSZip from 'jszip';
 import { readThemeXml, refFromWord, resolveRef, type ColorRef, type DocTheme } from '@suitenova/theme-core';
 import { Fragment, type Mark, type Node as PMNode } from 'prosemirror-model';
-import { FORMAT_MARKS, PARAGRAPH_STYLES, markTypes, nodeTypes, writerSchema, type Align, type ListFormat, type ParagraphStyleDef } from '../schema';
+import { BORDER_STYLES, SIDES, TEXT_EFFECTS, type BorderSide, type BorderStyle, type DropCap, type ParaBorders, type ShadePattern } from '../para-format';
+import { textFxOfNodes, isW14, type TextFx } from './text-fx';
+import { CHARACTER_STYLES, FORMAT_MARKS, PARAGRAPH_STYLES, STYLE_BY_ID, markTypes, nodeTypes, writerSchema, type Align, type ListFormat, type ParagraphStyleDef } from '../schema';
 import { DEFAULT_DOC_DEFAULTS, type DocDefaults } from '../styles';
 import { EMU_PER_PX, emptyWriterDoc, makeSection, twipsToPt, type CommentData, type NotesOptions, type Protection, type ReadResult, type Source, type Watermark, type WriterDoc } from './model';
 import { defaultSection, newSectionId, noRefs, oneColumn, type Columns, type HFRefs, type SectionProps } from '../sections';
@@ -41,6 +43,16 @@ interface RP {
   caps?: 'all' | 'small';
   lang?: string;
   noProof?: boolean;
+  shadow?: boolean;
+  outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  vanish?: boolean;
+  scale?: number;
+  pos?: number;
+  kern?: number;
+  bdr?: BorderSide | null;
+  textfx?: TextFx;
 }
 interface TabDef {
   pos: number;
@@ -72,7 +84,10 @@ interface PP {
   tabs?: TabDef[];
   shade?: string;
   shadeRef?: ColorRef;
-  border?: { width: number; color: string; space: number };
+  border?: ParaBorders;
+  pattern?: ShadePattern;
+  /** The frame of a dropped capital: the paragraph that holds only the letter. */
+  frame?: { type: 'drop' | 'margin'; lines: number; space: number };
   insMark?: Rev;
   delMark?: Rev;
 }
@@ -84,6 +99,8 @@ interface StyleDef {
   pp: PP;
   rp: RP;
   borders?: boolean;
+  /** The other half of a linked style. */
+  link?: string;
 }
 /** The theme of the file being read, for the parts read without the fonts (paragraph shading). */
 let readingTheme: DocTheme | undefined;
@@ -100,6 +117,10 @@ const HIGHLIGHT: Record<string, string> = {
   darkMagenta: '800080', darkRed: '800000', darkYellow: '808000', darkGray: '808080', lightGray: 'C0C0C0', black: '000000', white: 'FFFFFF',
 };
 const UNDERLINE_FROM_FILE: Record<string, string> = { single: 'single', words: 'single', double: 'double', thick: 'thick', dotted: 'dotted', dottedHeavy: 'dotted', dash: 'dash', dashedHeavy: 'dash', dashLong: 'dash', dashLongHeavy: 'dash', dotDash: 'dotDash', dashDotHeavy: 'dotDash', dotDotDash: 'dotDash', dashDotDotHeavy: 'dotDash', wave: 'wavy', wavyHeavy: 'wavy', wavyDouble: 'wavy' };
+const CHAR_BUILTIN_BY_NAME: Record<string, string> = Object.fromEntries(CHARACTER_STYLES.map((s) => [s.wordName!.toLowerCase(), s.id]));
+/** Character styles that are not formatting chosen by who writes: the fields and notes put them again. */
+const CHAR_SILENT = new Set(['hyperlink', 'footnote reference', 'endnote reference', 'annotation reference', 'default paragraph font', 'followedhyperlink', 'placeholder text']);
+
 const BUILTIN_BY_NAME: Record<string, string> = {
   title: 'Title', subtitle: 'Subtitle', quote: 'Quote', caption: 'Caption', 'heading 1': 'Heading1', 'heading 2': 'Heading2', 'heading 3': 'Heading3', 'heading 4': 'Heading4', 'heading 5': 'Heading5', 'heading 6': 'Heading6',
   'toc heading': 'TOCHeading', 'toc 1': 'TOC1', 'toc 2': 'TOC2', 'toc 3': 'TOC3', 'toc 4': 'TOC4', 'toc 5': 'TOC5', 'toc 6': 'TOC6', 'table of figures': 'TableofFigures', bibliography: 'Bibliography', 'footnote text': 'FootnoteText', 'endnote text': 'EndnoteText', header: 'Header', footer: 'Footer', 'index heading': 'IndexHeading', 'index 1': 'Index1', 'annotation text': 'CommentText',
@@ -119,8 +140,32 @@ const revOf = (n: XNode | undefined): Rev | undefined => (n ? { id: attrOf(n, 'i
 function parseRPr(n: XNode | undefined, fonts: Fonts): RP {
   const rp: RP = {};
   if (!n) return rp;
+  const fx = textFxOfNodes(kidsOf(n), fonts.theme);
+  if (fx) rp.textfx = fx;
   for (const k of kidsOf(n)) {
+    if (isW14(k)) continue;
     switch (tagOf(k)) {
+      case 'shadow': setDef(rp, 'shadow', toggle(k)); break;
+      case 'outline': setDef(rp, 'outline', toggle(k)); break;
+      case 'emboss': setDef(rp, 'emboss', toggle(k)); break;
+      case 'imprint': setDef(rp, 'imprint', toggle(k)); break;
+      case 'vanish': setDef(rp, 'vanish', toggle(k)); break;
+      case 'w': {
+        const v = num(attrOf(k, 'val')?.replace('%', ''));
+        if (v) rp.scale = v;
+        break;
+      }
+      case 'position': {
+        const v = num(attrOf(k, 'val'));
+        if (v !== undefined) rp.pos = v / 2;
+        break;
+      }
+      case 'kern': {
+        const v = num(attrOf(k, 'val'));
+        if (v !== undefined) rp.kern = v / 2;
+        break;
+      }
+      case 'bdr': rp.bdr = borderSide(k); break;
       case 'b': setDef(rp, 'b', toggle(k)); break;
       case 'i': setDef(rp, 'i', toggle(k)); break;
       case 'strike': setDef(rp, 'strike', toggle(k)); break;
@@ -197,6 +242,17 @@ function parseRPr(n: XNode | undefined, fonts: Fonts): RP {
   return rp;
 }
 
+const BORDER_ALIAS: Record<string, BorderStyle> = { dashSmallGap: 'dashed', doubleWave: 'wave', dashDotStroked: 'dotDash' };
+
+/** One line of `w:pBdr` or `w:bdr`; null when it says there is none. */
+function borderSide(n: XNode): BorderSide | null {
+  const v = attrOf(n, 'val') ?? 'single';
+  if (v === 'nil' || v === 'none') return null;
+  const style = (BORDER_STYLES as string[]).includes(v) ? (v as BorderStyle) : (BORDER_ALIAS[v] ?? (v.startsWith('thin') ? 'double' : 'single'));
+  const c = attrOf(n, 'color');
+  return { style, width: (num(attrOf(n, 'sz')) ?? 4) / 8, color: c && /^[0-9a-f]{6}$/i.test(c) ? '#' + c.toLowerCase() : null, space: num(attrOf(n, 'space')) ?? 0 };
+}
+
 function parsePPr(n: XNode | undefined): PP {
   const pp: PP = {};
   if (!n) return pp;
@@ -266,16 +322,26 @@ function parsePPr(n: XNode | undefined): PP {
           pp.shade = resolveRef(readingTheme, ref);
           pp.shadeRef = ref;
         } else if (f && f !== 'auto' && /^[0-9a-f]{6}$/i.test(f)) pp.shade = '#' + f.toLowerCase();
+        const v = attrOf(k, 'val');
+        if (v && v !== 'clear' && v !== 'nil') {
+          const c = attrOf(k, 'color');
+          pp.pattern = { val: v, color: c && /^[0-9a-f]{6}$/i.test(c) ? '#' + c.toLowerCase() : null };
+        }
         break;
       }
       case 'pBdr': {
-        const side = findKid(k, 'top') ?? findKid(k, 'bottom') ?? findKid(k, 'left') ?? findKid(k, 'right');
-        if (side && attrOf(side, 'val') !== 'nil' && attrOf(side, 'val') !== 'none') {
-          const c = attrOf(side, 'color');
-          const onlyBottom = !!findKid(k, 'bottom') && !findKid(k, 'top') && !findKid(k, 'left') && !findKid(k, 'right');
-          const v = attrOf(side, 'val') ?? 'single';
-          pp.border = { width: (num(attrOf(side, 'sz')) ?? 4) / 8, color: c && c !== 'auto' && /^[0-9a-f]{6}$/i.test(c) ? '#' + c.toLowerCase() : '#000000', space: num(attrOf(side, 'space')) ?? 1, ...(onlyBottom ? { sides: 'bottom', style: ['double', 'dotted', 'wave', 'triple'].includes(v) ? v : 'single' } : {}) };
+        const border: ParaBorders = {};
+        for (const side of SIDES) {
+          const e = findKid(k, side) ?? (side === 'left' ? findKid(k, 'start') : side === 'right' ? findKid(k, 'end') : undefined);
+          const line = e && borderSide(e);
+          if (line) border[side] = line;
         }
+        if (Object.keys(border).length) pp.border = border;
+        break;
+      }
+      case 'framePr': {
+        const cap = attrOf(k, 'dropCap');
+        if (cap === 'drop' || cap === 'margin') pp.frame = { type: cap, lines: num(attrOf(k, 'lines')) ?? 3, space: twipsToPt(num(attrOf(k, 'hSpace')) ?? 0) };
         break;
       }
       case 'rPr': {
@@ -360,16 +426,19 @@ function resolveChain(sh: Shared, id: string | undefined, depth = 0): { pp: PP; 
 const safeStyleId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, '_') || 'Estilo';
 
 /** El estilo de párrafo propio `id` (con la cadena «basado en» ya resuelta), o null si no es un estilo de párrafo. */
-function customStyle(sh: Shared, id: string | undefined): ParagraphStyleDef | null {
+function customStyle(sh: Shared, id: string | undefined, builtin?: ParagraphStyleDef): ParagraphStyleDef | null {
   const s = id ? sh.styles.get(id) : undefined;
   if (!id || !s || s.type !== 'paragraph') return null;
-  const sid = safeStyleId(id);
+  const sid = builtin?.id ?? safeStyleId(id);
   const have = sh.custom.get(sid);
   if (have) return have;
   const { pp, rp } = resolveChain(sh, id);
   const base = sh.basePP;
   const baseRP = sh.baseRP;
-  const def: ParagraphStyleDef = { id: sid, name: s.name };
+  // a built-in style keeps what it is in Nova; how it looks is what the file says
+  const def: ParagraphStyleDef = builtin
+    ? { id: sid, name: builtin.name, ...(builtin.heading ? { heading: builtin.heading } : {}), ...(builtin.hidden ? { hidden: true } : {}), ...(builtin.wordName ? { wordName: builtin.wordName } : {}), ...(builtin.next ? { next: builtin.next } : {}) }
+    : { id: sid, name: s.name };
   if (rp.font && (rp.font !== baseRP.font || (rp.fontTheme ?? null) !== (baseRP.fontTheme ?? null))) {
     def.fontFamily = rp.font;
     if (rp.fontTheme) def.fontTheme = rp.fontTheme;
@@ -388,8 +457,64 @@ function customStyle(sh: Shared, id: string | undefined): ParagraphStyleDef | nu
   if (pp.jc && pp.jc !== base.jc) def.align = pp.jc;
   if (pp.left) def.indentLeft = pp.left;
   if (pp.tabs?.length) def.tabs = pp.tabs.map((x) => ({ pos: x.pos, kind: x.kind, ...(x.leader ? { leader: x.leader } : {}) }));
+  if (pp.border) def.border = pp.border;
+  if (pp.shade) def.shade = pp.shade;
+  if (pp.shadeRef) def.shadeRef = pp.shadeRef;
+  if (pp.pattern) def.pattern = pp.pattern;
+  if (s.link && sh.styles.get(s.link)?.type === 'character') def.link = safeStyleId(s.link);
+  letterProps(def, rp, baseRP);
   sh.custom.set(sid, def);
   return def;
+}
+
+/** What a style says of its letters beyond font, size, weight and colour. */
+function letterProps(def: ParagraphStyleDef, rp: RP, base: RP): void {
+  for (const e of TEXT_EFFECTS) if (rp[e] && !base[e]) def[e] = true;
+  if (rp.strike && !base.strike) def.strike = true;
+  if (rp.dstrike && !base.dstrike) def.dstrike = true;
+  if (rp.vanish && !base.vanish) def.vanish = true;
+  if (rp.caps) def.caps = rp.caps;
+  if (rp.spc && rp.spc !== base.spc) def.spacing = rp.spc;
+  if (rp.scale && rp.scale !== (base.scale ?? 100)) def.scale = rp.scale;
+  if (rp.pos && rp.pos !== base.pos) def.position = rp.pos;
+  if (rp.kern !== undefined && rp.kern !== base.kern) def.kern = rp.kern;
+}
+
+/** The id the character style `id` of the file has in Nova, which keeps it as a style; null when it is not one. */
+function charStyle(sh: Shared, id: string | undefined): string | null {
+  const s = id ? sh.styles.get(id) : undefined;
+  if (!id || !s || s.type !== 'character' || CHAR_SILENT.has(s.name.toLowerCase())) return null;
+  const builtin = CHAR_BUILTIN_BY_NAME[s.name.toLowerCase()];
+  const sid = builtin ?? safeStyleId(id);
+  if (sh.custom.has(sid)) return sid;
+  const { rp } = resolveChain(sh, id);
+  const def: ParagraphStyleDef = { id: sid, name: builtin ? CHARACTER_STYLES.find((c) => c.id === sid)!.name : s.name, type: 'character', ...(builtin ? { wordName: s.name } : {}) };
+  if (rp.font) {
+    def.fontFamily = rp.font;
+    if (rp.fontTheme) def.fontTheme = rp.fontTheme;
+  }
+  if (rp.sz) def.fontSize = rp.sz;
+  if (rp.b) def.bold = true;
+  if (rp.i) def.italic = true;
+  if (rp.u) def.underline = true;
+  if (rp.color) {
+    def.color = rp.color;
+    if (rp.colorRef) def.colorRef = rp.colorRef;
+  }
+  if (rp.hl) def.shade = rp.hl;
+  if (s.link && sh.styles.get(s.link)?.type === 'paragraph') def.link = safeStyleId(s.link);
+  letterProps(def, rp, {});
+  sh.custom.set(sid, def);
+  return sid;
+}
+
+/** The built-in paragraph styles the file defines, as it defines them (so that a changed one, or a style set, is kept). */
+function builtinStyles(sh: Shared): void {
+  for (const s of sh.styles.values()) {
+    const id = s.type === 'paragraph' ? BUILTIN_BY_NAME[s.name.toLowerCase()] : undefined;
+    const def = id ? PARAGRAPH_STYLES.find((p) => p.id === id) : undefined;
+    if (def) customStyle(sh, s.id, def);
+  }
 }
 
 const builtinOf = (sh: Shared, id: string | undefined): string | null => {
@@ -500,6 +625,28 @@ class Converter {
     this.sh.warnings.add(m);
   }
 
+  private dropCaps = new Map<XNode, DropCap>();
+
+  /** The dropped capital a paragraph is, with its runs without the size that made them tall; null when it is not one. */
+  private dropCapOf(p: XNode): { cap: DropCap; runs: XNode[] } | null {
+    const pPr = findKid(p, 'pPr');
+    const frame = parsePPr(pPr).frame;
+    const runs = findKids(p, 'r');
+    if (!frame || !runs.length) return null;
+    const rp = parseRPr(findKid(runs[0]!, 'rPr'), this.sh.fonts);
+    const spacing = findKid(pPr, 'spacing');
+    const text = runs.map((r) => findKids(r, 't').map(textOfNode).join('')).join('');
+    if (!text) return null;
+    const cap: DropCap = { type: frame.type, lines: frame.lines, space: frame.space, chars: text.length, size: rp.sz ?? 0, line: twipsToPt(num(spacing && attrOf(spacing, 'line')) ?? 0), position: rp.pos ?? 0, ...(rp.font && rp.font !== this.sh.baseRP.font ? { font: rp.font } : {}) };
+    const own = (r: XNode): XNode => {
+      const rPr = findKid(r, 'rPr');
+      if (!rPr) return r;
+      const kept = kidsOf(rPr).filter((e) => !['sz', 'szCs', 'position', 'kern'].includes(tagOf(e)));
+      return { r: kidsOf(r).map((c) => (c === rPr ? { rPr: kept } : c)) };
+    };
+    return { cap, runs: runs.map(own) };
+  }
+
   blocks(kids: XNode[]): PMNode[] {
     const out: PMNode[] = [];
     let pending: ListItem[] = [];
@@ -515,6 +662,17 @@ class Converter {
         switch (tagOf(k)) {
           case 'bookmarkStart': marks.push(k); break;
           case 'p': {
+            // a dropped capital is a paragraph of its own in the file: its letters go back to the paragraph they start
+            const next = list[n + 1];
+            if (next && tagOf(next) === 'p') {
+              const cap = this.dropCapOf(k);
+              if (cap) {
+                const inside = kidsOf(next);
+                inside.splice(inside[0] && tagOf(inside[0]) === 'pPr' ? 1 : 0, 0, ...cap.runs);
+                this.dropCaps.set(next, cap.cap);
+                break;
+              }
+            }
             if (marks.length) {
               const inside = kidsOf(k);
               inside.splice(inside[0] && tagOf(inside[0]) === 'pPr' ? 1 : 0, 0, ...marks);
@@ -531,6 +689,8 @@ class Converter {
               break;
             }
             const r = this.paragraph(k);
+            const cap = this.dropCaps.get(k);
+            if (cap && r.pieces[0]?.type.name === 'paragraph') r.pieces[0] = r.pieces[0].type.create({ ...r.pieces[0].attrs, dropCap: cap }, r.pieces[0].content, r.pieces[0].marks);
             for (const piece of r.pieces) {
               if (r.list && piece.type.name === 'paragraph') {
                 pending.push(this.listItem(r.list.numId, r.list.ilvl, piece));
@@ -736,6 +896,7 @@ class Converter {
     if (pp.shade) attrs.shade = pp.shade;
     if (pp.shadeRef) attrs.shadeRef = pp.shadeRef;
     if (pp.border) attrs.border = pp.border;
+    if (pp.pattern) attrs.pattern = pp.pattern;
     if (direct.insMark) attrs.ins = { id: direct.insMark.id, author: direct.insMark.author, date: direct.insMark.date };
     if (direct.delMark) attrs.del = { id: direct.delMark.id, author: direct.delMark.author, date: direct.delMark.date };
 
@@ -880,15 +1041,19 @@ class Converter {
     const direct = parseRPr(findKid(r, 'rPr'), sh.fonts);
     const rStyle = attrOf(findKid(findKid(r, 'rPr') ?? {}, 'rStyle') ?? {}, 'val');
     const charRP = rStyle && sh.styles.get(rStyle)?.name.toLowerCase() !== 'hyperlink' ? resolveChain(sh, rStyle).rp : {};
+    // a character style of its own is kept as a style, so only what the run says over it is direct formatting
+    const cstyle = charStyle(sh, rStyle);
+    const over = (rp: RP): RP => (cstyle ? merge(rp, charRP) : rp);
     const eff = merge(rc.builtin ? {} : sh.baseRP, rc.base, charRP, direct);
     // a field with mode "link" turns its result runs into a link
     const lf = [...this.fields].reverse().find((f) => f.mode === 'link' && f.phase === 'result');
-    let marks = this.marks(eff, rc.builtin ? {} : sh.baseRP, lf?.href ?? link);
+    let marks = this.marks(eff, over(rc.builtin ? {} : sh.baseRP), lf?.href ?? link);
+    if (cstyle) marks.push(markTypes.cstyle!.create({ id: cstyle }));
     // a tracked change of formatting: the formatting the run had before is kept in a mark, so the change can be rejected
     const chg = findKid(findKid(r, 'rPr') ?? {}, 'rPrChange');
     if (chg) {
       const rev = revOf(chg)!;
-      const beforeMarks = this.marks(merge(rc.builtin ? {} : sh.baseRP, rc.base, charRP, parseRPr(findKid(chg, 'rPr'), sh.fonts)), rc.builtin ? {} : sh.baseRP, lf?.href ?? link);
+      const beforeMarks = this.marks(merge(rc.builtin ? {} : sh.baseRP, rc.base, charRP, parseRPr(findKid(chg, 'rPr'), sh.fonts)), over(rc.builtin ? {} : sh.baseRP), lf?.href ?? link);
       const before = beforeMarks.filter((m) => FORMAT_MARKS.includes(m.type.name)).map((m) => ({ type: m.type.name, attrs: m.attrs }));
       marks = [...marks, markTypes.fmt!.create({ id: rev.id, author: rev.author, date: rev.date, before: JSON.stringify(before) })];
     }
@@ -941,8 +1106,10 @@ class Converter {
         if (this.suppressed()) continue;
         const cap = this.captureField();
         if (cap) {
-          if (t === 't' || t === 'delText') cap.result += textOfNode(c);
-          else if (t === 'tab') cap.result += '\t';
+          if (t === 't' || t === 'delText') {
+            if (!cap.result) cap.marks = marks;
+            cap.result += textOfNode(c);
+          } else if (t === 'tab') cap.result += '\t';
           continue;
         }
         switch (t) {
@@ -998,7 +1165,14 @@ class Converter {
     if (eff.font && (eff.font !== base.font || (eff.fontTheme ?? null) !== (base.fontTheme ?? null))) m.push(markTypes.fontFamily!.create({ value: eff.font, theme: eff.fontTheme ?? null }));
     if (eff.sz && eff.sz !== base.sz) m.push(markTypes.fontSize!.create({ value: eff.sz }));
     if (eff.vert) m.push((eff.vert === 'superscript' ? markTypes.superscript : markTypes.subscript)!.create());
-    if (eff.caps) m.push(markTypes.caps!.create({ value: eff.caps }));
+    if (eff.caps && eff.caps !== base.caps) m.push(markTypes.caps!.create({ value: eff.caps }));
+    for (const e of TEXT_EFFECTS) if (eff[e] && !base[e]) m.push(markTypes[e]!.create());
+    if (eff.vanish && !base.vanish) m.push(markTypes.vanish!.create());
+    if (eff.scale && eff.scale !== (base.scale ?? 100)) m.push(markTypes.scale!.create({ value: eff.scale }));
+    if (eff.pos && eff.pos !== base.pos) m.push(markTypes.position!.create({ value: eff.pos }));
+    if (eff.kern !== undefined && eff.kern !== (base.kern ?? 0)) m.push(markTypes.kern!.create({ value: eff.kern }));
+    if (eff.bdr && eff.bdr !== base.bdr) m.push(markTypes.charborder!.create({ ...eff.bdr }));
+    if (eff.textfx && eff.textfx.xml !== base.textfx?.xml) m.push(markTypes.textfx!.create({ ...eff.textfx }));
     if (eff.noProof && !base.noProof) m.push(markTypes.noproof!.create());
     if (eff.lang && eff.lang !== base.lang) m.push(markTypes.lang!.create({ value: eff.lang }));
     if (href) m.push(markTypes.link!.create({ href }));
@@ -1604,6 +1778,9 @@ function parseLevel(l: XNode, fonts: Fonts, pictures: Map<number, string>): List
     left: pp.left ?? 36 * (ilvl + 1),
     hanging: pp.first !== undefined ? -pp.first : 18,
   };
+  const numTab = findKids(findKid(findKid(l, 'pPr'), 'tabs'), 'tab').find((x) => attrOf(x, 'val') === 'num');
+  const tabAt = num(numTab && attrOf(numTab, 'pos'));
+  if (tabAt !== undefined) level.tab = twipsToPt(tabAt);
   const suffix = val('suff');
   if (suffix === 'space' || suffix === 'nothing') level.suffix = suffix;
   const align = val('lvlJc');
@@ -1675,8 +1852,10 @@ function parseStyles(xml: string | null, fonts: Fonts): { styles: Map<string, St
     const id = attrOf(s, 'styleId');
     if (!id) continue;
     const tb = findKid(findKid(s, 'tblPr'), 'tblBorders');
+    const link = attrOf(findKid(s, 'link') ?? {}, 'val');
     styles.set(id, {
       id,
+      ...(link ? { link } : {}),
       type: attrOf(s, 'type') ?? 'paragraph',
       name: attrOf(findKid(s, 'name') ?? {}, 'val') ?? id,
       basedOn: attrOf(findKid(s, 'basedOn') ?? {}, 'val'),
@@ -1972,6 +2151,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   await readNotes(zip, 'word/endnotes.xml', 'endnotes', sh, sh.endnotes);
 
   const mainRels = parseRels(await text(zip, 'word/_rels/document.xml.rels'));
+  builtinStyles(sh);
   const main = new Converter(sh, mainRels);
   const root = rootOf(parseXml(docXml), 'document');
   const bodyNode = findKid(root, 'body');
@@ -1979,6 +2159,8 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
 
   const settingsXml = await text(zip, 'word/settings.xml');
   const settings = settingsXml ? rootOf(parseXml(settingsXml), 'settings') : undefined;
+  const tabTwips = num(attrOf(findKid(settings, 'defaultTabStop') ?? {}, 'val'));
+  const tabStop = tabTwips ? twipsToPt(tabTwips) : undefined;
   const evenAndOdd = !!findKid(settings, 'evenAndOddHeaders');
   const hyph = findKid(settings, 'autoHyphenation');
   const autoHyphenate = !!hyph && !['0', 'false', 'off'].includes(attrOf(hyph, 'val') ?? '1');
@@ -2134,6 +2316,8 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     fontSize: baseRP.sz ?? 10,
     lineHeight: basePP.line ?? 1,
     spaceAfter: basePP.after ?? 0,
+    ...(baseRP.kern ? { kern: baseRP.kern } : {}),
+    ...(tabStop && tabStop !== 36 ? { tabStop } : {}),
   };
   const core = await text(zip, 'docProps/core.xml');
   const coreProp = (tag: string): string | undefined => {
@@ -2164,7 +2348,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     ...emptyWriterDoc(defaults),
     body,
     ...(listStyles.length ? { listStyles } : {}),
-    ...(sh.custom.size ? { styles: [...PARAGRAPH_STYLES.map((s) => ({ ...s })), ...sh.custom.values()] } : {}),
+    ...(sh.custom.size ? { styles: [...[...PARAGRAPH_STYLES, ...CHARACTER_STYLES].map((s) => sh.custom.get(s.id) ?? { ...s }), ...[...sh.custom.values()].filter((s) => !STYLE_BY_ID.has(s.id))] } : {}),
     parts,
     evenAndOdd,
     pageColor,

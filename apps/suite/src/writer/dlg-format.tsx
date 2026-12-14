@@ -47,7 +47,17 @@ export function FontDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void 
   const sp0 = (markAttr(st, markTypes.spacing!, 'value') as number | undefined) ?? 0;
   const [spacing, setSpacing] = useState<'normal' | 'expanded' | 'condensed'>(sp0 > 0 ? 'expanded' : sp0 < 0 ? 'condensed' : 'normal');
   const [spacingBy, setSpacingBy] = useState(String(Math.abs(sp0) || 1));
+  const [shadow, setShadow] = useState(markActive(st, markTypes.shadow!));
+  const [outline, setOutline] = useState(markActive(st, markTypes.outline!));
+  const [emboss, setEmboss] = useState(markActive(st, markTypes.emboss!));
+  const [imprint, setImprint] = useState(markActive(st, markTypes.imprint!));
+  const [vanish, setVanish] = useState(markActive(st, markTypes.vanish!));
+  const [scale, setScale] = useState(String((markAttr(st, markTypes.scale!, 'value') as number | undefined) ?? 100));
+  const [position, setPosition] = useState(String((markAttr(st, markTypes.position!, 'value') as number | undefined) ?? 0));
+  const [kern, setKern] = useState(String((markAttr(st, markTypes.kern!, 'value') as number | undefined) ?? ''));
   const pt = Math.max(1, num(size, c.defaults.fontSize));
+  const scaleBy = Math.max(1, Math.min(600, Math.round(num(scale, 100))));
+  const raise = Math.round(num(position, 0) * 2) / 2;
   const sp = spacing === 'normal' ? 0 : (spacing === 'expanded' ? 1 : -1) * Math.abs(num(spacingBy, 1));
 
   const apply = () => {
@@ -64,6 +74,14 @@ export function FontDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void 
       subscript: sub,
       caps: all ? 'all' : small ? 'small' : null,
       spacing: sp === 0 ? null : sp,
+      shadow,
+      outline,
+      emboss,
+      imprint,
+      vanish,
+      scale: scaleBy === 100 ? null : scaleBy,
+      position: raise || null,
+      kern: kern.trim() ? Math.max(0, num(kern, 0)) : null,
     };
     const v = c.view!;
     applyCharSpec(spec)(v.state, v.dispatch);
@@ -135,6 +153,11 @@ export function FontDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void 
           <Checkbox label={t('Subíndice')} checked={sub} onChange={(_e, v) => { setSub(!!v.checked); if (v.checked) setSup(false); }} />
           <Checkbox label={t('Versalitas')} checked={small} onChange={(_e, v) => { setSmall(!!v.checked); if (v.checked) setAll(false); }} />
           <Checkbox label={t('Mayúsculas')} checked={all} onChange={(_e, v) => { setAll(!!v.checked); if (v.checked) setSmall(false); }} />
+          <Checkbox label={t('Sombra')} checked={shadow} onChange={(_e, v) => { setShadow(!!v.checked); if (v.checked) { setEmboss(false); setImprint(false); } }} />
+          <Checkbox label={t('Contorno')} checked={outline} onChange={(_e, v) => { setOutline(!!v.checked); if (v.checked) { setEmboss(false); setImprint(false); } }} />
+          <Checkbox label={t('Relieve')} checked={emboss} onChange={(_e, v) => { setEmboss(!!v.checked); if (v.checked) { setShadow(false); setOutline(false); setImprint(false); } }} />
+          <Checkbox label={t('Grabado')} checked={imprint} onChange={(_e, v) => { setImprint(!!v.checked); if (v.checked) { setShadow(false); setOutline(false); setEmboss(false); } }} />
+          <Checkbox label={t('Oculto')} checked={vanish} onChange={(_e, v) => setVanish(!!v.checked)} />
         </div>
       </fieldset>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 12 }}>
@@ -151,6 +174,20 @@ export function FontDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void 
           <Input id="ft-spby" type="number" min={0} step={0.25} disabled={spacing === 'normal'} value={spacingBy} onChange={(_e, v) => setSpacingBy(v.value)} />
         </div>
       </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+        <div style={field}>
+          <label htmlFor="ft-scale">{t('Escala (%)')}</label>
+          <Input id="ft-scale" type="number" min={1} max={600} step={10} value={scale} onChange={(_e, v) => setScale(v.value)} />
+        </div>
+        <div style={field}>
+          <label htmlFor="ft-pos">{t('Posición (pt, negativa baja)')}</label>
+          <Input id="ft-pos" type="number" step={0.5} value={position} onChange={(_e, v) => setPosition(v.value)} />
+        </div>
+        <div style={field}>
+          <label htmlFor="ft-kern">{t('Interletraje desde (pt)')}</label>
+          <Input id="ft-kern" type="number" min={0} step={1} value={kern} onChange={(_e, v) => setKern(v.value)} />
+        </div>
+      </div>
       <div aria-label={t('Vista previa')} style={{ border: '1px solid var(--colorNeutralStroke2)', borderRadius: 6, padding: 14, textAlign: 'center', minHeight: 48 }}>
         <span
           style={{
@@ -163,7 +200,12 @@ export function FontDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void 
             fontVariant: small ? 'small-caps' : 'normal',
             textTransform: all ? 'uppercase' : 'none',
             letterSpacing: `${sp}pt`,
-            verticalAlign: sup ? 'super' : sub ? 'sub' : 'baseline',
+            verticalAlign: sup ? 'super' : sub ? 'sub' : raise ? `${raise}pt` : 'baseline',
+            display: 'inline-block',
+            transform: `scaleX(${scaleBy / 100})`,
+            textShadow: shadow ? '0.06em 0.06em 0.04em rgba(0,0,0,.45)' : emboss ? '-1px -1px 0 #fff, 1px 1px 0 #6e6e6e' : imprint ? '-1px -1px 0 #6e6e6e, 1px 1px 0 #fff' : undefined,
+            WebkitTextStroke: outline ? '0.025em currentColor' : undefined,
+            WebkitTextFillColor: outline ? '#fff' : undefined,
           }}
         >
           AaBbCcÁéÑñ 123
@@ -181,6 +223,7 @@ const fromCm = (cm: string, fallback = 0) => Math.round(num(cm, fallback / PT_PE
 export function ParagraphDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
   const c = ui.ctl;
   const a = selectionParagraph(c.state!)?.attrs ?? {};
+  const openTabs = () => ui.openDialog('tabs');
   const [align, setAlign] = useState<string>(a.align ?? 'left');
   const [left, setLeft] = useState(toCm(a.indentLeft ?? 0));
   const [right, setRight] = useState(toCm(a.indentRight ?? 0));
@@ -308,6 +351,9 @@ export function ParagraphDialog({ ui, onClose }: { ui: WriterUI; onClose: () => 
         <Checkbox label={t('Conservar líneas juntas')} checked={keepLines} onChange={(_e, v) => setKeepLines(!!v.checked)} />
         <Checkbox label={t('Salto de página anterior')} checked={pageBefore} onChange={(_e, v) => setPageBefore(!!v.checked)} />
       </fieldset>
+      <Button size="small" style={{ marginTop: 8 }} onClick={openTabs}>
+        {t('Tabulaciones…')}
+      </Button>
     </Modal>
   );
 }

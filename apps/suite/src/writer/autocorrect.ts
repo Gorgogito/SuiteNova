@@ -102,7 +102,7 @@ export function ruleLineCommand(getOptions: () => AutoCorrectOptions): (state: E
       const end = $from.end();
       const tr = closeHistory(state.tr);
       tr.delete(start, end);
-      tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, border: { sides: 'bottom', style: look.style, width: look.width, color: '#000000', space: 1 } });
+      tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, border: { bottom: { style: look.style, width: look.width, color: null, space: 1 } } });
       const after = tr.mapping.map($from.after());
       tr.insert(after, nodeTypes.paragraph!.create({ ...$from.parent.attrs, border: null }));
       tr.setSelection(TextSelection.create(tr.doc, after + 1));
