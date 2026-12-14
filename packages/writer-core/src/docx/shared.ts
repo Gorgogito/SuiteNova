@@ -61,22 +61,24 @@ export interface FieldSpec {
   switches: string | null;
 }
 
+import { FIELD_OPEN } from '../fields';
+
 const quoteArg = (a: string): string => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
 
 /** The instruction text of a field (the text between the field characters). */
 export function fieldInstr(f: FieldSpec): string {
   const sw = f.switches ? ` ${f.switches}` : '';
   switch (f.kind) {
-    case 'page': return ' PAGE ';
+    case 'page': return ` PAGE${sw} `;
     case 'pages':
-    case 'numpages': return ' NUMPAGES ';
-    case 'section': return ' SECTION ';
-    case 'sectionpages': return ' SECTIONPAGES ';
-    case 'date': return ` DATE \\@ "${f.arg || 'dd/MM/yyyy'}" `;
-    case 'time': return ` TIME \\@ "${f.arg || 'HH:mm'}" `;
-    case 'title': return ' TITLE ';
-    case 'author': return ' AUTHOR ';
-    case 'filename': return ' FILENAME ';
+    case 'numpages': return ` NUMPAGES${sw} `;
+    case 'section': return ` SECTION${sw} `;
+    case 'sectionpages': return ` SECTIONPAGES${sw} `;
+    case 'date': return ` DATE \\@ "${f.arg || 'dd/MM/yyyy'}"${sw} `;
+    case 'time': return ` TIME \\@ "${f.arg || 'HH:mm'}"${sw} `;
+    case 'title': return ` TITLE${sw} `;
+    case 'author': return ` AUTHOR${sw} `;
+    case 'filename': return ` FILENAME${sw} `;
     case 'seq': return ` SEQ ${quoteArg(f.arg ?? 'Figura')}${f.switches ? ` ${f.switches}` : ' \\* ARABIC'} `;
     case 'ref': return ` REF ${f.arg}${f.switches ? ` ${f.switches}` : ' \\h'} `;
     case 'pageref': return ` PAGEREF ${f.arg} \\h `;
@@ -105,19 +107,22 @@ export function parseFieldInstr(instr: string): FieldSpec | null {
     const p = /^(\S+)\s*(.*)$/s.exec(s);
     return p ? { arg: p[1]!, sw: p[2]!.trim() } : { arg: '', sw: '' };
   };
+  // a field with another one inside is only understood by the ones that keep their whole text
+  if (instr.includes(FIELD_OPEN) && word !== 'IF') return { kind: 'raw', arg: instr.trim(), switches: null };
+  const general = (s: string): string | null => s.trim() || null;
   switch (word) {
-    case 'PAGE': return { kind: 'page', arg: null, switches: null };
-    case 'NUMPAGES': return { kind: 'pages', arg: null, switches: null };
-    case 'SECTION': return { kind: 'section', arg: null, switches: null };
-    case 'SECTIONPAGES': return { kind: 'sectionpages', arg: null, switches: null };
+    case 'PAGE': return { kind: 'page', arg: null, switches: general(rest) };
+    case 'NUMPAGES': return { kind: 'pages', arg: null, switches: general(rest) };
+    case 'SECTION': return { kind: 'section', arg: null, switches: general(rest) };
+    case 'SECTIONPAGES': return { kind: 'sectionpages', arg: null, switches: general(rest) };
     case 'DATE':
     case 'TIME': {
       const f = /\\@\s*"([^"]*)"/.exec(rest);
-      return { kind: word === 'DATE' ? 'date' : 'time', arg: f?.[1] ?? null, switches: null };
+      return { kind: word === 'DATE' ? 'date' : 'time', arg: f?.[1] ?? null, switches: general(rest.replace(/\\@\s*"[^"]*"/, '')) };
     }
-    case 'TITLE': return { kind: 'title', arg: null, switches: null };
-    case 'AUTHOR': return { kind: 'author', arg: null, switches: null };
-    case 'FILENAME': return { kind: 'filename', arg: null, switches: null };
+    case 'TITLE': return { kind: 'title', arg: null, switches: general(rest) };
+    case 'AUTHOR': return { kind: 'author', arg: null, switches: general(rest) };
+    case 'FILENAME': return { kind: 'filename', arg: null, switches: general(rest) };
     case 'SEQ': {
       const a = arg(rest);
       return { kind: 'seq', arg: a.arg, switches: a.sw && a.sw !== '\\* ARABIC' ? a.sw : null };
@@ -164,6 +169,7 @@ export function parseFieldInstr(instr: string): FieldSpec | null {
     case 'LASTSAVEDBY':
     case 'TEMPLATE':
     case 'QUOTE':
+    case 'COMMENTS':
       return { kind: 'raw', arg: instr.trim(), switches: null };
     default:
       return null;

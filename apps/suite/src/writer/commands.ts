@@ -1,6 +1,6 @@
 import type { CommandDef } from '@suitenova/core-ui';
 import '../images/messages';
-import { MARGIN_PRESETS, PAGE_SIZES, contentBox, docFromText, isLandscape, nodeTypes, markTypes, rotatePage, writerSchema, type WriterDoc } from '@suitenova/writer-core';
+import { MARGIN_PRESETS, PAGE_SIZES, contentBox, docFromText, isLandscape, nodeTypes, markTypes, rotatePage, type WriterDoc } from '@suitenova/writer-core';
 import type { Command } from 'prosemirror-state';
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable, mergeCells, setCellAttr, splitCell } from 'prosemirror-tables';
 import { redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
@@ -27,6 +27,7 @@ import { objectLayoutCommands } from './commands-object-layout';
 import './messages-object-layout';
 import { listCommands } from './commands-list';
 import { textFormatCommands } from './commands-textformat';
+import { fieldCommands } from './commands-fields';
 import './messages-list';
 import {
   FONT_SIZES,
@@ -49,7 +50,7 @@ import {
   updateParagraphs,
 } from './editing';
 
-export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap';
+export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap' | 'field' | 'dateTime' | 'saveBlock' | 'blocks';
 
 export interface WriterUI {
   ctl: WriterCtl;
@@ -207,7 +208,7 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   add({ id: 'writer.table', label: 'Tabla…', icon: 'tableGrid', enabled: ready, run: () => ui.openDialog('tableSize') });
   add({ id: 'writer.field.page', label: 'Número de página', icon: 'hash', enabled: ready, run: () => exec(insertNode(nodeTypes.field!.create({ kind: 'page' }))) });
   add({ id: 'writer.field.pages', label: 'Total de páginas', icon: 'hash', enabled: ready, run: () => exec(insertNode(nodeTypes.field!.create({ kind: 'pages' }))) });
-  add({ id: 'writer.field.date', label: 'Fecha', icon: 'calendar', enabled: ready, run: () => exec(insertNode(writerSchema.text(new Date().toLocaleDateString(undefined, { day: '2-digit', month: 'long', year: 'numeric' })))) });
+  add({ id: 'writer.field.date', label: 'Fecha y hora…', icon: 'calendar', description: 'Inserta la fecha o la hora con el formato elegido, como texto o como campo que se actualiza.', enabled: ready, run: () => ui.openDialog('dateTime') });
   add({ id: 'writer.headerFooter', label: 'Editar encabezado', icon: 'panelTop', run: () => c.beginHFEdit('header', Math.max(0, c.currentPage() - 1)) });
   add({ id: 'writer.footerEdit', label: 'Editar pie de página', icon: 'panelTop', run: () => c.beginHFEdit('footer', Math.max(0, c.currentPage() - 1)) });
   const pageNumber = (kind: 'header' | 'footer', align: 'left' | 'center' | 'right') => () => {
@@ -296,6 +297,7 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   defs.push(...objectLayoutCommands(ui));
   defs.push(...listCommands(ui));
   defs.push(...textFormatCommands(ui));
+  defs.push(...fieldCommands(ui));
   defs.push(...wordArtCommands(ui));
   defs.push(...smartArtCommands(ui));
   defs.push(...chartCommands(ui));

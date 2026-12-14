@@ -102,6 +102,23 @@ export interface NotesOptions {
 export const defaultNotesOptions = (): NotesOptions => ({ footnoteFormat: 'decimal', footnoteRestart: 'continuous', endnoteFormat: 'lowerRoman' });
 
 /** A Nova Writer document as exchanged with the file layer. */
+export interface CustomProperty {
+  name: string;
+  /** The `vt:` type it has in the file: lpwstr, i4, r8, bool, filetime. */
+  type: string;
+  value: string;
+}
+
+/** A piece of document kept to be inserted again: AutoText or a Quick Part. */
+export interface BuildingBlock {
+  name: string;
+  gallery: 'autoText' | 'quickPart';
+  category: string;
+  description?: string;
+  /** The blocks, as `node.toJSON()` gives them. */
+  content: unknown[];
+}
+
 export interface WriterDoc {
   /** `doc(section+)`. */
   body: PMNode;
@@ -120,6 +137,13 @@ export interface WriterDoc {
   listStyles?: ListStyle[];
   title?: string;
   author?: string;
+  /** docProps/app.xml and docProps/custom.xml, which DOCPROPERTY fields read. */
+  company?: string;
+  customProps?: CustomProperty[];
+  /** When the document was first made (ISO). */
+  created?: string;
+  /** AutoText and Quick Parts the file carries in its glossary. */
+  buildingBlocks?: BuildingBlock[];
   /** Otras propiedades del documento (docProps/core.xml). */
   subject?: string;
   keywords?: string;

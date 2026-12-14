@@ -19,6 +19,7 @@ import { officeTheme, paletteOf, refToWord, resolveRef, writeThemeXml, type Colo
 import { inheritedDef, isList, type ListDef, type ListLevel } from '../lists';
 import { anchorXml, keptAnchor } from './anchor';
 import { shapeStyleXml, type ShapeStyle } from './shape-style';
+import { splitInstr } from '../fields';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
 import { commentsExtendedXml, commentsXml, customXmlParts, footnotesXml, settingsXml, watermarkParagraph, type NoteOut } from './writer-parts';
 
@@ -387,9 +388,20 @@ function imageXml(node: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, props: s
 }
 
 /** A complex field: begin, instruction, separate, result, end. */
+/** The instruction as runs, with the fields inside it as fields of their own. */
+function instrRuns(instr: string, props: string): string {
+  return splitInstr(instr)
+    .map((p) =>
+      typeof p === 'string'
+        ? `<w:r>${props}<w:instrText xml:space="preserve">${esc(p)}</w:instrText></w:r>`
+        : `<w:r>${props}<w:fldChar w:fldCharType="begin"/></w:r>${instrRuns(p.instr, props)}<w:r>${props}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${props}<w:instrText xml:space="preserve">${esc(p.result)}</w:instrText></w:r><w:r>${props}<w:fldChar w:fldCharType="end"/></w:r>`,
+    )
+    .join('');
+}
+
 export function fieldRuns(instr: string, result: string, props: string): string {
   return (
-    `<w:r>${props}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${props}<w:instrText xml:space="preserve">${esc(instr)}</w:instrText></w:r>` +
+    `<w:r>${props}<w:fldChar w:fldCharType="begin"/></w:r>${instrRuns(instr, props)}` +
     `<w:r>${props}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${props}<w:t xml:space="preserve">${esc(result)}</w:t></w:r><w:r>${props}<w:fldChar w:fldCharType="end"/></w:r>`
   );
 }
@@ -907,7 +919,8 @@ function blockXml(n: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: RelSi
       let inner = '';
       n.forEach((c) => (inner += blockXml(c, depth, ctx, part, rels)));
       const a = n.attrs;
-      return `<w:sdt><w:sdtPr>${a.title ? `<w:alias w:val="${esc(a.title)}"/>` : ''}${a.tag ? `<w:tag w:val="${esc(a.tag)}"/>` : ''}<w:id w:val="${ctx.sdtId++}"/>${a.lock ? `<w:lock w:val="${a.lock}"/>` : ''}<w:richText/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+      const type = a.kind === 'repeating' ? '<w15:repeatingSection/>' : a.kind === 'item' ? '<w15:repeatingSectionItem/>' : '<w:richText/>';
+      return `<w:sdt><w:sdtPr>${a.title ? `<w:alias w:val="${esc(a.title)}"/>` : ''}${a.tag ? `<w:tag w:val="${esc(a.tag)}"/>` : ''}<w:id w:val="${ctx.sdtId++}"/>${a.lock ? `<w:lock w:val="${a.lock}"/>` : ''}${type}</w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
     }
     case 'section': {
       let inner = '';
@@ -1041,7 +1054,7 @@ function stylesXml(doc: WriterDoc, ctx: Ctx): string {
   const d = doc.defaults;
   const fontEl = rFontsXml(d.fontFamily, d.fontTheme, true);
   const kern = d.kern ? `<w:kern w:val="${Math.round(d.kern * 2)}"/>` : '';
-  let out = `${XML_HEAD}<w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr>${fontEl}${kern}<w:sz w:val="${Math.round(d.fontSize * 2)}"/><w:szCs w:val="${Math.round(d.fontSize * 2)}"/><w:lang w:val="es-ES" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>`;
+  let out = `${XML_HEAD}<w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr>${fontEl}${kern}<w:sz w:val="${Math.round(d.fontSize * 2)}"/><w:szCs w:val="${Math.round(d.fontSize * 2)}"/><w:lang w:val="${esc(d.lang ?? 'es-ES')}" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>`;
   out += `<w:pPrDefault><w:pPr><w:spacing w:after="${ptToTwips(d.spaceAfter)}" w:line="${Math.round(d.lineHeight * 240)}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`;
   const styles = doc.styles ?? defaultStyles();
   // a text may use a character style the table lacks
@@ -1288,6 +1301,26 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   }
   if (fnXml || enXml) zip.file('word/_rels/footnotes.xml.rels', relsXml(notesPart.rels)), (enXml && zip.file('word/_rels/endnotes.xml.rels', relsXml(notesPart.rels)));
 
+  // AutoText and Quick Parts travel in the glossary, a small document of its own
+  let glossary: { xml: string; rels: string[] } | null = null;
+  if (doc.buildingBlocks?.length) {
+    const part = newPart();
+    const parts2 = doc.buildingBlocks
+      .map((b, i) => {
+        const body = b.content.map((c) => blockXml(writerSchema.nodeFromJSON(c), 0, ctx, part, rels)).join('');
+        const guid = `{5A1D0000-0000-4000-8000-${String(i + 1).padStart(12, '0')}}`;
+        return (
+          `<w:docPart><w:docPartPr><w:name w:val="${esc(b.name)}"/><w:category><w:name w:val="${esc(b.category || 'General')}"/><w:gallery w:val="${b.gallery === 'autoText' ? 'autoTxt' : 'docParts'}"/></w:category>` +
+          `<w:behaviors><w:behavior w:val="content"/></w:behaviors>${b.description ? `<w:description w:val="${esc(b.description)}"/>` : ''}<w:guid w:val="${guid}"/></w:docPartPr><w:docPartBody>${body}</w:docPartBody></w:docPart>`
+        );
+      })
+      .join('');
+    glossary = { xml: `${XML_HEAD}<w:glossaryDocument ${W_NS}><w:docParts>${parts2}</w:docParts></w:glossaryDocument>`, rels: part.rels.map((r) => r.replace('Target="media/', 'Target="../media/')) };
+    mainRels.push('<Relationship Id="rIdGlossary" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument" Target="glossary/document.xml"/>');
+    overrides.push(['/word/glossary/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml']);
+    overrides.push(['/word/glossary/styles.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml']);
+  }
+
   const custom = await customXmlParts(doc);
   custom.forEach((c, i) => {
     zip.file(`customXml/${c.file}`, c.xml);
@@ -1304,7 +1337,13 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   zip.file('word/theme/theme1.xml', writeThemeXml(writing));
   mainRels.push('<Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>');
   registerListStyles(doc, ctx);
-  zip.file('word/styles.xml', stylesXml(doc, ctx));
+  const styles = stylesXml(doc, ctx);
+  zip.file('word/styles.xml', styles);
+  if (glossary) {
+    zip.file('word/glossary/document.xml', glossary.xml);
+    zip.file('word/glossary/styles.xml', styles);
+    zip.file('word/glossary/_rels/document.xml.rels', relsXml(['<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>', ...glossary.rels]));
+  }
   const numbering = numberingXml(ctx);
   zip.file('word/numbering.xml', numbering.xml);
   if (numbering.rels.length) zip.file('word/_rels/numbering.xml.rels', relsXml(numbering.rels));
@@ -1334,6 +1373,7 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
     ['/word/settings.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml'],
     ['/docProps/core.xml', 'application/vnd.openxmlformats-package.core-properties+xml'],
     ['/docProps/app.xml', 'application/vnd.openxmlformats-officedocument.extended-properties+xml'],
+    ...(doc.customProps?.length ? [['/docProps/custom.xml', 'application/vnd.openxmlformats-officedocument.custom-properties+xml'] as [string, string]] : []),
     ...hfFiles.map((p) => [`/word/${p.file}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${p.kind}+xml`] as [string, string]),
     ...overrides,
   ];
@@ -1344,17 +1384,27 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>',
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>',
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>',
+      ...(doc.customProps?.length ? ['<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>'] : []),
     ]),
   );
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const created = doc.created && /^\d{4}-\d\d-\d\dT/.test(doc.created) ? doc.created : now;
   zip.file(
     'docProps/core.xml',
-    `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(doc.title ?? '')}</dc:title><dc:subject>${esc(doc.subject ?? '')}</dc:subject><dc:creator>${esc(doc.author ?? '')}</dc:creator><cp:keywords>${esc(doc.keywords ?? '')}</cp:keywords><dc:description>${esc(doc.description ?? '')}</dc:description><cp:category>${esc(doc.category ?? '')}</cp:category><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
+    `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(doc.title ?? '')}</dc:title><dc:subject>${esc(doc.subject ?? '')}</dc:subject><dc:creator>${esc(doc.author ?? '')}</dc:creator><cp:keywords>${esc(doc.keywords ?? '')}</cp:keywords><dc:description>${esc(doc.description ?? '')}</dc:description><cp:category>${esc(doc.category ?? '')}</cp:category><dcterms:created xsi:type="dcterms:W3CDTF">${esc(created)}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
   );
-  zip.file('docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Nova Writer</Application></Properties>`);
+  zip.file('docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Nova Writer</Application>${doc.company ? `<Company>${esc(doc.company)}</Company>` : ''}</Properties>`);
+  if (doc.customProps?.length) {
+    zip.file(
+      'docProps/custom.xml',
+      `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${doc.customProps
+        .map((p, i) => `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${i + 2}" name="${esc(p.name)}"><vt:${p.type}>${esc(p.value)}</vt:${p.type}></property>`)
+        .join('')}</Properties>`,
+    );
+  }
 
   for (const [path, file] of Object.entries(zip.files)) {
-    if (!/^word\/[^/]+\.xml$/.test(path)) continue;
+    if (!/^word\/(glossary\/)?[^/]+\.xml$/.test(path)) continue;
     const xml = await file.async('string');
     if (xml.includes(TABLE_END)) zip.file(path, closeTables(xml));
   }

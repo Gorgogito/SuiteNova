@@ -182,3 +182,19 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   «Fuente» y en «Estilos», y filtros de formato en «Buscar».
 - **Comprobado:** `scripts/e2e-writer-textformat.mjs` (11 comprobaciones) y el documento creado en Nova por esa prueba,
   abierto en Word 16.
+
+### Fase 6 — campos y bloques de creación (2026-12-14)
+
+- **Medido antes:** un documento de Word con 22 campos, un control de fecha y una sección repetida volvía de Nova con
+  **11 diferencias** (modificadores de `PAGE`/`TITLE`, el campo dentro del `IF`, el tipo del control de fecha, la
+  sección repetida, la hora). **Ahora: 1**, el resultado de un campo con formatos mezclados (límite conocido).
+  `roundtrip.ps1` compara ahora cada campo (instrucción y resultado) y cada control.
+- La hora cambiaba porque Nova marcaba todos los documentos como `es-ES`: ahora se conserva el idioma del documento.
+- `writer-core/src/fields.ts`: interpreta y calcula las instrucciones (formatos de fecha y número, `IF`,
+  `DOCPROPERTY`, `STYLEREF`, campos anidados). Se leen y escriben también Empresa, propiedades personalizadas, fecha
+  de creación y el glosario (bloques de creación).
+- **Interfaz:** «Insertar campo», «Fecha y hora», «Partes rápidas», organizador y «Crear bloque de creación»; «Sección
+  repetida» en Programador; «Mostrar códigos de campo»; empresa y propiedades personalizadas en «Propiedades».
+- **Comprobado:** `scripts/e2e-writer-fields.mjs` (8 comprobaciones); el documento creado en Nova abierto en Word 16
+  (mismos valores tras actualizar allí los campos, sección repetida con 2 elementos); y una plantilla de Word pasada por
+  Nova, en la que Word ve los mismos 2 bloques de creación.

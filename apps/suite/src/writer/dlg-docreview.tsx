@@ -67,7 +67,8 @@ export function WordCountDialog({ ui, onClose }: { ui: WriterUI; onClose: () => 
 // ------------------------------------------------------------------------------------------------ propiedades
 export function DocPropsDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
   const c = ui.ctl;
-  const [v, setV] = useState({ title: c.title ?? '', author: c.author ?? '', subject: c.subject ?? '', keywords: c.keywords ?? '', category: c.category ?? '', description: c.description ?? '' });
+  const [v, setV] = useState({ title: c.title ?? '', author: c.author ?? '', subject: c.subject ?? '', keywords: c.keywords ?? '', category: c.category ?? '', description: c.description ?? '', company: c.company ?? '' });
+  const [custom, setCustom] = useState(c.customProps);
   const stats = useMemo(() => (c.state ? docStats(c.state.doc) : null), [c]);
   const set = (patch: Partial<typeof v>) => setV((x) => ({ ...x, ...patch }));
   const accept = () => {
@@ -78,6 +79,8 @@ export function DocPropsDialog({ ui, onClose }: { ui: WriterUI; onClose: () => v
     c.keywords = keep(v.keywords);
     c.category = keep(v.category);
     c.description = keep(v.description);
+    c.company = keep(v.company);
+    c.customProps = custom.filter((p) => p.name.trim());
     c.dirty = true;
     c.touch();
     onClose();
@@ -104,6 +107,22 @@ export function DocPropsDialog({ ui, onClose }: { ui: WriterUI; onClose: () => v
       }
     >
       {text('dp-title', 'Título', 'title')}
+      {text('dp-company', 'Empresa', 'company')}
+      <fieldset style={{ border: 'none', padding: 0, margin: '0 0 10px' }}>
+        <legend>{t('Propiedades personalizadas')}</legend>
+        {custom.map((p, i) => (
+          <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, marginBottom: 4 }}>
+            <Input aria-label={t('Nombre')} value={p.name} onChange={(_e, d) => setCustom(custom.map((x, k) => (k === i ? { ...x, name: d.value } : x)))} />
+            <Input aria-label={t('Valor')} value={p.value} onChange={(_e, d) => setCustom(custom.map((x, k) => (k === i ? { ...x, type: 'lpwstr', value: d.value } : x)))} />
+            <Button aria-label={t('Quitar propiedad')} onClick={() => setCustom(custom.filter((_x, k) => k !== i))}>
+              ×
+            </Button>
+          </div>
+        ))}
+        <Button size="small" onClick={() => setCustom([...custom, { name: '', type: 'lpwstr', value: '' }])}>
+          {t('Agregar propiedad')}
+        </Button>
+      </fieldset>
       {text('dp-author', 'Autor', 'author')}
       {text('dp-subject', 'Asunto', 'subject')}
       {text('dp-keywords', 'Palabras clave', 'keywords')}

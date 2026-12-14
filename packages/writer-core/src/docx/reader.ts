@@ -18,6 +18,8 @@ import { parseAnchor, type Anchor } from './anchor';
 import { newListId, plainLevel, type ListDef, type ListLevel, type ListStyle } from '../lists';
 import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape-style';
 import { fromWordDate, parseFieldInstr } from './shared';
+import { FIELD_CLOSE, FIELD_OPEN, FIELD_SEP } from '../fields';
+import type { BuildingBlock } from './model';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
 
 // ---------- property bags ----------
@@ -426,6 +428,29 @@ function resolveChain(sh: Shared, id: string | undefined, depth = 0): { pp: PP; 
 const safeStyleId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, '_') || 'Estilo';
 
 /** El estilo de párrafo propio `id` (con la cadena «basado en» ya resuelta), o null si no es un estilo de párrafo. */
+/** What the properties of a structured document tag say about the control. */
+function controlAttrs(pr: XNode | undefined) {
+  const val = (tag: string) => attrOf(findKid(pr, tag) ?? {}, 'val');
+  let type = 'richText';
+  let items: { label: string; value: string }[] | null = null;
+  let dateFormat = 'dd/MM/yyyy';
+  let checked = false;
+  if (findKid(pr, 'text')) type = 'text';
+  else if (findKid(pr, 'dropDownList') || findKid(pr, 'comboBox')) {
+    const node = findKid(pr, 'dropDownList') ?? findKid(pr, 'comboBox')!;
+    type = findKid(pr, 'comboBox') ? 'combo' : 'dropdown';
+    items = findKids(node, 'listItem').map((i) => ({ label: attrOf(i, 'displayText') ?? attrOf(i, 'value') ?? '', value: attrOf(i, 'value') ?? '' }));
+  } else if (findKid(pr, 'date')) {
+    type = 'date';
+    dateFormat = attrOf(findKid(findKid(pr, 'date')!, 'dateFormat') ?? {}, 'val') ?? dateFormat;
+  } else if (findDeep(pr ?? {}, 'checkbox')) {
+    type = 'checkbox';
+    const ch = attrOf(findDeep(pr ?? {}, 'checked') ?? {}, 'val');
+    checked = ch === '1' || ch === 'true';
+  }
+  return { id: val('id') ?? '', type, tag: val('tag') ?? '', title: val('alias') ?? '', showing: !!findKid(pr, 'showingPlcHdr'), checked, items, dateFormat, lock: val('lock') ?? null };
+}
+
 function customStyle(sh: Shared, id: string | undefined, builtin?: ParagraphStyleDef): ParagraphStyleDef | null {
   const s = id ? sh.styles.get(id) : undefined;
   if (!id || !s || s.type !== 'paragraph') return null;
@@ -774,11 +799,16 @@ class Converter {
       return [nodeTypes.generated!.create({ kind: kindFromInstr ?? 'toc', opts: { instr: instr ?? ' TOC \\o "1-3" \\h \\z \\u ' } }, inner)];
     }
     if (/bibliograph/i.test(gallery) || kindFromInstr === 'bibliography') return [nodeTypes.generated!.create({ kind: 'bibliography', opts: { instr: instr ?? ' BIBLIOGRAPHY ' } }, inner)];
-    const alias = attrOf(findKid(pr, 'alias') ?? {}, 'val') ?? '';
-    const tag = attrOf(findKid(pr, 'tag') ?? {}, 'val') ?? '';
-    const lock = attrOf(findKid(pr, 'lock') ?? {}, 'val') ?? null;
-    if (inner.some((b) => b.type.name === 'paragraph' || b.type.name === 'table' || b.type.name === 'bullet_list' || b.type.name === 'ordered_list')) {
-      return [nodeTypes.content_control_block!.create({ id: attrOf(findKid(pr, 'id') ?? {}, 'val') ?? '', tag, title: alias, lock }, inner)];
+    const { id, tag, title, lock, type } = controlAttrs(pr);
+    const kind = findKid(pr, 'repeatingSection') ? 'repeating' : findKid(pr, 'repeatingSectionItem') ? 'item' : 'richtext';
+    // a date, a list or a box around one paragraph is the control of its text
+    if (kind === 'richtext' && type !== 'richText' && inner.length === 1 && inner[0]!.type.name === 'paragraph') {
+      const p = inner[0]!;
+      const control = nodeTypes.content_control!.create(controlAttrs(pr), p.content);
+      return [p.type.create(p.attrs, control, p.marks)];
+    }
+    if (inner.some((b) => b.type.name === 'paragraph' || b.type.name === 'table' || b.type.name === 'bullet_list' || b.type.name === 'ordered_list' || b.type.name === 'content_control_block')) {
+      return [nodeTypes.content_control_block!.create({ id, tag, title, lock, kind }, inner)];
     }
     return inner;
   }
@@ -953,8 +983,14 @@ class Converter {
         case 'sdt': this.inlineSdt(k, link, rc, cur, onPageBreak); break;
         case 'fldSimple': {
           const instr = attrOf(k, 'instr') ?? '';
+          // one inside the instruction of another field is part of that instruction
+          if (this.suppressed()) {
+            const outer = this.fields[this.fields.length - 1];
+            if (outer && outer.phase === 'instr') outer.instr += FIELD_OPEN + instr + FIELD_SEP + allDeep(k, 'instrText').concat(allDeep(k, 't')).map(textOfNode).join('') + FIELD_CLOSE;
+            break;
+          }
           const spec = parseFieldInstr(instr);
-          if (spec && !this.suppressed()) {
+          if (spec) {
             const result = textOfNode(k);
             cur().push(nodeTypes.field!.create({ kind: spec.kind, arg: spec.arg, switches: spec.switches, result: result || null }, null, this.marks({}, {}, null)));
           } else this.inline(kidsOf(k), link, rc, cur, onPageBreak);
@@ -995,36 +1031,14 @@ class Converter {
     const pr = findKid(sdt, 'sdtPr');
     const content = findKid(sdt, 'sdtContent');
     if (!content) return;
-    const alias = attrOf(findKid(pr, 'alias') ?? {}, 'val') ?? '';
-    const tag = attrOf(findKid(pr, 'tag') ?? {}, 'val') ?? '';
-    const id = attrOf(findKid(pr, 'id') ?? {}, 'val') ?? '';
-    const lock = attrOf(findKid(pr, 'lock') ?? {}, 'val') ?? null;
-    const showing = !!findKid(pr, 'showingPlcHdr');
-    let type = 'richText';
-    let items: { label: string; value: string }[] | null = null;
-    let dateFormat = 'dd/MM/yyyy';
-    let checked = false;
-    if (findKid(pr, 'text')) type = 'text';
-    else if (findKid(pr, 'dropDownList') || findKid(pr, 'comboBox')) {
-      const node = findKid(pr, 'dropDownList') ?? findKid(pr, 'comboBox')!;
-      type = findKid(pr, 'comboBox') ? 'combo' : 'dropdown';
-      items = findKids(node, 'listItem').map((i) => ({ label: attrOf(i, 'displayText') ?? attrOf(i, 'value') ?? '', value: attrOf(i, 'value') ?? '' }));
-    } else if (findKid(pr, 'date')) {
-      type = 'date';
-      dateFormat = attrOf(findKid(findKid(pr, 'date')!, 'dateFormat') ?? {}, 'val') ?? dateFormat;
-    } else if (findDeep(pr ?? {}, 'checkbox')) {
-      type = 'checkbox';
-      const ch = attrOf(findDeep(pr ?? {}, 'checked') ?? {}, 'val');
-      checked = ch === '1' || ch === 'true';
-    } else if (findKid(pr, 'picture') || findKid(pr, 'docPartObj')) {
+    if (findKid(pr, 'picture') || findKid(pr, 'docPartObj')) {
       // not modelled: keep the content
       this.inline(kidsOf(content), link, rc, cur, onPageBreak);
       return;
     }
     const inner: PMNode[] = [];
     this.inline(kidsOf(content), link, rc, () => inner, onPageBreak);
-    const control = nodeTypes.content_control!.create({ id, type, tag, title: alias, showing, checked, items, dateFormat, lock }, inner);
-    cur().push(control);
+    cur().push(nodeTypes.content_control!.create(controlAttrs(pr), inner));
   }
 
   private suppressed(): boolean {
@@ -1072,6 +1086,8 @@ class Converter {
             const f = this.fields[this.fields.length - 1];
             if (f) {
               f.phase = 'result';
+              // a field inside the instruction of another one only gives it its text
+              if (this.suppressed()) continue;
               const spec = parseFieldInstr(f.instr);
               const href = hyperlinkOf(f.instr);
               if (spec && !this.captureField()) {
@@ -1085,6 +1101,11 @@ class Converter {
           } else if (ty === 'end') {
             flush();
             const f = this.fields.pop();
+            const outerInstr = this.fields[this.fields.length - 1];
+            if (f && outerInstr && this.suppressed()) {
+              if (outerInstr.phase === 'instr') outerInstr.instr += FIELD_OPEN + f.instr + FIELD_SEP + f.result + FIELD_CLOSE;
+              continue;
+            }
             if (f && f.mode === 'capture' && f.spec) {
               const result = f.result;
               const outer = this.captureField();
@@ -1101,9 +1122,14 @@ class Converter {
         if (t === 'instrText') {
           const f = this.fields[this.fields.length - 1];
           if (f && f.phase === 'instr') f.instr += textOfNode(c);
+          else if (f && this.suppressed()) f.result += textOfNode(c);
           continue;
         }
-        if (this.suppressed()) continue;
+        if (this.suppressed()) {
+          const f = this.fields[this.fields.length - 1];
+          if (f && f.phase === 'result' && t === 't') f.result += textOfNode(c);
+          continue;
+        }
         const cap = this.captureField();
         if (cap) {
           if (t === 't' || t === 'delText') {
@@ -1754,6 +1780,30 @@ async function customPart(zip: JSZip, name: string, marker: string): Promise<str
   return null;
 }
 
+/** The AutoText and Quick Parts of the glossary of the file (the placeholders of its controls are not building blocks). */
+async function readGlossary(zip: JSZip, sh: Shared): Promise<BuildingBlock[]> {
+  const xml = await text(zip, 'word/glossary/document.xml');
+  if (!xml) return [];
+  const rels = parseRels(await text(zip, 'word/glossary/_rels/document.xml.rels'));
+  const out: BuildingBlock[] = [];
+  for (const part of findKids(findKid(rootOf(parseXml(xml), 'glossaryDocument'), 'docParts'), 'docPart')) {
+    const pr = findKid(part, 'docPartPr');
+    const category = findKid(pr, 'category');
+    const gallery = attrOf(findKid(category, 'gallery') ?? {}, 'val');
+    if (gallery !== 'autoTxt' && gallery !== 'docParts') continue;
+    const content = new Converter(sh, rels).blocks(kidsOf(findKid(part, 'docPartBody') ?? {}));
+    const description = attrOf(findKid(pr, 'description') ?? {}, 'val');
+    out.push({
+      name: attrOf(findKid(pr, 'name') ?? {}, 'val') ?? '',
+      gallery: gallery === 'autoTxt' ? 'autoText' : 'quickPart',
+      category: attrOf(findKid(category, 'name') ?? {}, 'val') ?? 'General',
+      ...(description ? { description } : {}),
+      content: content.map((n) => n.toJSON()),
+    });
+  }
+  return out;
+}
+
 async function text(zip: JSZip, path: string): Promise<string | null> {
   const f = zip.file(path);
   return f ? f.async('string') : null;
@@ -2317,6 +2367,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     lineHeight: basePP.line ?? 1,
     spaceAfter: basePP.after ?? 0,
     ...(baseRP.kern ? { kern: baseRP.kern } : {}),
+    ...(baseRP.lang && baseRP.lang !== 'es-ES' ? { lang: baseRP.lang } : {}),
     ...(tabStop && tabStop !== 36 ? { tabStop } : {}),
   };
   const core = await text(zip, 'docProps/core.xml');
@@ -2372,5 +2423,20 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     description: coreProp('dc:description'),
     category: coreProp('cp:category'),
   };
+  const created = coreProp('dcterms:created') ?? (core && /<dcterms:created[^>]*>([^<]*)</.exec(core)?.[1]);
+  if (created) doc.created = created;
+  const app = await text(zip, 'docProps/app.xml');
+  const company = app && /<Company>([^<]*)<\/Company>/.exec(app)?.[1];
+  if (company) doc.company = company.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const customXml = await text(zip, 'docProps/custom.xml');
+  if (customXml) {
+    const props = findKids(rootOf(parseXml(customXml), 'Properties'), 'property').map((p) => {
+      const value = kidsOf(p)[0];
+      return { name: attrOf(p, 'name') ?? '', type: value ? tagOf(value) : 'lpwstr', value: value ? textOfNode(value) : '' };
+    });
+    if (props.length) doc.customProps = props.filter((p) => p.name);
+  }
+  const blocks = await readGlossary(zip, sh);
+  if (blocks.length) doc.buildingBlocks = blocks;
   return { doc, warnings: [...warnings] };
 }

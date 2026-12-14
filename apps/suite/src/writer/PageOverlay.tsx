@@ -1,3 +1,4 @@
+import { applyFieldFormat, formatDate } from '@suitenova/writer-core';
 import { baseKeymap, toggleMark } from 'prosemirror-commands';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
@@ -39,29 +40,33 @@ export function resolveFields(html: string, c: FieldContext): string {
     const result = attrOf(attrs, 'result');
     switch (kind) {
       case 'page':
-        return c.label;
+        return formatted(c.label, attrs);
       case 'pages':
       case 'numpages':
-        return String(c.pages);
+        return formatted(String(c.pages), attrs);
       case 'section':
-        return String(c.section);
+        return formatted(String(c.section), attrs);
       case 'sectionpages':
-        return String(c.sectionPages);
+        return formatted(String(c.sectionPages), attrs);
       case 'date':
-        return new Date().toLocaleDateString();
-      case 'time':
-        return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      case 'time': {
+        const picture = attrOf(attrs, 'arg');
+        if (picture) return escape(formatDate(new Date(), unescape(picture)));
+        return kind === 'date' ? new Date().toLocaleDateString() : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
       case 'title':
-        return escape(c.title);
+        return formatted(c.title, attrs);
       case 'author':
-        return escape(c.author);
+        return formatted(c.author, attrs);
       case 'filename':
-        return escape(c.file);
+        return formatted(c.file, attrs);
       default:
         return result !== null ? unescape(result) : '';
     }
   });
 }
+/** A value with the format switches of its field (`\* roman`…), safe to put in the page. */
+const formatted = (value: string, attrs: string): string => escape(applyFieldFormat(value, unescape(attrOf(attrs, 'switches') ?? '')));
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** A small ProseMirror editor mounted once; it reports every change of its document. */

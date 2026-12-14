@@ -15,6 +15,8 @@ export interface DocDefaults {
   /** Size (points) from which pairs of letters are kerned, and distance between the default tab stops. */
   kern?: number;
   tabStop?: number;
+  /** The language of the text that says none of its own. */
+  lang?: string;
 }
 
 export const DEFAULT_DOC_DEFAULTS: DocDefaults = { fontFamily: BODY_FONT, fontTheme: 'minor', fontSize: DEFAULT_FONT_SIZE, lineHeight: DEFAULT_LINE_HEIGHT, spaceAfter: DEFAULT_SPACE_AFTER };

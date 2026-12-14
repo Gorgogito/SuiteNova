@@ -793,6 +793,17 @@ Todo lo que pidió el usuario para Writer: comentarios (con respuestas y resolve
 - **Letra capital:** la colocación vertical se calcula con una altura de mayúscula aproximada; puede variar unos píxeles respecto a Word.
 - **Bordes:** no hay borde de página desde este cuadro ni líneas artísticas; los estilos de línea de Word que Nova no dibuja se muestran como línea sencilla.
 
+### Campos y bloques de creación (ronda 3, fase 6)
+- **Qué hay:** «Insertar campo» (fecha y hora, numeración, información del documento, `STYLEREF`, `REF`, `PAGEREF`, `IF`, fórmula, `QUOTE`, `MERGEFIELD`) con sus formatos; «Editar campo», F9, códigos de campo (Alt+F9), campos dentro de campos, «Fecha y hora», Autotexto (F3) y Partes rápidas (Alt+F3), organizador, propiedades personalizadas y sección repetida.
+- **Campos que se calculan:** los de la lista. Los demás (y los que Nova no conoce dentro de una instrucción) se conservan con el resultado que traían, para que Word los actualice.
+- **Cuándo se actualizan:** al insertarlos, con F9 (todos, no solo los seleccionados) y antes de imprimir. En el cuerpo, `PAGE` y `NUMPAGES` salen de la paginación de Nova, que puede no coincidir con la de Word. Los campos de encabezados y pies que no son de página, fecha, título, autor o archivo muestran el resultado guardado.
+- **Campos anidados:** se conservan y se calculan, pero en el cuadro se escriben con llaves a mano; no hay Ctrl+F9.
+- **Formatos:** no todos los de Word (por ejemplo `CardText` o `DollarText` no se aplican). La hora con «am/pm» en español se escribe «a. m.»/«p. m.».
+- **Guion opcional en la tabla de contenido:** si un título lo lleva, Word lo muestra en la tabla de la copia de Nova de forma algo distinta que en el original.
+- **Autotexto y partes rápidas:** los de «este equipo» viven en el almacenamiento de Nova; no se leen ni se escriben `Normal.dotm` ni `Building Blocks.dotx` de Word. Los marcados «en el documento» viajan con el archivo; Word los ofrece cuando el archivo es una plantilla. Las imágenes dentro de un bloque de la biblioteca local ocupan espacio de ese almacenamiento, que es limitado.
+- **Sección repetida:** repite párrafos, listas y tablas enteras; no filas sueltas de una tabla. No hay botón «+» sobre el documento: se usa el menú «Sección repetida».
+- **Controles de fecha, lista o casilla que envolvían un párrafo entero** se guardan como control dentro del párrafo (Word ve el mismo tipo y texto). Se pierde el texto de marcador de posición del glosario.
+
 ### Comportamientos distintos de Word
 - Sobre los saltos de página automáticos: los párrafos de menos de 4 líneas no se parten entre páginas y en los demás quedan al menos 2 líneas a cada lado; los títulos se mantienen con el párrafo siguiente; una fila de tabla nunca se divide entre dos páginas.
 - Las líneas justificadas inmediatamente antes de un salto de página dentro de un párrafo se ven alineadas a la izquierda.

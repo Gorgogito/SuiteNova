@@ -1365,3 +1365,10 @@
 .nw-inspector header { display: flex; justify-content: space-between; align-items: center; }
 .nw-inspector h4 { margin: 10px 0 2px; }
 .nw-inspector p { margin: 0 0 6px; }
+
+/* códigos de campo (Alt+F9) */
+.nw-codes .nw-field { font-size: 0; }
+.nw-codes .nw-field::after { content: attr(data-code); font-size: 11pt; font-family: Consolas, monospace; background: #e6e6e6; white-space: pre-wrap; }
+/* secciones repetidas */
+.nw-ccb-repeating { outline: 1px dashed #8a8a8a; outline-offset: 4px; }
+.nw-ccb-item + .nw-ccb-item { border-top: 1px dotted #b0b0b0; }

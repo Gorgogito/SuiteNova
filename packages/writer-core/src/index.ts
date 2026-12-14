@@ -1,4 +1,6 @@
 export * from './line-metrics';
+export * from './fields';
+export { fieldInstr, parseFieldInstr, type FieldSpec } from './docx/shared';
 export * from './para-format';
 export { textFxOf, textFxFromXml, type TextFx } from './docx/text-fx';
 export * from './lists';

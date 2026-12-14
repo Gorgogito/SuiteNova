@@ -1,3 +1,4 @@
+import { BlocksDialog, DateTimeDialog, FieldDialog, SaveBlockDialog } from './dlg-fields';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Input } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
 import { isSafeHref, markTypes, ptToPx, type PageSetup } from '@suitenova/writer-core';
@@ -333,6 +334,14 @@ export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: Wri
       return <ProtectDialog ui={ui} onClose={onClose} />;
     case 'unprotect':
       return <UnprotectDialog ui={ui} onClose={onClose} />;
+    case 'field':
+      return <FieldDialog ui={ui} arg={arg} onClose={onClose} />;
+    case 'dateTime':
+      return <DateTimeDialog ui={ui} onClose={onClose} />;
+    case 'saveBlock':
+      return <SaveBlockDialog ui={ui} onClose={onClose} />;
+    case 'blocks':
+      return <BlocksDialog ui={ui} onClose={onClose} />;
     case 'user':
       return <UserDialog ui={ui} onClose={onClose} />;
     case 'equation':

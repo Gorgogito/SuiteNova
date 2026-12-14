@@ -59,6 +59,20 @@ function Get-Facts($word, $path) {
       if ($p.DropCap.Position) { $x += "capitular=$($p.DropCap.Position)/$($p.DropCap.LinesToDrop)/$($p.DropCap.DistanceFromText)" }
       if ($x) { $facts["formato $i"] = "[$($p.Style.NameLocal)] " + ($x -join ' ') }
     }
+    # every field as Word sees it, and every content control
+    $i = 0
+    foreach ($fl in $d.Fields) {
+      $i++
+      $code = ([string]$fl.Code.Text).Trim() -replace "\s+", " " -replace "^= ", "="
+      $result = if ($code -like "FILENAME*") { "" } else { [string]$fl.Result.Text }
+      $facts["campo $i"] = "$code => $result"
+    }
+    $i = 0
+    foreach ($c in $d.ContentControls) {
+      $i++
+      $facts["control $i"] = "tipo={0} titulo={1} etiqueta={2} texto={3}" -f $c.Type, $c.Title, $c.Tag, ([string]$c.Range.Text -replace "`r", "/")
+      if ($c.Type -eq 9) { $facts["control $i"] += " elementos=$($c.RepeatingSectionItems.Count)" }
+    }
     # where every floating object is and how the text goes around it
     $i = 0
     foreach ($s in $d.Shapes) {

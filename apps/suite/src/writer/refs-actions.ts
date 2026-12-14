@@ -1,3 +1,4 @@
+import { otherFieldResult } from './field-actions';
 import {
   buildBibliographyContent,
   buildIndexContent,
@@ -97,7 +98,7 @@ export function updateFields(ctl: WriterCtl): number {
   let changed = 0;
   v.state.doc.descendants((node, pos) => {
     if (node.type.name !== 'field') return true;
-    const r = results.get(pos);
+    const r = results.get(pos) ?? otherFieldResult(ctl, node, pos);
     if (r !== undefined && r !== node.attrs.result) {
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, result: r }, node.marks);
       changed++;

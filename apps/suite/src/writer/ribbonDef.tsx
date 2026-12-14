@@ -13,6 +13,7 @@ import type { Command } from 'prosemirror-state';
 import { helpTab, viewTab } from '../common';
 import { ShapeGallery } from '../shapes/ShapeGallery';
 import { WarpGallery, WordArtStyleGallery } from '../wordart/WordArtUi';
+import { QuickPartsMenu } from './dlg-fields';
 import { COLORS_CATALOG, LAYOUT_CATALOG, STYLE_CATALOG } from '@suitenova/smartart-core';
 import { chartFormatRibbon } from '../chart/commands';
 import { STRUCTURES, STRUCTURE_GROUPS, SYMBOL_GROUPS } from '@suitenova/math-core';
@@ -548,10 +549,10 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
         items: [
           { kind: 'custom', id: 'wordartGallery', label: 'WordArt', keytip: 'WA', render: () => <WordArtStyleGallery label="WordArt" size="small" onPick={(id) => insertWordArt(ui, id)} /> },
           { kind: 'button', command: 'writer.symbol', size: 'small', keytip: 'SY' },
-          { kind: 'button', command: 'writer.field.page', size: 'small', keytip: 'FP' },
-          { kind: 'button', command: 'writer.field.pages', size: 'small', keytip: 'FT' },
           { kind: 'button', command: 'writer.field.date', size: 'small', keytip: 'FD2' },
+          { kind: 'dropdown', id: 'fieldMenu', label: 'Campo', icon: 'code', size: 'small', iconOnly: true, keytip: 'FP', entries: ['page', 'pages', 'insert', 'edit', 'codes'].map((k) => ({ kind: 'command' as const, command: `writer.field.${k}` })) },
           { kind: 'dropdown', id: 'dropCapMenu', label: 'Letra capital', icon: 'dropCap', size: 'small', iconOnly: true, keytip: 'LC', entries: ['none', 'drop', 'margin', 'options'].map((k) => ({ kind: 'command' as const, command: `writer.dropCap.${k}` })) },
+          { kind: 'custom', id: 'quickParts', label: 'Partes rápidas', keytip: 'QP', render: () => <QuickPartsMenu ui={ui} /> },
         ],
       },
     ],
@@ -1292,6 +1293,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
           { kind: 'button', command: 'writer.control.dropdown', size: 'small', keytip: 'CDr' },
           { kind: 'button', command: 'writer.control.combo', size: 'small', keytip: 'CCo' },
           { kind: 'button', command: 'writer.control.date', size: 'small', keytip: 'CDa' },
+          { kind: 'dropdown', id: 'repeatMenu', label: 'Sección repetida', icon: 'formInput', size: 'small', keytip: 'CRe', entries: ['wrap', 'add', 'remove'].map((k) => ({ kind: 'command' as const, command: `writer.repeat.${k}` })) },
           { kind: 'button', command: 'writer.control.properties', size: 'small', keytip: 'CP' },
           { kind: 'button', command: 'writer.control.remove', size: 'small', keytip: 'CQ' },
         ],

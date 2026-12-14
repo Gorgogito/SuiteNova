@@ -61,8 +61,7 @@ import {
   type Watermark,
   type WriterDoc,
   tableStylePlugin,
-  type ListStyle,
-} from '@suitenova/writer-core';
+  type ListStyle, type BuildingBlock, type CustomProperty } from '@suitenova/writer-core';
 import { removeCommentMarks } from './review';
 import { selectionParagraph } from './editing';
 import { bordersOf, TEXT_EFFECTS, STYLE_BY_ID, withCharacterStyles, applyThemeTo, rethemeNode, styleById, tableCssVars, type ParagraphStyleDef } from '@suitenova/writer-core';
@@ -70,6 +69,8 @@ import { officeTheme, type DocTheme } from '@suitenova/theme-core';
 import { backspaceCommand, deleteCommand, enterCommand, shiftTabCommand, tabCommand } from './editing';
 import { tabsPlugin } from './tabs';
 import { textDecorPlugin } from './text-decor';
+import { sameBlock } from './field-actions';
+import { updateFields } from './refs-actions';
 import { withStyleSet, type StyleSet } from './style-sets';
 import { formsPlugin } from './forms';
 import { WriterRuntime } from './macros';
@@ -202,6 +203,13 @@ export class WriterCtl {
   keywords?: string;
   description?: string;
   category?: string;
+  company?: string;
+  customProps: CustomProperty[] = [];
+  created?: string;
+  /** AutoText and Quick Parts that travel inside this document. */
+  buildingBlocks: BuildingBlock[] = [];
+  /** Fields show their code instead of their result. */
+  fieldCodes = false;
   pageSpecs: PageSpec[] = [{ section: 0, blank: false, notes: [], number: 1, inSection: 0 }];
   showMarks = false;
   /** The style inspector is open. */
@@ -671,6 +679,10 @@ export class WriterCtl {
     this.keywords = doc.keywords;
     this.description = doc.description;
     this.category = doc.category;
+    this.company = doc.company;
+    this.customProps = doc.customProps ?? [];
+    this.created = doc.created ?? new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    this.buildingBlocks = doc.buildingBlocks ?? [];
     this.comments = doc.comments;
     this.trackChanges = doc.trackChanges;
     this.protection = doc.protection;
@@ -761,6 +773,10 @@ export class WriterCtl {
       keywords: this.keywords,
       description: this.description,
       category: this.category,
+      company: this.company,
+      ...(this.customProps.length ? { customProps: this.customProps } : {}),
+      created: this.created,
+      ...(this.buildingBlocks.length ? { buildingBlocks: this.buildingBlocks } : {}),
       comments: this.comments,
       trackChanges: this.trackChanges,
       protection: this.protection,
@@ -787,6 +803,23 @@ export class WriterCtl {
 
   get body(): PMNode {
     return this.mainView?.state.doc ?? this.initialDoc;
+  }
+
+  setBuildingBlock(block: BuildingBlock): void {
+    this.buildingBlocks = [...this.buildingBlocks.filter((b) => !sameBlock(b, block)), block];
+    this.dirty = true;
+    this.touch();
+  }
+
+  removeBuildingBlock(block: BuildingBlock): void {
+    this.buildingBlocks = this.buildingBlocks.filter((b) => !sameBlock(b, block));
+    this.dirty = true;
+    this.touch();
+  }
+
+  /** Work out the fields of the text again (F9). */
+  updateFieldsNow(): void {
+    updateFields(this);
   }
 
   text(): string {

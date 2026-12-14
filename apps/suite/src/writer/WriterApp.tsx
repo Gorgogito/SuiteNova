@@ -312,6 +312,8 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
       print: () => {
         const sheet = sheetRef.current;
         if (!sheet) return;
+        // dates, counts and references are brought up to date before printing
+        ctl.updateFieldsNow();
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
         frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
@@ -467,7 +469,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
               onMouseDown={(e) => {
                 if (ctl.mainView && !ctl.hfEdit && !ctl.selectObjects) placeCursorFromPage(ctl.mainView, e.nativeEvent);
               }}
-              className={`nw-sheet nw-view-${ctl.viewMode} nw-mk-${ctl.markup}${ctl.showMarks ? ' nw-marks' : ''}${ctl.selectObjects ? ' nw-selecting' : ''}${ctl.hfEdit ? ' nw-hf-editing' : ''}`}
+              className={`nw-sheet nw-view-${ctl.viewMode} nw-mk-${ctl.markup}${ctl.showMarks ? ' nw-marks' : ''}${ctl.fieldCodes ? ' nw-codes' : ''}${ctl.selectObjects ? ' nw-selecting' : ''}${ctl.hfEdit ? ' nw-hf-editing' : ''}`}
               style={{ width: web ? undefined : sheetW, height: web ? undefined : total, ...(web ? { zoom: z } : { transform: `scale(${z})` }), ['--nw-gap' as string]: `${PAGE_GAP}px`, ['--nw-sheet-w' as string]: `${sheetW}px` }}
             >
               {!web && <PageOverlay ctl={ctl} />}

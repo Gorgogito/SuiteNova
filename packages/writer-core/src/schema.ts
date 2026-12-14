@@ -6,6 +6,8 @@ import { Schema, type DOMOutputSpec, type MarkSpec, type Node as PMNode, type No
 import { tableNodes } from 'prosemirror-tables';
 import { drawingSvg, partsShapes, type SmartArtParts } from '@suitenova/smartart-core';
 import { CHART_COLORS, CLIP_ATTR, chartData, chartSvg, decodeChartClip, encodeChartClip, gridSource, type ChartGrid, type ChartSpec } from '@suitenova/chart-core';
+import { fieldInstr } from './docx/shared';
+import { displayCode } from './fields';
 
 const svgCache = new WeakMap<object, { w: number; h: number; uri: string }>();
 
@@ -480,6 +482,8 @@ const nodes: Record<string, NodeSpec> = {
       if (a.arg) attrs['data-arg'] = a.arg;
       if (a.switches) attrs['data-switches'] = a.switches;
       if (a.result !== null) attrs['data-result'] = a.result;
+      // the code of the field, for «show field codes»
+      attrs['data-code'] = `{ ${displayCode(fieldInstr(a as never))} }`;
       const shown = a.result ?? FIELD_PLACEHOLDER[a.kind as string] ?? `‹${a.kind}›`;
       return ['span', attrs, shown];
     },
@@ -710,9 +714,10 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block',
     content: 'block+',
     isolating: true,
-    attrs: { id: { default: '' }, tag: { default: '' }, title: { default: '' }, lock: { default: null } },
-    parseDOM: [{ tag: 'div.nw-ccb' }],
-    toDOM: (node) => ['div', { class: 'nw-ccb', 'data-tag': node.attrs.tag, title: node.attrs.title }, 0],
+    /** `kind`: rich text, a repeating section, or one item of a repeating section. */
+    attrs: { id: { default: '' }, tag: { default: '' }, title: { default: '' }, lock: { default: null }, kind: { default: 'richtext' } },
+    parseDOM: [{ tag: 'div.nw-ccb', getAttrs: (dom) => ({ kind: (dom as HTMLElement).dataset.kind ?? 'richtext', tag: (dom as HTMLElement).dataset.tag ?? '', title: (dom as HTMLElement).title }) }],
+    toDOM: (node) => ['div', { class: `nw-ccb nw-ccb-${node.attrs.kind}`, 'data-kind': node.attrs.kind, 'data-tag': node.attrs.tag, title: node.attrs.title }, 0],
   },
   /**
    * A generated block: table of contents, table of figures, bibliography or index. The generated paragraphs are its
