@@ -1,6 +1,7 @@
 import { registerIcon } from '@suitenova/core-ui';
 import {
   Mic,
+  RectangleVertical,
   Accessibility,
   FileDiff,
   ArrowUpDown,
@@ -164,6 +165,8 @@ const icons = {
   changeShape: Shapes,
   pipette: Pipette,
   mic: Mic,
+  pageTall: RectangleVertical,
+  pageWide: RectangleHorizontal,
   accessibility: Accessibility,
   compareDocs: FileDiff,
   lineSpacing: ArrowUpDown,

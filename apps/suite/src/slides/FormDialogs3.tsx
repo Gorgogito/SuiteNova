@@ -67,9 +67,11 @@ export function BackgroundDialog({ ui, onClose }: P) {
     >
       <div className="sl-form">
         <FillEditor fill={fill} env={env} noInherit onChange={setFill} />
-        <label className="sl-check">
-          <input type="checkbox" checked={hideGfx} onChange={(e) => setHideGfx(e.target.checked)} /> {t('Ocultar los gráficos de fondo')}
-        </label>
+        {!c.pageKind && (
+          <label className="sl-check">
+            <input type="checkbox" checked={hideGfx} onChange={(e) => setHideGfx(e.target.checked)} /> {t('Ocultar los gráficos de fondo')}
+          </label>
+        )}
       </div>
     </Modal>
   );

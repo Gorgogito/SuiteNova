@@ -74,7 +74,7 @@ export function PrintDialog({ ui, onClose }: { ui: SlidesUI; onClose: () => void
         <label className="sl-check">
           <input type="checkbox" checked={o.gray} disabled={o.what === 'outline'} onChange={(e) => set({ gray: e.target.checked })} /> {t('Escala de grises')}
         </label>
-        <p className="sl-note">{t('Se abre el cuadro de impresión del sistema; elige allí la impresora o «Guardar como PDF». No se imprimen animaciones, y el encabezado y pie de página de las notas y los folletos no están disponibles.')}</p>
+        <p className="sl-note">{t('Se abre el cuadro de impresión del sistema; elige allí la impresora o «Guardar como PDF». No se imprimen animaciones. Las páginas de notas y los documentos siguen su patrón, con el encabezado y pie de página que se hayan elegido.')}</p>
         <p className="sl-note" role="alert">{error}</p>
       </div>
     </Modal>

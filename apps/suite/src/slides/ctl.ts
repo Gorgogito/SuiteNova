@@ -158,7 +158,9 @@ export class SlidesCtl {
   borderPen: { w: number; clr: Clr; dash?: Ln['dash'] } = { w: 1, clr: { scheme: 'dk1' } };
   /** an element of the master/layout being edited in master view */
   view: SlidesView = 'normal';
-  masterTarget: { kind: 'master' | 'layout'; id: string } | null = null;
+  masterTarget: MasterTarget | null = null;
+  /** slides per page shown while editing the handout master */
+  handoutPer = 6;
   tool: Tool = { kind: 'select' };
   zoom = 0; // 0 = fit
   /** the zoom of the stage when it fits the window (percent) */
@@ -468,7 +470,19 @@ export class SlidesCtl {
     this.view = v;
     this.selection = was === v ? this.selection : [];
     if (v !== 'master') this.masterTarget = null;
-    else if (!masterTargetValid(this.real, this.masterTarget)) this.masterTarget = this.real.layouts.some((l) => l.id === layoutId) ? { kind: 'layout', id: layoutId! } : this.firstTarget();
+    else if (this.pageKind || !masterTargetValid(this.real, this.masterTarget)) this.masterTarget = this.real.layouts.some((l) => l.id === layoutId) ? { kind: 'layout', id: layoutId! } : this.firstTarget();
+    this.touch();
+  }
+  /** The notes or handout master being edited, if it is one of them. */
+  get pageKind(): 'notes' | 'handout' | null {
+    const k = this.masterTarget?.kind;
+    return this.view === 'master' && (k === 'notes' || k === 'handout') ? k : null;
+  }
+  openPageMaster(kind: 'notes' | 'handout'): void {
+    this.endEdit();
+    this.view = 'master';
+    this.masterTarget = { kind, id: kind };
+    this.selection = [];
     this.touch();
   }
   private firstTarget(): MasterTarget {

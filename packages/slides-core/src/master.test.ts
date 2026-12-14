@@ -72,3 +72,16 @@ describe('master view', () => {
     expect(deleteMaster(gone, gone.masters[0]!.id)).toBe(gone);
   });
 });
+
+describe('placeholders added to a layout', () => {
+  it('get different indexes, and can be vertical', () => {
+    const d = newDeck();
+    const mid = d.masters[0]!.id;
+    const a = newPlaceholder(d, mid, 'obj');
+    const b = newPlaceholder(d, mid, 'body', [a], true);
+    expect(b.ph!.idx).toBe(a.ph!.idx! + 1);
+    expect(b.ph!.orient).toBe('vert');
+    expect(b.text!.body.vert).toBe('eaVert');
+    expect(newPlaceholder(d, mid, 'title').xfrm).toBeUndefined();
+  });
+});

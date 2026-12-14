@@ -170,7 +170,6 @@ registerMessages('en', {
   'Imprimir las diapositivas ocultas': 'Print hidden slides',
   'Poner un marco a las diapositivas': 'Frame slides',
   'Escala de grises': 'Grayscale',
-  'Se abre el cuadro de impresión del sistema; elige allí la impresora o «Guardar como PDF». No se imprimen animaciones, y el encabezado y pie de página de las notas y los folletos no están disponibles.': 'The system print dialog opens; choose the printer or "Save as PDF" there. Animations are not printed, and headers and footers for notes and handouts are not available.',
   'El intervalo de diapositivas no es válido. Ejemplo: 1-3, 5': 'The slide range is not valid. Example: 1-3, 5',
   'No hay diapositivas que imprimir con esa selección (las ocultas no se imprimen salvo que se marque).': 'There are no slides to print with that selection (hidden ones are not printed unless checked).',
   'Propiedades…': 'Properties…',

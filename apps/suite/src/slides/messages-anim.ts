@@ -283,3 +283,29 @@ registerMessages('en', {
   'Reanudar el reloj': 'Resume timer',
   'La narración se guarda como un audio WAV en la diapositiva, con un icono abajo a la derecha, y suena sola al presentar. Para que se pase de diapositiva sola, la presentación se configura con «Usar intervalos». Para grabar la presentación entera con sus tiempos y clics, use «Grabar la presentación».': 'Narration is stored as a WAV sound on the slide, with an icon at the bottom right, and plays by itself when presenting. To move to the next slide by itself, set the show to use timings. To record the whole show with its timings and clicks, use “Record slide show”.',
 });
+
+// Notes and handout masters, page headers and layout options.
+registerMessages('en', {
+  'Patrón de notas': 'Notes Master',
+  'Patrón de documentos': 'Handout Master',
+  'Marcadores de la página': 'Page placeholders',
+  'Orientación de la página': 'Page orientation',
+  'Imagen de diapositiva': 'Slide image',
+  'Cuerpo de las notas': 'Notes body',
+  '1 por página': '1 per page',
+  '2 por página': '2 per page',
+  '3 por página': '3 per page',
+  '4 por página': '4 per page',
+  '6 por página': '6 per page',
+  '9 por página': '9 per page',
+  'Notas y documentos para distribuir': 'Notes and handouts',
+  'Texto del encabezado': 'Header text',
+  'Contenido vertical': 'Vertical content',
+  'Desplazamiento horizontal': 'Horizontal offset',
+  'Desplazamiento vertical': 'Vertical offset',
+  'Escala horizontal': 'Horizontal scale',
+  'Escala vertical': 'Vertical scale',
+  'Alineación del mosaico': 'Tile alignment',
+  'Reflejo del mosaico': 'Mirror type',
+  'Se abre el cuadro de impresión del sistema; elige allí la impresora o «Guardar como PDF». No se imprimen animaciones. Las páginas de notas y los documentos siguen su patrón, con el encabezado y pie de página que se hayan elegido.': 'The system print dialog opens; choose the printer or "Save as PDF" there. Animations are not printed. Notes pages and handouts follow their master, with the header and footer you chose.',
+});

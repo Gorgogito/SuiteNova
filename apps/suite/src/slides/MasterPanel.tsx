@@ -1,6 +1,6 @@
 import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
-import { layoutFooters, newPlaceholder, renameLayout, renameMaster, virtualMasterDeck, type PhType } from '@suitenova/slides-core';
+import { newPlaceholder, renameLayout, renameMaster, virtualMasterDeck, type PhType, type SlideElement } from '@suitenova/slides-core';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { SlidesCtl } from './ctl';
 import type { SlidesUI } from './commands';
@@ -70,12 +70,13 @@ export function MasterPanel({ ctl }: { ctl: SlidesCtl }) {
 export function PlaceholderGallery({ ui, items }: { ui: SlidesUI; items: [string, string][] }) {
   const c = useUi(ui);
   const on = c.inMaster && c.masterTarget?.kind === 'layout';
+  const add = (kind: string) => c.addElement(newPlaceholder(c.realDeck, c.masterIdOfTarget!, kind.replace(/V$/, '') as PhType, c.slide.shapes, kind.endsWith('V')));
   return (
     <Gallery label={t('Insertar marcador de posición')} icon="textbox">
       {(close) => (
         <div role="menu" aria-label={t('Marcadores de posición')} className="sl-menulist">
           {items.map(([kind, label]) => (
-            <button key={kind} type="button" role="menuitem" disabled={!on} onClick={() => (c.addElement(newPlaceholder(c.realDeck, c.masterIdOfTarget!, kind as PhType)), close())}>
+            <button key={kind} type="button" role="menuitem" disabled={!on} onClick={() => (add(kind), close())}>
               {t(label)}
             </button>
           ))}
@@ -94,20 +95,23 @@ export function MasterPropsDialog({ ui, onClose }: { ui: SlidesUI; onClose: () =
   const layout = t0.kind === 'layout' ? real.layouts.find((l) => l.id === t0.id) : undefined;
   const master = real.masters.find((m) => m.id === (t0.kind === 'master' ? t0.id : layout?.masterId));
   const [name, setName] = useState(layout?.name ?? master?.name ?? '');
-  const foot = layout ? layoutFooters({ ...layout, shapes: c.slide.shapes }) : null;
-  const [f, setF] = useState(foot ?? { dt: false, ftr: false, sldNum: false });
+  // the placeholders a master or a layout may have or not (PowerPoint: «Master layout», «Title» and «Footers»)
+  const boxes: [PhType, string][] = layout
+    ? [['title', 'Título'], ['dt', 'Fecha'], ['ftr', 'Pie de página'], ['sldNum', 'Número de diapositiva']]
+    : [['title', 'Título'], ['body', 'Texto'], ['dt', 'Fecha'], ['ftr', 'Pie de página'], ['sldNum', 'Número de diapositiva']];
+  const is = (e: SlideElement, k: PhType) => e.kind === 'shape' && !!e.ph && (e.ph.type === k || (k === 'title' && e.ph.type === 'ctrTitle'));
+  const [had] = useState(() => Object.fromEntries(boxes.map(([k]) => [k, c.slide.shapes.some((e) => is(e, k))])));
+  const [f, setF] = useState(had);
   const apply = () => {
     const n = name.trim();
     if (n) c.applyReal(t0.kind === 'layout' ? 'Cambiar nombre del diseño' : 'Cambiar nombre del patrón', (d) => (t0.kind === 'layout' ? renameLayout(d, t0.id, n) : renameMaster(d, t0.id, n)));
-    if (layout && foot) {
-      for (const k of ['dt', 'ftr', 'sldNum'] as const) {
-        if (f[k] === foot[k]) continue;
-        c.apply('Pies del diseño', (d) => {
-          const s = d.slides[0]!;
-          const shapes = f[k] ? [...s.shapes, newPlaceholder(real, master!.id, k)] : s.shapes.filter((e) => !(e.kind === 'shape' && e.ph?.type === k));
-          return { ...d, slides: [{ ...s, shapes }] };
-        });
-      }
+    for (const [k] of boxes) {
+      if (f[k] === had[k]) continue;
+      c.apply('Marcadores de posición', (d) => {
+        const s = d.slides[0]!;
+        const shapes = f[k] ? [...s.shapes, newPlaceholder(real, master!.id, k, s.shapes)] : s.shapes.filter((e) => !is(e, k));
+        return { ...d, slides: [{ ...s, shapes }] };
+      });
     }
     onClose();
   };
@@ -127,16 +131,14 @@ export function MasterPropsDialog({ ui, onClose }: { ui: SlidesUI; onClose: () =
           <span>{t('Nombre')}</span>
           <input aria-label={t('Nombre del diseño o patrón')} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        {layout && (
-          <fieldset className="sl-fieldset">
-            <legend>{t('Marcadores de pie')}</legend>
-            {([['dt', 'Fecha'], ['ftr', 'Pie de página'], ['sldNum', 'Número de diapositiva']] as const).map(([k, l]) => (
-              <label key={k} className="sl-check">
-                <input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /> {t(l)}
-              </label>
-            ))}
-          </fieldset>
-        )}
+        <fieldset className="sl-fieldset">
+          <legend>{t('Marcadores de posición')}</legend>
+          {boxes.map(([k, l]) => (
+            <label key={k} className="sl-check">
+              <input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /> {t(l)}
+            </label>
+          ))}
+        </fieldset>
       </div>
     </Modal>
   );

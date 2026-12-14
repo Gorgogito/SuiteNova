@@ -1,4 +1,5 @@
 import { newId, placeholder } from './defaults';
+import { pageDeck, pageMasterOf, setPageMaster } from './pagemaster';
 import { cloneElement, setLayout } from './ops';
 import type { Deck, Layout, Master, PhType, ShapeEl, Slide, SlideElement, Theme } from './types';
 
@@ -8,15 +9,21 @@ import type { Deck, Layout, Master, PhType, ShapeEl, Slide, SlideElement, Theme 
  * every editing operation works on that deck, and `foldMasterDeck` puts the result back into the real one.
  */
 
-export type MasterTarget = { kind: 'master' | 'layout'; id: string };
+/** `notes` and `handout` are the page masters; their id is their kind. */
+export type MasterTarget = { kind: 'master' | 'layout' | 'notes' | 'handout'; id: string };
 export const VIRTUAL_LAYOUT = '__master_view';
 
 export function masterTargetValid(deck: Deck, t: MasterTarget | null): t is MasterTarget {
   if (!t) return false;
+  if (t.kind === 'notes' || t.kind === 'handout') return true;
   return t.kind === 'master' ? deck.masters.some((m) => m.id === t.id) : deck.layouts.some((l) => l.id === t.id);
 }
 
 export function virtualMasterDeck(deck: Deck, t: MasterTarget): Deck {
+  if (t.kind === 'notes' || t.kind === 'handout') {
+    const pm = pageMasterOf(deck, t.kind);
+    return pageDeck(deck, pm, pm.shapes);
+  }
   if (t.kind === 'layout') {
     const l = deck.layouts.find((x) => x.id === t.id)!;
     const slide: Slide = { id: l.id, layoutId: l.id, shapes: l.shapes, ...(l.bg ? { bg: l.bg } : {}), showMasterSp: l.showMasterSp };
@@ -31,6 +38,10 @@ export function virtualMasterDeck(deck: Deck, t: MasterTarget): Deck {
 export function foldMasterDeck(real: Deck, next: Deck, t: MasterTarget): Deck {
   const vs = next.slides[0];
   if (!vs) return real;
+  if (t.kind === 'notes' || t.kind === 'handout') {
+    // only the page master changes (and the pictures it may have brought)
+    return setPageMaster({ ...real, assets: next.assets }, t.kind, { ...pageMasterOf(real, t.kind), shapes: vs.shapes, bg: vs.bg });
+  }
   if (t.kind === 'layout') {
     return { ...next, slides: real.slides, layouts: next.layouts.map((l) => (l.id === t.id ? { ...l, shapes: vs.shapes, bg: vs.bg, showMasterSp: vs.showMasterSp } : l)) };
   }
@@ -117,8 +128,11 @@ export const layoutFooters = (l: Layout): Record<'dt' | 'ftr' | 'sldNum', boolea
   sldNum: l.shapes.some((s) => s.kind === 'shape' && s.ph?.type === 'sldNum'),
 });
 
-/** The placeholder shape of a kind for a layout (footers copy the master's). */
-export function newPlaceholder(deck: Deck, masterId: string, kind: PhType): ShapeEl {
+/**
+ * The placeholder shape of a kind for a layout (footers copy the master's; a title the master has takes its place).
+ * `existing` are the shapes it joins: each content placeholder needs its own index.
+ */
+export function newPlaceholder(deck: Deck, masterId: string, kind: PhType, existing: SlideElement[] = [], vertical = false): ShapeEl {
   const m = deck.masters.find((x) => x.id === masterId);
   const fromMaster = m?.shapes.find((s): s is ShapeEl => s.kind === 'shape' && s.ph?.type === kind);
   if (fromMaster && FOOTERS.includes(kind)) return { ...(cloneElement(fromMaster) as ShapeEl), xfrm: undefined };
@@ -135,9 +149,15 @@ export function newPlaceholder(deck: Deck, masterId: string, kind: PhType): Shap
     clipArt: 'Haga clic para agregar una imagen prediseñada',
     dgm: 'Haga clic para agregar un diagrama',
   };
+  if (kind === 'title') return placeholder(kind, undefined, fromMaster ? undefined : { x: W * 0.069, y: H * 0.053, w: W * 0.862, h: H * 0.194 }, prompts.title!);
   const xfrm = { x: W * 0.1, y: H * 0.3, w: W * 0.8, h: H * 0.5 };
-  const idx = Math.max(10, ...(m?.shapes ?? []).map(() => 0)) + 1;
-  return placeholder(kind, kind === 'title' ? undefined : idx, xfrm, prompts[kind] ?? '');
+  const idx = Math.max(10, ...existing.map((s) => (s.kind === 'shape' ? (s.ph?.idx ?? 0) : 0))) + 1;
+  const out = placeholder(kind, idx, xfrm, prompts[kind] ?? '');
+  if (vertical) {
+    out.ph = { ...out.ph!, orient: 'vert' };
+    out.text = { ...out.text!, body: { vert: 'eaVert' } };
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ masters

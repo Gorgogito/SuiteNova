@@ -1,4 +1,4 @@
-import { withBodyDefaults, connectEnd, nearestSite, sitesOf, cropBy, panCrop, type CropHandle, type PicEl, addNodeAt, newId, clearCells, scaleTable, curveThrough, dragHandle, findElement, geometryOf, localToSlide, moveHandle, moveNode, nearestOnPaths, newFreeform, newLine, newShape, newTextBox, pathsToSvg, presetDefaults, simplify, slideToLocal, updateElement, visualBox, type Box, type Paths, type Pt, type ConnEl, type ShapeEl, type SlideElement, type TableEl, type Xfrm } from '@suitenova/slides-core';
+import { withBodyDefaults, connectEnd, nearestSite, sitesOf, cropBy, panCrop, type CropHandle, type PicEl, addNodeAt, newId, clearCells, scaleTable, curveThrough, dragHandle, findElement, geometryOf, localToSlide, moveHandle, moveNode, nearestOnPaths, newFreeform, newLine, newShape, newTextBox, pathsToSvg, presetDefaults, simplify, slideToLocal, updateElement, visualBox, type Box, type Paths, type Pt, type ConnEl, type ShapeEl, type SlideElement, type TableEl, type Xfrm, handoutCells } from '@suitenova/slides-core';
 import { dragWarpAdjust, hasWarp, warpAdjustHandles } from '@suitenova/wordart-core';
 import { CommentMarks } from './comments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -934,6 +934,7 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
         <div ref={surface} className="sl-surface" style={{ width: w, height: h, transform: `scale(${zoom})`, transformOrigin: '0 0' }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick}>
           <SlideCanvas deck={deck} slide={slide} urls={ctl.urls} slideNumber={ctl.index + 1} mode="edit" prompts editingId={ctl.editing} editingCell={ctl.editingCell} />
           {ctl.table && ctl.tool.kind === 'select' && !ctl.inMaster && <TableLayer ctl={ctl} el={ctl.table} ctx={editCtx} surface={surface} zoom={zoom} />}
+          {ctl.pageKind === 'handout' && handoutCells(ctl.handoutPer, deck.size, ctl.realDeck.size).map((b, i) => <div key={i} className="sl-handoutcell" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>{i + 1}</div>)}
           {ctl.showGrid && <div className="sl-grid" style={{ backgroundSize: `${GRID * 2}px ${GRID * 2}px` }} />}
           {ctl.showGuides && (deck.guides ?? []).map((g) => (
             <div

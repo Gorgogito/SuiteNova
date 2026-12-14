@@ -48,7 +48,16 @@ export function officeTheme(): Theme {
         { w: 1.5, fill: sol(ph), dash: 'solid', cap: 'flat', join: 'miter', miterLim: 8, cmpd: 'sng', algn: 'ctr' },
       ],
       effects: [{}, {}, { outer: { blur: 4.5, dist: 1.5, dir: 90, c: { rgb: '#000000', mods: [{ t: 'alpha', v: 63000 }] }, algn: 'ctr', rotWithShape: false } }],
-      bgFills: [sol(ph), sol(mods(['tint', 95000], ['satMod', 170000])), sol(mods(['shade', 95000], ['satMod', 170000]))],
+      bgFills: [sol(ph), sol(mods(['tint', 95000], ['satMod', 170000])), {
+        t: 'grad',
+        rotWithShape: true,
+        stops: [
+          { pos: 0, c: mods(['tint', 93000], ['satMod', 150000], ['shade', 98000], ['lumMod', 102000]) },
+          { pos: 50000, c: mods(['tint', 98000], ['satMod', 130000], ['shade', 90000], ['lumMod', 103000]) },
+          { pos: 100000, c: mods(['shade', 63000], ['satMod', 120000]) },
+        ],
+        lin: { ang: 90, scaled: false },
+      }],
     },
   };
 }

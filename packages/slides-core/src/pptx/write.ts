@@ -3,7 +3,8 @@ import { esc } from '@suitenova/writer-core';
 import { chartParts, rewriteRawChart, writeGridWorkbook } from '@suitenova/chart-core';
 import { chartOptions } from './chartio';
 import { DEFAULT_CLRMAP } from '../color';
-import type { Background, ColorMap, PicEl, Comment, Deck, Effects, Fill, Hyperlink, Layout, Ln, Master, Slide, SlideElement, TableStyleDef, TableStylePart, TextBody, Theme, Transition } from '../types';
+import { defaultPageMaster, pageSize } from '../pagemaster';
+import type { Background, ColorMap, PicEl, Comment, Deck, Effects, Fill, Hyperlink, Layout, ListStyle, Ln, Master, PageHeaderFooter, Slide, SlideElement, TableStyleDef, TableStylePart, TextBody, Theme, Transition } from '../types';
 import { bodyPrXml, clrXml, effectsXml, fillXml, listStyleXml, lnXml, txBodyXml, EMU, type WriteCtx } from './dmlw';
 import { elementXml, spTreeHeader, type PartWriter } from './elementsw';
 import { timingFor } from '../anim';
@@ -318,25 +319,35 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     addPartRaw(relsPathOf(path), rels.xml());
   });
 
-  // ---- notes master (needed when any slide has notes)
-  const anyNotes = deck.slides.some((s) => s.notes);
-  let notesMasterPath: string | undefined;
-  if (anyNotes || deck.notesMasterXml) {
-    notesMasterPath = 'ppt/notesMasters/notesMaster1.xml';
-    const { w, rels } = makePart(notesMasterPath);
-    const nmTheme = `ppt/theme/theme${deck.themes.length + 1}.xml`;
-    if (deck.notesMasterXml) addPartRaw(nmTheme, deck.notesMasterXml.theme, 'application/vnd.openxmlformats-officedocument.theme+xml');
-    else addTheme(nmTheme, deck.themes[0]!);
-    rels.add(`${RT}/theme`, relative(notesMasterPath, nmTheme));
-    const nm = deck.notesMaster;
-    const shapes = nm?.shapes?.length
-      ? treeXml(nm.shapes, w)
-      : `<p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:pPr lvl="0"/><a:r><a:rPr lang="es-ES"/><a:t>Haga clic para modificar los estilos de texto del patrón</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`;
-    const xml = deck.notesMasterXml?.master ?? `${XML}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${shapes}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`;
-    addPartRaw(notesMasterPath, xml, 'application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml');
-    addPartRaw(relsPathOf(notesMasterPath), rels.xml());
-    presRels.add(`${RT}/notesMaster`, relative('ppt/presentation.xml', notesMasterPath));
-  }
+  // ---- notes master (needed when any slide has notes, or the notes pages have a header or footer) and handout master
+  const pageHf = deck.notesHf;
+  const hfOn = !!pageHf && (pageHf.hdr !== null || pageHf.ftr !== null || pageHf.dt !== null || pageHf.sldNum);
+  const anyNotes = hfOn || deck.slides.some((s) => s.notes || s.notesExtra?.length);
+  const pageMaster = (kind: 'notes' | 'handout', themeNo: number): string | undefined => {
+    const raw = kind === 'notes' ? deck.notesMasterXml : deck.handoutMasterXml;
+    const pm = kind === 'notes' ? deck.notesMaster : deck.handoutMaster;
+    if (!(raw?.master || pm || (kind === 'notes' && anyNotes))) return undefined;
+    const tag = `${kind}Master`;
+    const path = `ppt/${tag}s/${tag}1.xml`;
+    const { w, rels } = makePart(path);
+    const themePath = `ppt/theme/theme${themeNo}.xml`;
+    if (raw) addPartRaw(themePath, raw.theme, 'application/vnd.openxmlformats-officedocument.theme+xml');
+    else addTheme(themePath, pm?.theme ?? deck.themes[0]!);
+    rels.add(`${RT}/theme`, relative(path, themePath));
+    let xml = raw?.master;
+    if (!xml) {
+      const m = pm ?? defaultPageMaster(kind, pageSize(deck));
+      const clrMap = 'bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"';
+      const style = kind === 'notes' ? listStyleXml(m.textStyle ?? NOTES_STYLE, w, 'p:notesStyle') : '';
+      xml = `${XML}<p:${tag} ${NS}><p:cSld>${bgXml(m.bg, w)}${treeXml(m.shapes, w)}</p:cSld><p:clrMap ${clrMap}/>${hfXml(m.hf)}${style}</p:${tag}>`;
+    }
+    addPartRaw(path, xml, `application/vnd.openxmlformats-officedocument.presentationml.${tag}+xml`);
+    addPartRaw(relsPathOf(path), rels.xml());
+    presRels.add(`${RT}/${tag}`, relative('ppt/presentation.xml', path));
+    return path;
+  };
+  const notesMasterPath = pageMaster('notes', deck.themes.length + 1);
+  const handoutMasterPath = pageMaster('handout', deck.themes.length + 2);
 
   // ---- slides
   // `p14:creationId`: PowerPoint keys modern comments (and Morph) on it; a duplicated slide gets its own
@@ -353,12 +364,12 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     const timing = timingFor(s);
     const xml = `${XML}<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.showMasterSp === false ? ' showMasterSp="0"' : ''}><p:cSld>${bgXml(s.bg, w)}${treeXml(s.shapes, w)}</p:cSld>${ov}${trXml(s.transition, w)}${timing}${creationXml}</p:sld>`;
     addPartRaw(path, xml, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml');
-    if (s.notes && notesMasterPath) {
+    if ((s.notes || hfOn || s.notesExtra?.length) && notesMasterPath) {
       const np = `ppt/notesSlides/notesSlide${i + 1}.xml`;
       const nctx = makePart(np);
       nctx.rels.add(`${RT}/notesMaster`, relative(np, notesMasterPath));
       nctx.rels.add(`${RT}/slide`, relative(np, path));
-      const nx = `${XML}<p:notes ${NS}><p:cSld><p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>${txBodyXml(s.notes as TextBody, nctx.w)}</p:sp>${(s.notesExtra ?? []).map((x, k) => x.replace(/(<p:cNvPr\b[^>]*?\bid=")\d+"/, `$1${4 + k}"`)).join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+      const nx = `${XML}<p:notes ${NS}><p:cSld><p:spTree>${spTreeHeader}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Marcador de imagen de diapositiva 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Marcador de notas 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>${s.notes ? txBodyXml(s.notes as TextBody, nctx.w) : ''}</p:sp>${(s.notesExtra ?? notesHfShapes(pageHf, i + 1)).map((x, k) => x.replace(/(<p:cNvPr\b[^>]*?\bid=")\d+"/, `$1${4 + k}"`)).join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
       addPartRaw(np, nx, 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml');
       addPartRaw(relsPathOf(np), nctx.rels.xml());
       rels.add(`${RT}/notesSlide`, relative(path, np));
@@ -475,7 +486,8 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     ? `<p:custShowLst>${deck.show.customShows.map((c, i) => `<p:custShow name="${esc(c.name)}" id="${i}"><p:sldLst>${c.slideIds.filter((id) => slidePaths.has(id)).map((id) => `<p:sld r:id="${ridOf(`${RT}/slide`, relative('ppt/presentation.xml', slidePaths.get(id)!))}"/>`).join('')}</p:sldLst></p:custShow>`).join('')}</p:custShowLst>`
     : '';
   const dts = deck.defaultText ? listStyleXml(deck.defaultText, themeCtx.w, 'p:defaultTextStyle') : '';
-  const presXml = `${XML}<p:presentation ${NS}${deck.firstSlideNum ? ` firstSlideNum="${deck.firstSlideNum}"` : ''} saveSubsetFonts="1"><p:sldMasterIdLst>${masterIds}</p:sldMasterIdLst>${notesMasterRef}<p:sldIdLst>${slideIds}</p:sldIdLst><p:sldSz cx="${Math.round(deck.size.w * EMU)}" cy="${Math.round(deck.size.h * EMU)}"${deck.size.type && deck.size.type !== 'custom' ? ` type="${deck.size.type}"` : ''}/><p:notesSz cx="6858000" cy="9144000"/>${custShows}${dts}${sections}</p:presentation>`;
+  const handoutRef = handoutMasterPath ? `<p:handoutMasterIdLst><p:handoutMasterId r:id="${ridOf(`${RT}/handoutMaster`, relative('ppt/presentation.xml', handoutMasterPath))}"/></p:handoutMasterIdLst>` : '';
+  const presXml = `${XML}<p:presentation ${NS}${deck.firstSlideNum ? ` firstSlideNum="${deck.firstSlideNum}"` : ''} saveSubsetFonts="1"><p:sldMasterIdLst>${masterIds}</p:sldMasterIdLst>${notesMasterRef}${handoutRef}<p:sldIdLst>${slideIds}</p:sldIdLst><p:sldSz cx="${Math.round(deck.size.w * EMU)}" cy="${Math.round(deck.size.h * EMU)}"${deck.size.type && deck.size.type !== 'custom' ? ` type="${deck.size.type}"` : ''}/><p:notesSz cx="${Math.round(pageSize(deck).w * EMU)}" cy="${Math.round(pageSize(deck).h * EMU)}"/>${custShows}${dts}${sections}</p:presentation>`;
   addPartRaw('ppt/presentation.xml', presXml, opts.slideshow ? 'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml' : opts.template ? 'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml');
   addPartRaw('ppt/_rels/presentation.xml.rels', presRels.xml());
 
@@ -551,6 +563,23 @@ export function modernCommentsXml(comments: Comment[], sldId: number, creation?:
     })
     .join('');
   return `${XML}<p188:cmLst ${NS_188}>${cm}</p188:cmLst>`;
+}
+
+/** `p:notesStyle` of a new notes master: nine levels of 12 pt. */
+const NOTES_STYLE: ListStyle = { lvl: Array.from({ length: 9 }, (_x, i) => ({ pPr: { marL: i * 36, algn: 'l' }, rPr: { sz: 12, latin: '+mn-lt', fill: { t: 'solid', c: { scheme: 'tx1' } } } })) };
+
+/** The header, date, footer and number that each notes page carries (PowerPoint shows only what the page itself has). */
+function notesHfShapes(hf: PageHeaderFooter | undefined, number: number): string[] {
+  if (!hf) return [];
+  const sp = (name: string, ph: string, para: string) => `<p:sp><p:nvSpPr><p:cNvPr id="0" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${para}</a:p></p:txBody></p:sp>`;
+  const run = (t: string) => `<a:r><a:rPr lang="es-ES"/><a:t>${esc(t)}</a:t></a:r>`;
+  const field = (type: string, id: string, text: string) => `<a:fld id="${id}" type="${type}"><a:rPr lang="es-ES"/><a:t>${esc(text)}</a:t></a:fld>`;
+  const out: string[] = [];
+  if (hf.hdr !== null) out.push(sp('Marcador de encabezado', 'type="hdr" sz="quarter"', run(hf.hdr)));
+  if (hf.dt) out.push(sp('Marcador de fecha', 'type="dt" idx="1"', 'auto' in hf.dt ? field(hf.dt.auto, '{5BBEAD13-0566-4C6C-97E7-55F17F24B09F}', new Date().toLocaleDateString()) : run(hf.dt.fixed)));
+  if (hf.ftr !== null) out.push(sp('Marcador de pie de página', 'type="ftr" sz="quarter" idx="4"', run(hf.ftr)));
+  if (hf.sldNum) out.push(sp('Marcador de número de diapositiva', 'type="sldNum" sz="quarter" idx="5"', field('slidenum', '{D635BC30-16E5-46EC-9B51-96ADBA91C27C}', String(number))));
+  return out;
 }
 
 /** When each click was made while recording. PowerPoint does not open the file if an event lacks its `objId`. */

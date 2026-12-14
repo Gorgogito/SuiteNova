@@ -56,7 +56,7 @@ await check('font pair from the ribbon', async () => {
   assert.equal(f.minor.latin, 'Georgia');
 });
 
-await check('background styles: dark one flips text colours, gradient one is a gradient', async () => {
+await check('background styles: dark one flips text colours, each refers to a fill of the theme', async () => {
   await page.getByRole('button', { name: 'Estilos de fondo', exact: true }).click();
   await settle(350);
   await shot('bg-gallery');
@@ -64,13 +64,13 @@ await check('background styles: dark one flips text colours, gradient one is a g
   await settle();
   let t = await theme();
   assert.equal(t.bg1, 'dk1');
-  assert.equal(t.bg.fill.t, 'solid');
+  assert.equal(t.bg.ref.idx, 1001);
   await page.getByRole('button', { name: 'Estilos de fondo', exact: true }).click();
   await settle(350);
   await page.getByRole('menuitem', { name: 'Estilo 11', exact: true }).click();
   await settle(400);
   t = await theme();
-  assert.equal(t.bg.fill.t, 'grad');
+  assert.equal(t.bg.ref.idx, 1003);
   assert.equal(t.bg1, 'dk1');
   await shot('dark-gradient');
   await page.getByRole('button', { name: 'Estilos de fondo', exact: true }).click();
@@ -121,7 +121,7 @@ await check('saved and reopened: colours, fonts and background style survive', a
   assert.equal(t.colors.accent1, '#549e39');
   assert.equal(t.fonts.major.latin, 'Georgia');
   assert.equal(t.bg1, 'dk1');
-  assert.ok(t.bg?.fill, 'the background of the master was kept');
+  assert.equal(t.bg?.ref?.idx, 1001, 'the background of the master was kept');
 });
 
 await check('no console errors', async () => assert.deepEqual(errors, []));

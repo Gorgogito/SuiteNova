@@ -4,7 +4,7 @@ import { DEFAULT_CLRMAP } from '../color';
 import { newDeck, newId, officeTheme } from '../defaults';
 import { mapDoc } from '../text';
 import type { PixelEdits } from '@suitenova/image-core';
-import type { Asset, PicEl, Background, ColorMap, Comment, Deck, Hyperlink, Layout, ListStyle, Master, RunProps, SchemeSlot, Section, Slide, SlideElement, TextBody, Theme, Transition } from '../types';
+import type { Asset, PicEl, Background, ColorMap, Comment, Deck, Hyperlink, Layout, ListStyle, Master, RunProps, SchemeSlot, Section, Slide, SlideElement, TextBody, Theme, Transition, PageMaster } from '../types';
 import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readListStyle, readTextBody, type DmlCtx } from './dml';
 import { readTree, type ElementCtx } from './elements';
 import { readTableStyles, readTheme } from './themexml';
@@ -273,15 +273,35 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     warn('La presentación no tiene patrón de diapositivas; se usó el predeterminado.');
   }
 
-  // notes master: kept whole when it needs nothing but its theme
+  // notes and handout masters: read into the model, and kept whole (while not edited) when they need nothing but their theme
   for (const r of presRels.values()) {
-    if (r.type !== 'notesMaster') continue;
+    const kind = r.type === 'notesMaster' ? 'notes' : r.type === 'handoutMaster' ? 'handout' : null;
+    if (!kind) continue;
     const nPath = resolvePath(presPath, r.target);
     const master = getText(nPath);
+    if (!master) continue;
     const rels = [...relsOf(getText(relsPathOf(nPath))).values()];
-    const th = rels.length === 1 && rels[0]!.type === 'theme' ? getText(resolvePath(nPath, rels[0]!.target)) : null;
+    const thRel = rels.find((x) => x.type === 'theme');
+    const thPath = thRel ? resolvePath(nPath, thRel.target) : undefined;
+    const th = thPath ? getText(thPath) : null;
+    const nCtx = makeCtx(nPath);
+    const root = rootOf(parseXml(master), kind === 'notes' ? 'notesMaster' : 'handoutMaster');
+    const cSld = findKid(root, 'cSld');
+    const pm: PageMaster = {
+      shapes: readTree(findKid(cSld, 'spTree') ?? { x: [] }, nCtx),
+      bg: readBackground(cSld, nCtx),
+      textStyle: readListStyle(findKid(root, 'notesStyle'), nCtx),
+      theme: th ? readTheme(th, 'theme-page', makeCtx(thPath!)) : undefined,
+      hf: readHf(findKid(root, 'hf')),
+    };
+    deck[kind === 'notes' ? 'notesMaster' : 'handoutMaster'] = pm;
     // sin imágenes: sus relaciones no se copian
-    if (master && th && !/\br:(embed|link|id)=/.test(th + master)) deck.notesMasterXml = { master, theme: th };
+    if (th && rels.length === 1 && !/\br:(embed|link|id)=/.test(th + master)) deck[kind === 'notes' ? 'notesMasterXml' : 'handoutMasterXml'] = { master, theme: th };
+  }
+  const nsz = tagAttrs(presXml, 'p:notesSz')[0];
+  if (nsz) {
+    const size = { w: Number(nsz.cx) / EMU, h: Number(nsz.cy) / EMU };
+    if (size.w > 0 && size.h > 0 && (size.w !== 540 || size.h !== 720)) deck.notesSize = size;
   }
 
   // table styles

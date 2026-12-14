@@ -410,7 +410,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
       zoom={{ value: ctl.zoom || ctl.fitPercent || 100, onChange: (v) => ((ctl.zoom = clampZoom(v)), ctl.touch()), min: 10, max: 400 }}
       statusLeft={
         <>
-          <span>{ctl.inMaster ? t('Vista Patrón') : t('Diapositiva {n} de {m}', { n: ctl.index + 1, m: ctl.deck.slides.length })}</span>
+          <span>{ctl.pageKind ? t(ctl.pageKind === 'notes' ? 'Patrón de notas' : 'Patrón de documentos') : ctl.inMaster ? t('Vista Patrón') : t('Diapositiva {n} de {m}', { n: ctl.index + 1, m: ctl.deck.slides.length })}</span>
           {ctl.message && <span role="status">{t(ctl.message)}</span>}
           {saveState && <span aria-live="polite">{saveState}</span>}
         </>
@@ -428,7 +428,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
             </button>
           </div>
         )}
-        {(view === 'normal' || view === 'master') && (
+        {(view === 'normal' || view === 'master') && !ctl.pageKind && (
           <div className="sl-panel">
             {view === 'master' ? <MasterPanel ctl={ctl} /> : <Thumbs ctl={ctl} />}
           </div>

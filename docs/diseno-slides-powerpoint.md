@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 5 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 6 hechas.
 
 ## 1. Cómo se comparó
 
@@ -141,3 +141,14 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
 - **Corregido de paso (fallos anteriores):** no se guardaba ninguna opción de audio y vídeo (inicio automático, repetir,
   volumen, silencio, ocultar, recorte), así que una narración dejaba de sonar sola al reabrir; con tiempos, cada clic
   pendiente sumaba otra vez el tiempo entero de la diapositiva; «Reproducir las narraciones» no tenía control.
+
+### Fase 6 — patrones y diseño (2026-12-14)
+
+- **Fondo:** los 12 estilos de fondo de PowerPoint (antes eran propios), con el tercer relleno de fondo del tema Office
+  igual al de PowerPoint; opciones de mosaico para fondos y rellenos con imagen.
+- **Patrón de notas y de documentos:** vistas editables (`pagemaster.ts`), leídas y escritas en `.pptx`, encabezado y
+  pie de las páginas, e impresión de notas y documentos según su patrón.
+- **Diseños:** casillas de título, texto y pies en el patrón y en los diseños; marcadores verticales.
+- **Corregido de paso (fallos anteriores):** un fondo con degradado, imagen o trama se dibujaba con el de la primera
+  diapositiva en pantalla (todos usaban el mismo identificador); los marcadores añadidos a un diseño recibían todos el
+  mismo índice; el patrón de documentos del archivo se perdía al guardar.

@@ -126,6 +126,7 @@ export function FillEditor({ fill, env, onChange, noInherit }: { fill: Fill | un
           <Button size="small" onClick={() => void env.pickPicture().then((src) => src && onChange({ ...fill, src }))}>
             {t('Insertar imagen…')}
           </Button>
+          {fill.tile && <TileEditor tile={fill.tile} onChange={(tile) => onChange({ ...fill, tile })} />}
           <label className="sl-check">
             <input type="checkbox" checked={!!fill.tile} onChange={(e) => onChange(e.target.checked ? { ...fill, stretch: undefined, tile: { tx: 0, ty: 0, sx: 100, sy: 100 } } : { ...fill, tile: undefined, stretch: true })} /> {t('Colocar la imagen en mosaico como textura')}
           </label>
@@ -137,6 +138,41 @@ export function FillEditor({ fill, env, onChange, noInherit }: { fill: Fill | un
     </div>
   );
 }
+
+/** How a picture repeats: PowerPoint's «tiling options» (offset, scale, alignment and mirroring). */
+function TileEditor({ tile, onChange }: { tile: Tile; onChange: (t: Tile) => void }) {
+  const num = (label: string, key: 'tx' | 'ty' | 'sx' | 'sy', unit: string) => (
+    <label className="sl-field">
+      <span>{t(label)}</span>
+      <input type="number" aria-label={t(label)} value={Math.round(tile[key] * 10) / 10} min={key[0] === 's' ? 1 : -1600} max={key[0] === 's' ? 1000 : 1600} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onChange({ ...tile, [key]: key[0] === 's' ? Math.max(1, e.target.valueAsNumber) : e.target.valueAsNumber })} /> {unit}
+    </label>
+  );
+  return (
+    <div className="sl-tile">
+      {num('Desplazamiento horizontal', 'tx', 'pt')}
+      {num('Desplazamiento vertical', 'ty', 'pt')}
+      {num('Escala horizontal', 'sx', '%')}
+      {num('Escala vertical', 'sy', '%')}
+      <label className="sl-field">
+        <span>{t('Alineación')}</span>
+        <select className="nv-select" aria-label={t('Alineación del mosaico')} value={tile.algn ?? 'tl'} onChange={(e) => onChange({ ...tile, algn: e.target.value })}>
+          {TILE_ALIGN.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+        </select>
+      </label>
+      <label className="sl-field">
+        <span>{t('Reflejo del mosaico')}</span>
+        <select className="nv-select" aria-label={t('Reflejo del mosaico')} value={tile.flip ?? 'none'} onChange={(e) => onChange({ ...tile, flip: e.target.value === 'none' ? undefined : e.target.value })}>
+          <option value="none">{t('Ninguno')}</option>
+          <option value="x">{t('Horizontal')}</option>
+          <option value="y">{t('Vertical')}</option>
+          <option value="xy">{t('Ambos')}</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+type Tile = NonNullable<Extract<Fill, { t: 'blip' }>['tile']>;
+const TILE_ALIGN: [string, string][] = [['tl', 'Arriba a la izquierda'], ['t', 'Arriba'], ['tr', 'Arriba a la derecha'], ['l', 'Izquierda'], ['ctr', 'Centro'], ['r', 'Derecha'], ['bl', 'Abajo a la izquierda'], ['b', 'Abajo'], ['br', 'Abajo a la derecha']];
 
 function PatternSwatch({ prst, fg, bg }: { prst: string; fg: string; bg: string }) {
   const tile = patternTile(prst);

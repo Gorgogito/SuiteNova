@@ -1,10 +1,10 @@
 import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
-import { applyHeaderFooter, chainFor, clrCss, colorContext, docText, headerFooterOf, newChart, newTable, sampleChart, updateElement, type Hyperlink, type HeaderFooterSpec, type SlideElement } from '@suitenova/slides-core';
+import { applyHeaderFooter, applyPageHeaderFooter, pageHeaderFooter, chainFor, clrCss, colorContext, docText, headerFooterOf, newChart, newTable, sampleChart, updateElement, type Hyperlink, type HeaderFooterSpec, type SlideElement } from '@suitenova/slides-core';
 import type { ChartSpec } from '@suitenova/chart-core';
 import { ChartEditor, useBuilt } from '../chart/ChartEditor';
 import { draftOf, type ChartDraft } from '../chart/draft';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { SlidesUI } from './commands';
 import { Modal } from './Dialogs';
 import { applyRun } from './textcmds';
@@ -246,6 +246,88 @@ export function ChartDialog({ ui, onClose, arg }: P) {
 // ------------------------------------------------------------------------------------------------ header and footer
 
 export function HeaderFooterDialog({ ui, onClose }: P) {
+  const [tab, setTab] = useState<'slide' | 'pages'>(ui.ctl.pageKind || ui.ctl.view === 'notes' ? 'pages' : 'slide');
+  const tabs = (
+    <div role="tablist" className="sl-ptabs">
+      {([['slide', 'Diapositiva'], ['pages', 'Notas y documentos para distribuir']] as const).map(([k, l]) => (
+        <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={() => setTab(k)}>
+          {t(l)}
+        </button>
+      ))}
+    </div>
+  );
+  return tab === 'slide' ? <SlideHeaderFooter ui={ui} onClose={onClose} tabs={tabs} /> : <PageHeaderFooterForm ui={ui} onClose={onClose} tabs={tabs} />;
+}
+
+function PageHeaderFooterForm({ ui, onClose, tabs }: P & { tabs: ReactNode }) {
+  const c = ui.ctl;
+  const cur = useMemo(() => pageHeaderFooter(c.realDeck), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [useDate, setUseDate] = useState(cur.dt !== null);
+  const [dateKind, setDateKind] = useState<'auto' | 'fixed'>(cur.dt && 'fixed' in cur.dt ? 'fixed' : 'auto');
+  const [fixed, setFixed] = useState(cur.dt && 'fixed' in cur.dt ? cur.dt.fixed : '');
+  const [useHdr, setUseHdr] = useState(cur.hdr !== null);
+  const [hdr, setHdr] = useState(cur.hdr ?? '');
+  const [num, setNum] = useState(cur.sldNum);
+  const [useFtr, setUseFtr] = useState(cur.ftr !== null);
+  const [ftr, setFtr] = useState(cur.ftr ?? '');
+  const apply = () => {
+    c.applyReal('Encabezado y pie de página', (d) =>
+      applyPageHeaderFooter(d, { hdr: useHdr ? hdr : null, ftr: useFtr ? ftr : null, dt: useDate ? (dateKind === 'auto' ? { auto: 'datetime1' } : { fixed }) : null, sldNum: num }),
+    );
+    onClose();
+  };
+  return (
+    <Modal
+      title={t('Encabezado y pie de página')}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>{t('Cancelar')}</Button>
+          <Button appearance="primary" onClick={apply}>{t('Aplicar a todas')}</Button>
+        </>
+      }
+    >
+      <div className="sl-form">
+        {tabs}
+        <label className="sl-check">
+          <input type="checkbox" checked={useDate} onChange={(e) => setUseDate(e.target.checked)} />
+          {t('Fecha y hora')}
+        </label>
+        <div className="sl-indent">
+          <label className="sl-check">
+            <input type="radio" name="phf-date" disabled={!useDate} checked={dateKind === 'auto'} onChange={() => setDateKind('auto')} />
+            {t('Actualizar automáticamente')}
+          </label>
+          <label className="sl-check">
+            <input type="radio" name="phf-date" disabled={!useDate} checked={dateKind === 'fixed'} onChange={() => setDateKind('fixed')} />
+            {t('Fija')}
+          </label>
+          <input disabled={!useDate || dateKind !== 'fixed'} value={fixed} onChange={(e) => setFixed(e.target.value)} aria-label={t('Fecha fija')} />
+        </div>
+        <label className="sl-check">
+          <input type="checkbox" checked={useHdr} onChange={(e) => setUseHdr(e.target.checked)} />
+          {t('Encabezado')}
+        </label>
+        <div className="sl-indent">
+          <input disabled={!useHdr} value={hdr} onChange={(e) => setHdr(e.target.value)} aria-label={t('Texto del encabezado')} />
+        </div>
+        <label className="sl-check">
+          <input type="checkbox" checked={num} onChange={(e) => setNum(e.target.checked)} />
+          {t('Número de página')}
+        </label>
+        <label className="sl-check">
+          <input type="checkbox" checked={useFtr} onChange={(e) => setUseFtr(e.target.checked)} />
+          {t('Pie de página')}
+        </label>
+        <div className="sl-indent">
+          <input disabled={!useFtr} value={ftr} onChange={(e) => setFtr(e.target.value)} aria-label={t('Texto del pie de página')} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function SlideHeaderFooter({ ui, onClose, tabs }: P & { tabs: ReactNode }) {
   const c = ui.ctl;
   const cur = useMemo(() => headerFooterOf(c.slide), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [useDate, setUseDate] = useState(cur.dt !== null);
@@ -282,6 +364,7 @@ export function HeaderFooterDialog({ ui, onClose }: P) {
       }
     >
       <div className="sl-form">
+        {tabs}
         <label className="sl-check">
           <input type="checkbox" checked={useDate} onChange={(e) => setUseDate(e.target.checked)} />
           {t('Fecha y hora')}

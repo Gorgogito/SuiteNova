@@ -1,5 +1,6 @@
-import { docText, outlineOf, type Slide } from '@suitenova/slides-core';
+import { handoutPageDeck, notesPageDeck, outlineOf, pageSize, type Slide } from '@suitenova/slides-core';
 import type { SlidesCtl } from '../ctl';
+import { AssetUrls } from '../render/assets';
 import { canvasBlob, slideToCanvas } from './raster';
 
 /*
@@ -48,7 +49,11 @@ export function endPrint(): void {
   document.getElementById(STYLE_ID)?.remove();
 }
 
-const GRID: Record<number, [number, number]> = { 1: [1, 1], 2: [1, 2], 4: [2, 2], 6: [2, 3], 9: [3, 3] };
+const jpegUrl = (data: Uint8Array): string => {
+  let bin = '';
+  for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return `data:image/jpeg;base64,${btoa(bin)}`;
+};
 
 /** Builds the pages and their print style. Returns the number of pages (nothing is shown until the browser prints). */
 export async function buildPrint(c: SlidesCtl, o: PrintOpts): Promise<{ pages: number; slides: number } | { error: string }> {
@@ -59,43 +64,38 @@ export async function buildPrint(c: SlidesCtl, o: PrintOpts): Promise<{ pages: n
   if (!list.length) return { error: 'No hay diapositivas que imprimir con esa selección (las ocultas no se imprimen salvo que se marque).' };
   endPrint();
   const width = o.what === 'slides' ? 1600 : o.what === 'handout' && o.per <= 2 ? 1200 : 900;
-  const imgs: string[] = [];
+  const shots: Uint8Array[] = [];
   if (o.what !== 'outline') {
     for (const { slide, n } of list) {
       const cv = await slideToCanvas(deck, slide, c.urls, n - 1, width);
-      const data = await canvasBlob(cv, 'image/jpeg');
-      let bin = '';
-      for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
-      imgs.push(`data:image/jpeg;base64,${btoa(bin)}`);
+      shots.push(await canvasBlob(cv, 'image/jpeg'));
     }
   }
+  const imgs = o.what === 'slides' ? shots.map(jpegUrl) : [];
   const W = deck.size.w;
   const H = deck.size.h;
-  const frame = o.frame ? 'border:1px solid #888;' : '';
   const gray = o.gray ? 'filter:grayscale(1);' : '';
-  const img = (i: number, extra = '') => `<img src="${imgs[i]}" alt="" style="width:100%;display:block;${frame}${gray}${extra}">`;
   let pages: string[] = [];
   let pageCss = '';
   if (o.what === 'slides') {
     pageCss = `@page{size:${W}px ${H}px;margin:0}`;
     pages = list.map((_x, i) => `<section class="sl-pg" style="width:${W}px;height:${H}px;"><img src="${imgs[i]}" alt="" style="width:100%;height:100%;display:block;${gray}"></section>`);
-  } else if (o.what === 'notes') {
-    pageCss = '@page{size:A4 portrait;margin:14mm}';
-    pages = list.map(({ slide }, i) => {
-      const notes = slide.notes ? docText(slide.notes.doc).replace(/\v/g, '\n') : '';
-      return `<section class="sl-pg"><div style="width:78%;margin:0 auto 8mm">${img(i)}</div><div style="font:12pt Calibri,Arial,sans-serif;white-space:pre-wrap;line-height:1.4">${esc(notes)}</div></section>`;
-    });
-  } else if (o.what === 'handout') {
-    pageCss = '@page{size:A4 portrait;margin:14mm}';
-    const per = [1, 2, 3, 4, 6, 9].includes(o.per) ? o.per : 6;
+  } else if (o.what === 'notes' || o.what === 'handout') {
+    // each page is drawn with its master: what is printed is the page as the master lays it out
+    const size = pageSize(deck);
+    const wide = size.w > size.h;
+    pageCss = `@page{size:A4 ${wide ? 'landscape' : 'portrait'};margin:0}`;
+    const per = o.what === 'notes' ? 1 : [1, 2, 3, 4, 6, 9].includes(o.per) ? o.per : 6;
     for (let i = 0; i < list.length; i += per) {
-      const chunk = list.slice(i, i + per).map((x, k) => ({ x, k: i + k }));
-      if (per === 3) {
-        pages.push(`<section class="sl-pg"><div style="display:grid;grid-template-rows:repeat(3,1fr);gap:8mm;height:100%">${chunk.map(({ k }) => `<div style="display:grid;grid-template-columns:55% 1fr;gap:10mm;align-items:center">${img(k)}<div style="border-bottom:1px solid #999;height:8mm"></div></div>`).join('')}</div></section>`);
-      } else {
-        const [cols, rows] = GRID[per]!;
-        pages.push(`<section class="sl-pg"><div style="display:grid;grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr);gap:7mm;height:100%;align-content:center">${chunk.map(({ k }) => `<div style="display:flex;align-items:center">${img(k)}</div>`).join('')}</div></section>`);
-      }
+      const chunk = shots.slice(i, i + per);
+      const assets = Object.fromEntries(chunk.map((data, k) => [`page-img-${k}`, { id: `page-img-${k}`, mime: 'image/jpeg', data }]));
+      const built = o.what === 'notes' ? notesPageDeck(deck, list[i]!.n - 1, 'page-img-0') : handoutPageDeck(deck, Object.keys(assets), per, i / per + 1, o.frame);
+      const page = { ...built, assets: { ...built.assets, ...assets } };
+      const urls = new AssetUrls(() => page);
+      const cv = await slideToCanvas(page, page.slides[0]!, urls, i / per, 1500);
+      urls.dispose();
+      const [mw, mh] = wide ? [297, 210] : [210, 297];
+      pages.push(`<section class="sl-pg" style="width:${mw}mm;height:${mh - 1}mm;display:flex;align-items:center;justify-content:center"><img src="${jpegUrl(await canvasBlob(cv, 'image/jpeg'))}" alt="" style="max-width:100%;max-height:100%;display:block;${gray}"></section>`);
     }
   } else {
     pageCss = '@page{size:A4 portrait;margin:18mm}';
@@ -115,7 +115,6 @@ export async function buildPrint(c: SlidesCtl, o: PrintOpts): Promise<{ pages: n
   .${ROOT_CLASS}{display:block!important}
   .sl-pg{break-after:page;page-break-after:always;overflow:hidden;box-sizing:border-box}
   .sl-pg:last-child{break-after:auto;page-break-after:auto}
-  ${o.what === 'notes' || o.what === 'handout' ? '.sl-pg{height:calc(297mm - 28mm - 1mm)}' : ''}
   img{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }`;
   document.head.appendChild(style);

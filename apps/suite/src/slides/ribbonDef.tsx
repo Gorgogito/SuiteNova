@@ -332,7 +332,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
     keytip: 'W',
     groups: [
       { id: 'presViews', label: 'Vistas de presentación', icon: 'layout', items: [L('slides.view.normal', 'VN'), L('slides.view.outline', 'VE'), L('slides.view.sorter', 'VC'), L('slides.view.notes', 'VP'), L('slides.view.reading', 'VL')] },
-      { id: 'masters', label: 'Vistas de patrón', icon: 'layout', items: [L('slides.view.master', 'VM')] },
+      { id: 'masters', label: 'Vistas de patrón', icon: 'layout', items: [L('slides.view.master', 'VM'), L('slides.view.notesMaster', 'PN'), L('slides.view.handoutMaster', 'PO')] },
       { id: 'showHide', label: 'Mostrar', icon: 'gridlines', items: [S('slides.view.grid', 'VG'), S('slides.view.ruler', 'VR'), S('slides.view.guides', 'VU'), S('slides.view.snap', 'VA'), S('slides.view.notesPane', 'VO')] },
       { id: 'guides', label: 'Guías', icon: 'ruler', items: [S('slides.view.addGuideV', 'GV'), S('slides.view.addGuideH', 'GH'), S('slides.view.clearGuides', 'GQ')] },
       { id: 'zoomG', label: 'Zoom', icon: 'zoomIn', items: [S('slides.view.fit', 'ZF')] },
@@ -546,12 +546,12 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
     ],
   };
 
-  const PH_ITEMS: [string, string][] = [['obj', 'Contenido'], ['body', 'Texto'], ['pic', 'Imagen'], ['chart', 'Gráfico'], ['tbl', 'Tabla'], ['media', 'Multimedia'], ['dgm', 'SmartArt']];
+  const PH_ITEMS: [string, string][] = [['obj', 'Contenido'], ['body', 'Texto'], ['pic', 'Imagen'], ['chart', 'Gráfico'], ['tbl', 'Tabla'], ['media', 'Multimedia'], ['dgm', 'SmartArt'], ['objV', 'Contenido vertical'], ['bodyV', 'Texto vertical']];
   const masterTab: RibbonTab = {
     id: 'master',
     label: 'Patrón de diapositivas',
     keytip: 'PD',
-    contextual: { label: 'Vista Patrón', color: '#7b3f00', visible: c.view === 'master' },
+    contextual: { label: 'Vista Patrón', color: '#7b3f00', visible: c.view === 'master' && !c.pageKind },
     groups: [
       { id: 'mEdit', label: 'Editar patrón', icon: 'layout', items: [L('slides.master.duplicate', 'IP'), L('slides.master.addLayout', 'ID'), S('slides.master.delete', 'EL'), S('slides.master.properties', 'CN'), S('slides.master.up', 'SU'), S('slides.master.down', 'BA')] },
       {
@@ -566,6 +566,29 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
     ],
   };
 
+  const pageTab = (kind: 'notes' | 'handout'): RibbonTab => ({
+    id: `${kind}Master`,
+    label: kind === 'notes' ? 'Patrón de notas' : 'Patrón de documentos',
+    keytip: kind === 'notes' ? 'PN' : 'PO',
+    contextual: { label: 'Vista Patrón', color: '#7b3f00', visible: c.pageKind === kind },
+    groups: [
+      {
+        id: `${kind}Setup`,
+        label: 'Configurar página',
+        icon: 'pageTall',
+        items: [S('slides.page.portrait', 'OV'), S('slides.page.landscape', 'OH'), ...(kind === 'handout' ? [{ kind: 'dropdown' as const, id: 'perPage', label: 'Diapositivas por página', icon: 'gridlines', size: 'small' as const, keytip: 'DP', entries: [1, 2, 3, 4, 6, 9].map((n) => ({ kind: 'command' as const, command: `slides.page.per.${n}` })) }] : [])],
+      },
+      {
+        id: `${kind}Ph`,
+        label: 'Marcadores de posición',
+        icon: 'textbox',
+        items: (kind === 'notes' ? ['hdr', 'sldImg', 'ftr', 'dt', 'body', 'sldNum'] : ['hdr', 'ftr', 'dt', 'sldNum']).map((p) => S(`slides.page.ph.${p}`, `M${p[0]!.toUpperCase()}${p.length}`)),
+      },
+      { id: `${kind}Bg`, label: 'Fondo', icon: 'paintbucket', items: [L('slides.design.background', 'FD')] },
+      { id: `${kind}Close`, label: 'Cerrar', icon: 'close', items: [L('slides.master.close', 'CV')] },
+    ],
+  });
+
   const developer: RibbonTab = {
     id: 'developer',
     label: 'Programador',
@@ -574,7 +597,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
       { id: 'code', label: 'Código', icon: 'code', items: [L('slides.macroEditor', 'ED'), L('slides.macros', 'MA'), S('slides.macroEnable', 'HC'), S('slides.macroSecurity', 'SE')] },
     ],
   };
-  return [home, insert, design, transitions, animations, show, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, helpTab()];
+  return [home, insert, design, transitions, animations, show, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, pageTab('notes'), pageTab('handout'), helpTab()];
 }
 
 export { Icon };

@@ -26,11 +26,10 @@ import {
   type Slide,
   type SlideElement,
   type TextBody,
-  type Xfrm,
-} from '@suitenova/slides-core';
+  type Xfrm, PAGE_LAYOUT } from '@suitenova/slides-core';
 import { clrCss } from '@suitenova/slides-core';
 import { EQUATION_SIZE, mathBoxHtml } from './mathbox';
-import { Children, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Children, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, useId } from 'react';
 import { onImageDims, type AssetUrls } from './assets';
 import { ChartView } from './chart';
 import { useAutofit } from './autofit';
@@ -78,14 +77,18 @@ const PROMPTS: Record<string, string> = {
   clipArt: 'Haga clic en el icono para agregar una imagen',
 };
 
+const PAGE_PROMPTS: Record<string, string> = { hdr: 'Encabezado', dt: 'Fecha', ftr: 'Pie de página', sldImg: 'Imagen de diapositiva' };
+
 /** The paragraphs shown in an empty placeholder: the layout's custom prompt or the standard one for its type. */
 export function promptDoc(ctx: CanvasCtx, ph: Placeholder): ReturnType<typeof docNode> | null {
-  if (ph.type === 'dt' || ph.type === 'ftr' || ph.type === 'sldNum' || ph.type === 'hdr') return null;
   const lay = ctx.chain.layout;
+  // on the notes and handout masters each empty box says what goes in it
+  const onPage = lay?.id === PAGE_LAYOUT ? PAGE_PROMPTS[ph.type] : undefined;
+  if (!onPage && (ph.type === 'dt' || ph.type === 'ftr' || ph.type === 'sldNum' || ph.type === 'hdr')) return null;
   const ls = lay ? matchPlaceholder(lay.shapes, ph, 'layout') : undefined;
   const custom = ls?.ph?.hasCustomPrompt && ls.text && !isEmptyDoc(ls.text.doc) ? ls.text.doc : null;
   if (custom) return docNode(custom);
-  const text = PROMPTS[ph.type] ?? PROMPTS.body!;
+  const text = onPage ?? PROMPTS[ph.type] ?? PROMPTS.body!;
   return docNode({ type: 'doc', content: [{ type: 'paragraph', attrs: { lvl: 0, p: {}, end: {} }, content: [{ type: 'text', text }] }] });
 }
 
@@ -100,7 +103,8 @@ export function backgroundOf(deck: Deck, slide: Slide | undefined, layout: Layou
 
 export function BackgroundView({ deck, chain, env, w, h }: { deck: Deck; chain: Chain; env: RenderEnv; w: number; h: number }) {
   const { bg } = backgroundOf(deck, chain.slide, chain.layout, chain.master);
-  const id = 'bg';
+  // a gradient, picture or pattern is referred to by id: one per background drawn, or every slide on screen would use the first one's
+  const id = `bg-${safeId(chain.slide?.id ?? '')}-${safeId(useId())}`;
   let fill = undefined as Parameters<typeof paintFor>[0];
   let ph: { c?: import('@suitenova/slides-core').Clr } | undefined;
   if (bg && 'fill' in bg) fill = bg.fill;

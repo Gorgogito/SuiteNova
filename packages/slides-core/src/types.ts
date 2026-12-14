@@ -496,6 +496,23 @@ export interface Master {
   hf?: { sldNum?: boolean; hdr?: boolean; ftr?: boolean; dt?: boolean };
 }
 
+/** The notes master or the handout master: what a printed page holds. */
+export interface PageMaster {
+  bg?: Background;
+  shapes: SlideElement[];
+  /** `p:notesStyle`: how the text of the notes looks */
+  textStyle?: ListStyle;
+  theme?: Theme;
+  hf?: { sldNum?: boolean; hdr?: boolean; ftr?: boolean; dt?: boolean };
+}
+
+export interface PageHeaderFooter {
+  hdr: string | null;
+  ftr: string | null;
+  dt: null | { fixed: string } | { auto: string };
+  sldNum: boolean;
+}
+
 export interface Layout {
   id: string;
   name: string;
@@ -676,13 +693,18 @@ export interface Deck {
   /** table styles (`ppt/tableStyles.xml`) */
   tableStyles?: TableStyleDef[];
   defaultTableStyle?: string;
-  /** notes master of the file and its theme, written back as they were */
-  notesMasterXml?: { master: string; theme: string };
+  /** notes master of the file and its theme, written back as they were until the master is edited */
+  notesMasterXml?: { master?: string; theme: string };
+  handoutMasterXml?: { master?: string; theme: string };
   /** package parts this model does not understand, written back as they were */
   raw?: RawParts;
   /** notes master (text styles and placeholders) */
-  notesMaster?: Master;
-  handoutMaster?: Master;
+  notesMaster?: PageMaster;
+  handoutMaster?: PageMaster;
+  /** size of the notes and handout pages, points (absent = 540 × 720) */
+  notesSize?: { w: number; h: number };
+  /** header and footer of the notes pages chosen here; absent = what the notes pages of the file carry */
+  notesHf?: PageHeaderFooter;
   /** protection and other presentation properties kept as XML */
   presPropsXml?: string;
 }

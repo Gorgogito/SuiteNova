@@ -8,7 +8,7 @@ import { SPELL_LANGS, spellLangTag } from '../spell';
 import { runLangOf, runNoProofOf, setSlidesLang, slidesLang } from './spell';
 import type { MergeOp } from '@suitenova/slides-core';
 import { addNodeAt, deleteNode, segmentCount, setNodeKind, setSegmentKind, toggleClosed, type NodeKind } from '@suitenova/slides-core';
-import { addLayout, deleteLayout, deleteMaster, duplicateLayout, duplicateMaster, moveLayout, newPlaceholder, type PhType } from '@suitenova/slides-core';
+import { addLayout, deleteLayout, deleteMaster, duplicateLayout, duplicateMaster, hasPagePlaceholder, moveLayout, newPlaceholder, pageSize, setPageOrientation, togglePagePlaceholder, type PhType } from '@suitenova/slides-core';
 import { fitCrop, cellsOf, deleteCols, deleteRows, distributeCols, distributeRows, insertCols, insertRows, mapCells, mergeCells, type CellRange } from '@suitenova/slides-core';
 import { imageDims } from './render/assets';
 import { textCommands2 } from './commands-text2';
@@ -433,7 +433,19 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
     ['slides.view.reading', 'reading', 'Vista de lectura', 'book'],
     ['slides.view.master', 'master', 'Patrón de diapositivas', 'layout'],
   ];
-  for (const [id, v, label, icon] of views) add({ id, label, icon, checked: () => c.view === v, run: () => c.setView(v) });
+  for (const [id, v, label, icon] of views) add({ id, label, icon, checked: () => c.view === v && !c.pageKind, run: () => c.setView(v) });
+  // ---- notes and handout masters
+  add({ id: 'slides.view.notesMaster', label: 'Patrón de notas', icon: 'notes', checked: () => c.pageKind === 'notes', run: () => c.openPageMaster('notes') });
+  add({ id: 'slides.view.handoutMaster', label: 'Patrón de documentos', icon: 'print', checked: () => c.pageKind === 'handout', run: () => c.openPageMaster('handout') });
+  const PAGE_PH: [PhType, string][] = [['hdr', 'Encabezado'], ['dt', 'Fecha'], ['sldImg', 'Imagen de diapositiva'], ['body', 'Cuerpo de las notas'], ['ftr', 'Pie de página'], ['sldNum', 'Número de página']];
+  for (const [type, label] of PAGE_PH) {
+    const fits = () => !!c.pageKind && (c.pageKind === 'notes' || (type !== 'sldImg' && type !== 'body'));
+    add({ id: `slides.page.ph.${type}`, label, icon: 'textbox', enabled: fits, checked: () => fits() && hasPagePlaceholder(c.realDeck, c.pageKind!, type), run: () => c.applyReal('Marcadores de la página', (d) => togglePagePlaceholder(d, c.pageKind!, type)) });
+  }
+  const wide = () => pageSize(c.realDeck).w > pageSize(c.realDeck).h;
+  add({ id: 'slides.page.portrait', label: 'Vertical', icon: 'pageTall', enabled: () => !!c.pageKind, checked: () => !wide(), run: () => c.applyReal('Orientación de la página', (d) => setPageOrientation(d, false)) });
+  add({ id: 'slides.page.landscape', label: 'Horizontal', icon: 'pageWide', enabled: () => !!c.pageKind, checked: () => wide(), run: () => c.applyReal('Orientación de la página', (d) => setPageOrientation(d, true)) });
+  for (const n of [1, 2, 3, 4, 6, 9]) add({ id: `slides.page.per.${n}`, label: `${n} por página`, icon: 'gridlines', enabled: () => c.pageKind === 'handout', checked: () => c.handoutPer === n, run: () => ((c.handoutPer = n), c.touch()) });
   // ---- freeforms and edit points
   for (const [id, mode, label, icon] of [['slides.draw.polygon', 'polygon', 'Forma libre: forma', 'freeform'], ['slides.draw.curve', 'curve', 'Forma libre: curva', 'curve'], ['slides.draw.scribble', 'scribble', 'Forma libre: garabato', 'pencil']] as const) {
     add({ id, label, icon, checked: () => c.tool.kind === 'freeform' && c.tool.mode === mode, run: () => c.setTool(c.tool.kind === 'freeform' && c.tool.mode === mode ? { kind: 'select' } : { kind: 'freeform', mode }) });
@@ -456,10 +468,10 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.points.close', label: 'Cerrar o abrir el trazado', icon: 'freeform', enabled: () => !!c.editPoints, run: () => c.pointOp('Cerrar o abrir el trazado', (p, s) => ({ paths: toggleClosed(p, s.si) })) });
   void addNodeAt;
   // ---- slide master view
-  const inM = () => c.inMaster;
+  const inM = () => c.inMaster && !c.pageKind;
   const tg = () => c.masterTarget;
   const isLayout = () => inM() && tg()?.kind === 'layout';
-  add({ id: 'slides.master.close', label: 'Cerrar la vista Patrón', icon: 'close', enabled: inM, run: () => c.setView('normal') });
+  add({ id: 'slides.master.close', label: 'Cerrar la vista Patrón', icon: 'close', enabled: () => c.inMaster, run: () => c.setView('normal') });
   add({
     id: 'slides.master.addLayout',
     label: 'Insertar diseño',
@@ -530,7 +542,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
       label: `Marcador de posición: ${label}`,
       icon: 'textbox',
       enabled: isLayout,
-      run: () => c.addElement(newPlaceholder(c.realDeck, c.masterIdOfTarget!, kind)),
+      run: () => c.addElement(newPlaceholder(c.realDeck, c.masterIdOfTarget!, kind, c.slide.shapes)),
     });
   }
   add({ id: 'slides.view.grid', label: 'Cuadrícula', icon: 'gridlines', checked: () => c.showGrid, run: () => ((c.showGrid = !c.showGrid), c.touch()) });

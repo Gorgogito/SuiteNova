@@ -728,3 +728,8 @@
 .sl-presenter__tools button[aria-pressed='true'] { outline: 2px solid #e8842c; }
 .sl-presenter__tools .sl-inkcolor { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid #888; }
 .sl-presenter__timer { display: flex; gap: 6px; }
+
+/* where the slides go on a handout page */
+.sl-handoutcell { position: absolute; border: 1px dashed #777; display: grid; place-items: center; color: #888; font: 18px system-ui, sans-serif; pointer-events: none; box-sizing: border-box; }
+.sl-tile { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.sl-tile input { width: 70px; }

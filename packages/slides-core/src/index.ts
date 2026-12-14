@@ -16,6 +16,7 @@ export * from './themes';
 export * from './wordart';
 export * from './smartart';
 export * from './master';
+export * from './pagemaster';
 export * from './freeform';
 export * from './outline';
 export * from './table';

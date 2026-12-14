@@ -104,10 +104,19 @@ export function paintFor(fill: Fill | undefined, id: string, w: number, h: numbe
     const dims = imageDims(url);
     const tw = (dims.w * 0.75 * t.sx) / 100;
     const th = (dims.h * 0.75 * t.sy) / 100;
+    const algn = t.algn ?? 'tl';
+    const x = t.tx + (algn.endsWith('r') && algn !== 'ctr' ? w - tw : algn === 't' || algn === 'ctr' || algn === 'b' ? (w - tw) / 2 : 0);
+    const y = t.ty + (algn.startsWith('b') ? h - th : algn === 'l' || algn === 'ctr' || algn === 'r' ? (h - th) / 2 : 0);
+    const mx = t.flip?.includes('x') ? 2 : 1;
+    const my = t.flip?.includes('y') ? 2 : 1;
     return {
       defs: (
-        <pattern id={id} patternUnits="userSpaceOnUse" width={tw} height={th} x={t.tx} y={t.ty}>
-          <image href={url} width={tw} height={th} preserveAspectRatio="none" />
+        <pattern id={id} patternUnits="userSpaceOnUse" width={tw * mx} height={th * my} x={x} y={y}>
+          {Array.from({ length: mx * my }, (_x, i) => {
+            const fx = i % mx;
+            const fy = Math.floor(i / mx);
+            return <image key={i} href={url} width={tw} height={th} preserveAspectRatio="none" transform={`translate(${fx * tw * 2} ${fy * th * 2}) scale(${fx ? -1 : 1} ${fy ? -1 : 1})`} />;
+          })}
         </pattern>
       ),
       value: `url(#${id})`,
