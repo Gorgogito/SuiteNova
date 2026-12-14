@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SlidesCtl } from '../ctl';
 import { SlideCanvas } from '../render/SlideCanvas';
 import { clickGroups, initiallyHidden, Show, timeline, triggerGroups, type ShowMessage, type ShowSettings } from './engine';
-import { playEffect, playTransition, setVisible, settleEffect, targetsOf, transitionMs, type ColorOf } from './fx';
+import { playEffect, setVisible, settleEffect, targetsOf, type ColorOf } from './fx';
+import { playTransition, transitionMs } from './transitions';
 
 export interface PresentRequest {
   from: 'start' | 'current';
@@ -174,13 +175,19 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
         settled.current = cur.build > 0 ? cur.build : -1;
         triggered.current.clear();
         busy.current = true;
+        playSound(slide.transition);
         setLayers(oldPos < 0 ? [{ pos: cur.pos, key }] : [{ pos: oldPos, key: key - 1 }, { pos: cur.pos, key }]);
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        // React may take a few frames to mount both layers: wait for them before animating
         const holder = root.current;
-        const nodes = holder?.querySelectorAll<HTMLElement>('.sl-layer');
+        const want = oldPos < 0 ? 1 : 2;
+        let nodes = holder?.querySelectorAll<HTMLElement>('.sl-layer');
+        for (let frame = 0; frame < 30 && (frame < 2 || (nodes?.length ?? 0) < want); frame++) {
+          await new Promise((r) => requestAnimationFrame(r));
+          nodes = holder?.querySelectorAll<HTMLElement>('.sl-layer');
+        }
         if (nodes && nodes.length >= 2) {
           const [o, n] = [nodes[0]!, nodes[nodes.length - 1]!];
-          await playTransition(o, n, slide.transition);
+          await playTransition(o, n, slide.transition, { before: slideAt(oldPos), after: slide });
         }
         setLayers([{ pos: cur.pos, key }]);
         await new Promise((r) => requestAnimationFrame(r));
@@ -210,6 +217,20 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
     const nodes = root.current?.querySelectorAll<HTMLElement>('.sl-layer');
     return nodes ? nodes[nodes.length - 1]! : (root.current as HTMLElement);
   };
+
+  // ---- the sound of a transition: it plays with it and goes on until another starts or one says to stop
+  const sound = useRef<HTMLAudioElement | null>(null);
+  const playSound = (tr: Slide['transition']) => {
+    if (!tr?.sound) return;
+    sound.current?.pause();
+    sound.current = null;
+    if ('stop' in tr.sound) return;
+    const audio = new Audio(ctl.urls.url(tr.sound.src));
+    audio.loop = !!tr.sound.loop;
+    sound.current = audio;
+    void audio.play().catch(() => undefined);
+  };
+  useEffect(() => () => sound.current?.pause(), []);
 
   const playGroup = async (rootEl: HTMLElement, slide: Slide, group: ReturnType<typeof clickGroups>[number]) => {
     if (!group.length) return;

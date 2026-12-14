@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 3 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 4 hechas.
 
 ## 1. Cómo se comparó
 
@@ -115,3 +115,15 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
   barras de tiempo y arrastre, trayectorias dibujadas y editables sobre la diapositiva, «Copiar animación».
 - **Corregido de paso:** duplicar o pegar una diapositiva borraba sus animaciones.
 
+### Fase 4 — transiciones (2026-12-14)
+
+- **Catálogo medido:** PowerPoint puso por COM cada `PpEntryEffect` (147) y los tres modos de Transformación; de ahí sale
+  `slides-core/src/transitions.ts` (56 tipos, 149 variantes).
+- **Comprobado en PowerPoint:** las 146 regeneradas desde el modelo dan el mismo efecto y duración; las 149 creadas
+  desde cero se abren y son distintas entre sí; el sonido se reconoce.
+- **Hallazgo:** PowerPoint no abre un archivo con Galería, Transportador, Noria, Conmutar o Voltear sin `dir`, aunque sea
+  el valor por defecto.
+- **En pantalla:** todas tienen reproducción (`present/transitions.ts`) y Transformación funciona por objetos, palabras y
+  caracteres (`present/morph.ts`).
+- **Corregido de paso:** la presentación podía saltarse la transición si React tardaba más de dos fotogramas en montar
+  las dos diapositivas (así pasaba en Edge sin ventana); «Sonido» no tenía control y se perdía al editar la transición.

@@ -1,7 +1,7 @@
 import { Icon, t } from '@suitenova/core-ui';
-import { PRESETS, attrOfEffect, docText, effectXml, iterateXml, presetInfo, totalDuration, withAttr, withDuration, type AnimEffect, type PresetInfo, type SlideElement } from '@suitenova/slides-core';
-import { useEffect, useState } from 'react';
-import { addEffect, applyEffect, editEffect, effectsOf, moveEffect, moveEffectTo, patchEffect, removeEffect, selectedEffect, setByParagraph, setOption, setTransition, TRANSITIONS } from './animctl';
+import { PRESETS, TRANSITION_KINDS, attrOfEffect, kindOf, makeTransition, optionOf, docText, effectXml, iterateXml, presetInfo, totalDuration, withAttr, withDuration, type AnimEffect, type PresetInfo, type SlideElement } from '@suitenova/slides-core';
+import { useEffect, useRef, useState } from 'react';
+import { addEffect, applyEffect, editEffect, effectsOf, moveEffect, moveEffectTo, patchEffect, removeEffect, selectedEffect, setByParagraph, setOption, setTransition, pickTransitionSound, setTransitionSound } from './animctl';
 import type { SlidesUI } from './commands';
 import { clickGroups, timeline, triggerGroups } from './present/engine';
 import { Gallery, useUi } from './ribbonParts';
@@ -30,30 +30,45 @@ const SECOND = 1000;
 
 // ------------------------------------------------------------------------------------------ transitions
 
+const GROUPS = [
+  { id: 'subtle', label: 'Sutiles' },
+  { id: 'exciting', label: 'Llamativas' },
+  { id: 'dynamic', label: 'Contenido dinámico' },
+] as const;
+
 export function TransitionGallery({ ui }: { ui: SlidesUI }) {
   const c = useUi(ui);
   const cur = c.slide.transition;
+  const kind = kindOf(cur);
+  const none = !cur || cur.type === 'none';
   return (
     <Gallery label={t('Transición')} icon="slideshow" wide>
-      {(close) => (
-        <div className="sl-effects" role="menu" aria-label={t('Transiciones')}>
-          {TRANSITIONS.map((tr) => (
-            <button
-              key={tr.type}
-              type="button"
-              role="menuitemradio"
-              aria-checked={(cur?.type ?? 'none') === tr.type}
-              onClick={() => {
-                setTransition(c, (old) => (tr.type === 'none' ? undefined : { ...(old ?? { type: tr.type }), type: tr.type, dir: tr.dirs && tr.type !== 'fade' ? tr.dirs[0]!.id : tr.type === 'split' ? 'in' : undefined, orient: tr.orient ? 'horz' : undefined, thruBlk: undefined, rawXml: undefined }));
-                close();
-                c.containerFocus?.();
-              }}
-            >
-              <span className="sl-effects__name">{t(tr.label)}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {(close) => {
+        const pick = (run: () => void) => () => {
+          run();
+          close();
+          c.containerFocus?.();
+        };
+        return (
+          <div className="sl-effects sl-effects--anim" role="menu" aria-label={t('Transiciones')}>
+            {GROUPS.map((g) => (
+              <div key={g.id} className="sl-effects__group" role="group" aria-label={t(g.label)}>
+                <div className="sl-swatchtitle">{t(g.label)}</div>
+                {g.id === 'subtle' && (
+                  <button type="button" role="menuitemradio" aria-checked={none} onClick={pick(() => setTransition(c, (old) => (old?.advTm !== undefined || old?.sound ? { type: 'none', advTm: old.advTm, advClick: old.advClick, sound: old.sound } : undefined)))}>
+                    <span className="sl-effects__name">{t('Ninguna')}</span>
+                  </button>
+                )}
+                {TRANSITION_KINDS.filter((k) => k.group === g.id).map((k) => (
+                  <button key={k.id} type="button" role="menuitemradio" aria-checked={kind?.id === k.id} title={t(k.label)} onClick={pick(() => setTransition(c, (old) => makeTransition(k, undefined, old)))}>
+                    <span className="sl-effects__name">{t(k.label)}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        );
+      }}
     </Gallery>
   );
 }
@@ -61,45 +76,27 @@ export function TransitionGallery({ ui }: { ui: SlidesUI }) {
 export function TransitionOptions({ ui }: { ui: SlidesUI }) {
   const c = useUi(ui);
   const cur = c.slide.transition;
-  const def = TRANSITIONS.find((x) => x.type === cur?.type);
-  const has = !!def && (def.dirs || def.orient);
+  const kind = kindOf(cur);
+  const chosen = optionOf(cur);
   return (
     <Gallery label={t('Opciones de efectos')} icon="settings" size="large">
       {(close) => (
         <div className="sl-effects" role="menu" aria-label={t('Opciones de efectos')}>
-          {!has && <div className="sl-swatchtitle">{t('Esta transición no tiene opciones.')}</div>}
-          {def?.dirs?.map((d) => {
-            const on = def.type === 'fade' ? (d.id === 'thruBlk') === !!cur?.thruBlk : cur?.dir === d.id;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={on}
-                onClick={() => {
-                  setTransition(c, (old) => (old ? { ...old, dir: def.type === 'fade' ? undefined : d.id, thruBlk: def.type === 'fade' ? d.id === 'thruBlk' : old.thruBlk, rawXml: undefined } : old));
-                  close();
-                }}
-              >
-                <span className="sl-effects__name">{t(d.label)}</span>
-              </button>
-            );
-          })}
-          {def?.orient &&
-            (['horz', 'vert'] as const).map((o) => (
-              <button
-                key={o}
-                type="button"
-                role="menuitemradio"
-                aria-checked={(cur?.orient ?? 'horz') === o}
-                onClick={() => {
-                  setTransition(c, (old) => (old ? { ...old, orient: o, rawXml: undefined } : old));
-                  close();
-                }}
-              >
-                <span className="sl-effects__name">{o === 'horz' ? t('Horizontal') : t('Vertical')}</span>
-              </button>
-            ))}
+          {!kind?.options && <div className="sl-swatchtitle">{t('Esta transición no tiene opciones.')}</div>}
+          {kind?.options?.map((o) => (
+            <button
+              key={o.label}
+              type="button"
+              role="menuitemradio"
+              aria-checked={chosen === o}
+              onClick={() => {
+                setTransition(c, (old) => makeTransition(kind, o, old));
+                close();
+              }}
+            >
+              <span className="sl-effects__name">{t(o.label)}</span>
+            </button>
+          ))}
         </div>
       )}
     </Gallery>
@@ -109,21 +106,61 @@ export function TransitionOptions({ ui }: { ui: SlidesUI }) {
 export function TransitionTiming({ ui }: { ui: SlidesUI }) {
   const c = useUi(ui);
   const cur = c.slide.transition;
+  const has = !!cur && cur.type !== 'none';
   const dur = cur?.dur ?? ({ slow: 1000, med: 700, fast: 500 }[cur?.spd ?? 'med'] ?? 700);
   const timed = cur?.advTm !== undefined;
-  const set = (patch: Partial<NonNullable<typeof cur>>) => setTransition(c, (old) => ({ ...(old ?? { type: 'fade' }), ...patch, rawXml: undefined }));
+  const file = useRef<HTMLInputElement>(null);
+  const set = (patch: Partial<NonNullable<typeof cur>>) => setTransition(c, (old) => ({ ...(old ?? { type: 'none' }), ...patch, rawXml: undefined }));
+  const sound = cur?.sound;
+  const current = !sound ? '' : 'stop' in sound ? 'stop' : 'file';
   return (
-    <div className="sl-timing">
-      <NumField label={t('Duración')} value={dur / SECOND} disabled={!cur} onCommit={(v) => set({ dur: Math.round(v * SECOND), spd: undefined })} min={0.1} max={60} step={0.25} />
-      <label className="sl-check">
-        <input type="checkbox" checked={cur?.advClick !== false} disabled={!cur && false} onChange={(e) => set({ advClick: e.target.checked })} />
-        {t('Al hacer clic con el mouse')}
-      </label>
-      <label className="sl-check">
-        <input type="checkbox" checked={timed} onChange={(e) => set({ advTm: e.target.checked ? 5000 : undefined })} />
-        {t('Después de')}
-      </label>
-      <NumField label={t('Tiempo')} value={(cur?.advTm ?? 0) / SECOND} disabled={!timed} onCommit={(v) => set({ advTm: Math.round(v * SECOND) })} max={86400} step={1} />
+    <div className="sl-timing-cols">
+      <div className="sl-timing">
+        <label className="sl-numfield">
+          <span>{t('Sonido')}</span>
+          <select
+            value={current}
+            aria-label={t('Sonido')}
+            onChange={(e) => {
+              if (e.target.value === 'pick') file.current?.click();
+              else setTransitionSound(c, e.target.value === 'stop' ? { stop: true } : undefined);
+            }}
+          >
+            <option value="">{t('(sin sonido)')}</option>
+            <option value="stop">{t('Detener el sonido anterior')}</option>
+            {sound && 'src' in sound && <option value="file">{sound.name ?? t('Sonido')}</option>}
+            <option value="pick">{t('Otro sonido…')}</option>
+          </select>
+        </label>
+        <input
+          ref={file}
+          type="file"
+          accept="audio/*"
+          hidden
+          data-testid="transition-sound"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void pickTransitionSound(c, f);
+            e.target.value = '';
+          }}
+        />
+        <NumField label={t('Duración')} value={dur / SECOND} disabled={!has} onCommit={(v) => set({ dur: Math.round(v * SECOND), spd: cur?.spd ?? 'slow' })} min={0.01} max={60} step={0.25} />
+        <label className="sl-check">
+          <input type="checkbox" checked={!!sound && 'src' in sound && !!sound.loop} disabled={!sound || !('src' in sound)} onChange={(e) => sound && 'src' in sound && setTransitionSound(c, { ...sound, loop: e.target.checked })} />
+          {t('Repetir hasta el siguiente sonido')}
+        </label>
+      </div>
+      <div className="sl-timing">
+        <label className="sl-check">
+          <input type="checkbox" checked={cur?.advClick !== false} onChange={(e) => set({ advClick: e.target.checked })} />
+          {t('Al hacer clic con el mouse')}
+        </label>
+        <label className="sl-check">
+          <input type="checkbox" checked={timed} onChange={(e) => set({ advTm: e.target.checked ? 5000 : undefined })} />
+          {t('Después de')}
+        </label>
+        <NumField label={t('Tiempo')} value={(cur?.advTm ?? 0) / SECOND} disabled={!timed} onCommit={(v) => set({ advTm: Math.round(v * SECOND) })} max={86400} step={1} />
+      </div>
     </div>
   );
 }

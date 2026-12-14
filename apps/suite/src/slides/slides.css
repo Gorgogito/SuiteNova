@@ -706,3 +706,6 @@
     outline: 1px solid CanvasText;
   }
 }
+
+/* Morph by words or characters: the object travels without its text */
+.sl-morph-notext, .sl-morph-notext * { color: transparent !important; text-shadow: none !important; caret-color: transparent; }

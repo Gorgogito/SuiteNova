@@ -736,7 +736,15 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
   se pierden si usan un archivo de sonido), animar gráficos por series o SmartArt por nodos, marcadores multimedia, y
   «Reproducir desde aquí» en el panel. Los clics de un desencadenador se hacen en la ventana de la presentación; la
   vista de moderador no los muestra ni los lanza.
-- **Transiciones:** aproximadas a las de PowerPoint.
+- **Transiciones:** están las de PowerPoint con sus opciones (56 tipos, 149 variantes) y sonido; se leen y se guardan igual
+  (comprobado en PowerPoint). La reproducción de Nova es **propia y aproximada**: las planas (desvanecer, empujar,
+  barrido, formas, persianas, reloj…) se parecen; las de tres dimensiones y las que rompen la diapositiva en trozos
+  (cubo, puertas, paño, rizo de página, fractura, panal, brillo, vórtice, origami, avión…) son imitaciones bastante más
+  simples y no se han comparado fotograma a fotograma. **Transformación** empareja objetos por nombre (`!!`), identidad,
+  nombre o texto y anima posición, tamaño y giro; el resto de cambios (color, forma) se funde de uno a otro, no
+  interpola la geometría de una forma a otra, ni los puntos de una forma libre, ni el recorte de una imagen. Por palabra
+  y carácter solo se separan las palabras o letras; el formato puede saltar. La galería es una lista de nombres, sin
+  miniaturas, y los sonidos integrados de PowerPoint (aplauso, campanada…) no se incluyen: hay que elegir un archivo.
 - **Presentación en dos pantallas:** se comprobó con dos ventanas; no se pudo probar con dos monitores.
 - **Idiomas:** la interfaz está traducida al inglés casi por completo; algunos textos nuevos pueden aparecer aún en español.
 

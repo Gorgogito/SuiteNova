@@ -7,6 +7,7 @@ import type { Background, ColorMap, PicEl, Comment, Deck, Effects, Fill, Hyperli
 import { bodyPrXml, clrXml, effectsXml, fillXml, listStyleXml, lnXml, txBodyXml, EMU, type WriteCtx } from './dmlw';
 import { elementXml, spTreeHeader, type PartWriter } from './elementsw';
 import { timingFor } from '../anim';
+import { transitionXml } from '../transitions';
 import { relsPathOf, resolvePath } from './read';
 
 export interface WriteResult {
@@ -279,7 +280,11 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     return `<p:bg><p:bgPr>${fillXml(b.fill, w) || '<a:noFill/>'}<a:effectLst/></p:bgPr></p:bg>`;
   };
   const clrMapXml = (m: ColorMap): string => `<p:clrMap ${(Object.keys(DEFAULT_CLRMAP) as (keyof ColorMap)[]).map((k) => `${k}="${m[k]}"`).join(' ')}/>`;
-  const trXml = (t: Transition | undefined): string => (t ? transitionXml(t) : '');
+  const trXml = (t: Transition | undefined, w: PartWriter): string => {
+    if (!t) return '';
+    const file = t.sound && 'src' in t.sound ? media(t.sound.src) : undefined;
+    return transitionXml(t, file ? w.rel(`${RT}/audio`, `../media/${file.path.split('/').pop()}`) : undefined);
+  };
   const hfXml = (h: { sldNum?: boolean; hdr?: boolean; ftr?: boolean; dt?: boolean } | undefined): string => (h ? `<p:hf${h.sldNum === false ? ' sldNum="0"' : ''}${h.hdr === false ? ' hdr="0"' : ''}${h.ftr === false ? ' ftr="0"' : ''}${h.dt === false ? ' dt="0"' : ''}/>` : '');
   const treeXml = (shapes: SlideElement[], w: PartWriter) => `<p:spTree>${spTreeHeader}${shapes.map((s) => elementXml(s, w)).join('')}</p:spTree>`;
 
@@ -308,7 +313,7 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     const master = deck.masters.find((m) => m.id === l.masterId) ?? deck.masters[0]!;
     rels.add(`${RT}/slideMaster`, relative(path, masterPath.get(master.id)!));
     const ov = l.clrMapOvr && Object.keys(l.clrMapOvr).length ? `<p:clrMapOvr><a:overrideClrMapping ${(Object.keys(DEFAULT_CLRMAP) as (keyof ColorMap)[]).map((k) => `${k}="${(l.clrMapOvr as ColorMap)[k] ?? master.clrMap[k]}"`).join(' ')}/></p:clrMapOvr>` : '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>';
-    const xml = `${XML}<p:sldLayout ${NS}${l.type ? ` type="${l.type}"` : ''}${l.showMasterSp === false ? ' showMasterSp="0"' : ''}${l.userDrawn ? ' userDrawn="1"' : ''}${l.matchingName ? ` matchingName="${esc(l.matchingName)}"` : ''} preserve="1"><p:cSld name="${esc(l.name)}">${bgXml(l.bg, w)}${treeXml(l.shapes, w)}</p:cSld>${ov}${trXml(l.transition)}${hfXml(l.hf)}</p:sldLayout>`;
+    const xml = `${XML}<p:sldLayout ${NS}${l.type ? ` type="${l.type}"` : ''}${l.showMasterSp === false ? ' showMasterSp="0"' : ''}${l.userDrawn ? ' userDrawn="1"' : ''}${l.matchingName ? ` matchingName="${esc(l.matchingName)}"` : ''} preserve="1"><p:cSld name="${esc(l.name)}">${bgXml(l.bg, w)}${treeXml(l.shapes, w)}</p:cSld>${ov}${trXml(l.transition, w)}${hfXml(l.hf)}</p:sldLayout>`;
     addPartRaw(path, xml, 'application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml');
     addPartRaw(relsPathOf(path), rels.xml());
   });
@@ -346,7 +351,7 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     rels.add(`${RT}/slideLayout`, relative(path, layoutPath.get(s.layoutId) ?? layoutPath.get(deck.layouts[0]!.id)!));
     const ov = s.clrMapOvr && Object.keys(s.clrMapOvr).length ? '' : '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>';
     const timing = timingFor(s);
-    const xml = `${XML}<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.showMasterSp === false ? ' showMasterSp="0"' : ''}><p:cSld>${bgXml(s.bg, w)}${treeXml(s.shapes, w)}</p:cSld>${ov}${trXml(s.transition)}${timing}${creationXml}</p:sld>`;
+    const xml = `${XML}<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.showMasterSp === false ? ' showMasterSp="0"' : ''}><p:cSld>${bgXml(s.bg, w)}${treeXml(s.shapes, w)}</p:cSld>${ov}${trXml(s.transition, w)}${timing}${creationXml}</p:sld>`;
     addPartRaw(path, xml, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml');
     if (s.notes && notesMasterPath) {
       const np = `ppt/notesSlides/notesSlide${i + 1}.xml`;
@@ -546,21 +551,6 @@ export function modernCommentsXml(comments: Comment[], sldId: number, creation?:
     })
     .join('');
   return `${XML}<p188:cmLst ${NS_188}>${cm}</p188:cmLst>`;
-}
-
-const P14_TRANSITIONS = new Set(['vortex', 'switch', 'flip', 'ripple', 'honeycomb', 'prism', 'doors', 'window', 'ferris', 'gallery', 'conveyor', 'pan', 'glitter', 'warp', 'flythrough', 'flash', 'shred', 'reveal', 'wheelReverse']);
-
-export function transitionXml(t: Transition): string {
-  if (t.rawXml) return t.rawXml;
-  if (t.type === 'none') return '';
-  const a = `${t.spd ? ` spd="${t.spd}"` : ''}${t.advClick === false ? ' advClick="0"' : ''}${t.advTm !== undefined ? ` advTm="${t.advTm}"` : ''}`;
-  const el = `<p:${t.type}${t.dir ? ` dir="${t.dir}"` : ''}${t.orient ? ` orient="${t.orient}"` : ''}${t.spokes ? ` spokes="${t.spokes}"` : ''}${t.thruBlk ? ' thruBlk="1"' : ''}${t.pattern ? ` pattern="${t.pattern}"` : ''}/>`;
-  if (P14_TRANSITIONS.has(t.type)) {
-    const e14 = el.replace('<p:', '<p14:');
-    return `<mc:AlternateContent><mc:Choice Requires="p14"><p:transition${a}${t.dur ? ` p14:dur="${t.dur}"` : ''}>${e14}</p:transition></mc:Choice><mc:Fallback><p:transition${a}><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>`;
-  }
-  const dur = t.dur ? `<mc:AlternateContent><mc:Choice Requires="p14"><p:transition${a} p14:dur="${t.dur}">${el}</p:transition></mc:Choice><mc:Fallback><p:transition${a}>${el}</p:transition></mc:Fallback></mc:AlternateContent>` : `<p:transition${a}>${el}</p:transition>`;
-  return dur;
 }
 
 export type { Effects, Fill, Ln, Master, Slide };

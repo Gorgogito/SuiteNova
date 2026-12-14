@@ -9,6 +9,7 @@ import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readListStyle, 
 import { readTree, type ElementCtx } from './elements';
 import { readTableStyles, readTheme } from './themexml';
 import { readTiming } from './timing';
+import { TRANSITION_TYPES } from '../transitions';
 import { chartOptions } from './chartio';
 
 export interface ReadResult {
@@ -549,8 +550,6 @@ function readNotes(xml: string, ctx: ElementCtx): TextBody | undefined {
 
 // ---- transitions
 
-const TRANSITION_TYPES = ['fade', 'push', 'wipe', 'split', 'cut', 'random', 'circle', 'dissolve', 'checker', 'blinds', 'comb', 'cover', 'pull', 'randomBar', 'strips', 'wedge', 'wheel', 'zoom', 'diamond', 'newsflash', 'plus', 'vortex', 'switch', 'flip', 'ripple', 'honeycomb', 'prism', 'doors', 'window', 'ferris', 'gallery', 'conveyor', 'pan', 'glitter', 'warp', 'flythrough', 'flash', 'shred', 'reveal', 'wheelReverse'];
-
 function readTransition(xml: string, ctx: ElementCtx): Transition | undefined {
   const alt = sliceElement(xml, 'mc:AlternateContent');
   const withTransition = alt && alt.includes('<p:transition') ? alt : undefined;
@@ -566,7 +565,7 @@ function readTransition(xml: string, ctx: ElementCtx): Transition | undefined {
   let type = 'none';
   let node: XNode | undefined;
   for (const k of kidsOf(root)) {
-    const t = tagOf(k);
+    const t = tagOf(k).replace(/^p\d*:/, '');
     if (TRANSITION_TYPES.includes(t)) {
       type = t;
       node = k;
@@ -591,6 +590,11 @@ function readTransition(xml: string, ctx: ElementCtx): Transition | undefined {
     if (th) tr.thruBlk = th === '1';
     const pat = attrOf(node, 'pattern');
     if (pat) tr.pattern = pat;
+    for (const name of ['isContent', 'isInverted', 'hasBounce', 'invX'] as const) if (attrOf(node, name) === '1') tr[name] = true;
+    const prst = attrOf(node, 'prst');
+    if (prst) tr.prst = prst;
+    const option = attrOf(node, 'option');
+    if (option) tr.option = option as Transition['option'];
   }
   const snd = findKid(findKid(root, 'sndAc'), 'stSnd');
   if (snd) {

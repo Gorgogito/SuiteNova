@@ -339,7 +339,9 @@ await check('Transitions tab: pick, options, timing, apply to all, preview; undo
   await tab('Transiciones');
   await page.getByRole('button', { name: 'Transición', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Ninguna', exact: true }).click();
-  assert.equal(await tr(), undefined);
+  // the automatic advance is not part of the effect: it stays, as in PowerPoint
+  const none = await tr();
+  assert.deepEqual([none.type, none.advTm, none.dir], ['none', 5000, undefined]);
   await shot('transitions');
 });
 

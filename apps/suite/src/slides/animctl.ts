@@ -1,4 +1,4 @@
-import { copyEffect, customPathEffect, newEffect, presetInfo, presetPatch, updateSlide, withDuration, withTiming, type AnimEffect, type PathSegment, type PresetInfo, type Slide, type Transition } from '@suitenova/slides-core';
+import { copyEffect, customPathEffect, newEffect, presetInfo, presetPatch, updateSlide, withDuration, withTiming, type AnimEffect, type PathSegment, type PresetInfo, type Slide, type Transition, newId } from '@suitenova/slides-core';
 import type { SlidesCtl } from './ctl';
 
 /** Operations of the Animations and Transitions tabs on the current slide. Each is one undo step. */
@@ -155,23 +155,21 @@ export function transitionToAll(c: SlidesCtl): void {
   c.apply('Aplicar la transición a todas', (d) => ({ ...d, slides: d.slides.map((s) => ({ ...s, transition: cur ? { ...cur } : undefined })) }));
 }
 
-export const TRANSITIONS: { type: string; label: string; dirs?: { id: string; label: string }[]; orient?: boolean }[] = [
-  { type: 'none', label: 'Ninguna' },
-  { type: 'fade', label: 'Desvanecer', dirs: [{ id: 'smooth', label: 'Suave' }, { id: 'thruBlk', label: 'A través de negro' }] },
-  { type: 'push', label: 'Empujar', dirs: [{ id: 'l', label: 'Desde la derecha' }, { id: 'r', label: 'Desde la izquierda' }, { id: 'd', label: 'Desde arriba' }, { id: 'u', label: 'Desde abajo' }] },
-  { type: 'wipe', label: 'Barrido', dirs: [{ id: 'l', label: 'Desde la derecha' }, { id: 'r', label: 'Desde la izquierda' }, { id: 'd', label: 'Desde arriba' }, { id: 'u', label: 'Desde abajo' }] },
-  { type: 'split', label: 'Dividir', dirs: [{ id: 'in', label: 'Hacia dentro' }, { id: 'out', label: 'Hacia fuera' }], orient: true },
-  { type: 'cover', label: 'Cubrir', dirs: [{ id: 'l', label: 'Desde la derecha' }, { id: 'r', label: 'Desde la izquierda' }, { id: 'd', label: 'Desde arriba' }, { id: 'u', label: 'Desde abajo' }] },
-  { type: 'pull', label: 'Descubrir', dirs: [{ id: 'l', label: 'Hacia la izquierda' }, { id: 'r', label: 'Hacia la derecha' }, { id: 'd', label: 'Hacia abajo' }, { id: 'u', label: 'Hacia arriba' }] },
-  { type: 'dissolve', label: 'Disolver' },
-  { type: 'circle', label: 'Círculo' },
-  { type: 'diamond', label: 'Diamante' },
-  { type: 'wedge', label: 'Cuña' },
-  { type: 'blinds', label: 'Persianas', orient: true },
-  { type: 'checker', label: 'Cuadros' },
-  { type: 'comb', label: 'Peine' },
-  { type: 'zoom', label: 'Zoom' },
-  { type: 'flip', label: 'Voltear' },
-  { type: 'doors', label: 'Puertas' },
-  { type: 'random', label: 'Aleatoria' },
-];
+/** Gives the chosen slides the sound, or none; keeps the rest of their transition. */
+export function setTransitionSound(c: SlidesCtl, sound: Transition['sound']): void {
+  setTransition(c, (old) => ({ ...(old ?? { type: 'none' }), sound, rawXml: undefined }), c.selSlides, 'Cambiar el sonido de la transición');
+}
+
+/** A sound file as the sound of the transition. */
+export async function pickTransitionSound(c: SlidesCtl, file: File): Promise<void> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const src = newId('a');
+  const ids = c.selSlides;
+  // one step to undo: the file and the slides that play it
+  c.apply('Cambiar el sonido de la transición', (d) =>
+    ids.reduce(
+      (acc, id) => updateSlide(acc, id, (s) => ({ ...s, transition: { ...(s.transition ?? { type: 'none' }), sound: { src, name: file.name }, rawXml: undefined } })),
+      { ...d, assets: { ...d.assets, [src]: { id: src, mime: file.type || 'audio/wav', data, name: file.name } } },
+    ),
+  );
+}

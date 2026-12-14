@@ -530,6 +530,16 @@ export interface Transition {
   orient?: 'horz' | 'vert';
   spokes?: number;
   pattern?: string;
+  /** `p14:prism`: the content moves, or the box is seen from outside */
+  isContent?: boolean;
+  isInverted?: boolean;
+  hasBounce?: boolean;
+  /** `p15:prstTrans`: mirrored */
+  invX?: boolean;
+  /** the name of a `p15:prstTrans` */
+  prst?: string;
+  /** what Morph pairs up */
+  option?: 'byObject' | 'byWord' | 'byChar';
   sound?: { src: string; name?: string; loop?: boolean } | { stop: true };
   /** original XML, written back until the transition is edited */
   rawXml?: string;
