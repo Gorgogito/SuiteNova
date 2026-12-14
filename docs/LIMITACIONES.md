@@ -694,14 +694,27 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
 | `.odp` (OpenDocument) | sí, con pérdidas | sí, con pérdidas (Exportar) |
 | `.ppt`, `.pps` (97‑2003) | **solo el texto** de títulos y cuerpos | no |
 | Imágenes PNG/JPEG, ZIP | — | sí (una por diapositiva) |
-| Vídeo | — | WebM, sin sonido |
+| Vídeo | — | MP4 (H.264 y AAC) |
 | PDF | — | por el cuadro de impresión del sistema |
 
 - **`.odp` al abrir:** se leen texto con formato, formas, imágenes, tablas, notas, fondo y diapositivas ocultas; no se conservan los diseños y el patrón, ni las imágenes recortadas, los objetos incrustados que no son gráficos ni las animaciones (los gráficos de OpenDocument sí se leen). Al guardar: degradados como color liso; sin puntas de flecha, recorte de imágenes, volteos, estilos de tabla, gráficos, SmartArt ni multimedia. Los avisos se muestran.
 - **Gráficos (`.pptx`):** se dibujan con el motor compartido (todos los tipos de Calc, también 3D y los de Office 2016) y se guardan con sus valores y el libro incrustado: **PowerPoint real** los abre y deja editar los datos. Al editar un gráfico hecho por otro programa se fusiona el XML original con lo que Nova cambió (estilos, efectos y libro incrustado originales se conservan; PowerPoint y Excel reales abren lo reescrito). Con información emergente al pasar el ratón. Un gráfico pegado desde Calc pierde el vínculo con su rango.
 - **Gráficos en `.odp` y `.odt`:** se guardan como objeto de OpenDocument (columnas, barras, líneas, áreas, circular, anillo, dispersión y radar, con título, leyenda, ejes, cuadrículas, etiquetas, colores, marcadores, color de cada punto y fondos) más una imagen de respaldo, y se vuelven a leer como gráficos editables. Lo que OpenDocument no tiene (3D, cascada, embudo, histograma, cajas, cotizaciones, superficie, combinados, tendencias, barras de error) se guarda solo como imagen. **No se ha comprobado con LibreOffice ni con otro programa real** (no hay uno instalado): solo la ida y la vuelta de Nova y la validez del XML. No se guardan las fuentes ni las rayas de los trazos. Calc no guarda `.ods`.
 - **Portapapeles de gráficos:** Ctrl+C y Ctrl+V entre Calc, Slides y Writer llevan el gráfico con sus datos y su formato (se pega también como tabla en otros programas). En Calc, el gráfico pegado trae sus datos a las celdas desde la celda activa. No se conserva el vínculo con el rango de origen ni las partes originales de un gráfico ajeno; los botones de la cinta dependen del permiso del navegador para el portapapeles.
-- **Vídeo:** una imagen fija por diapositiva; no incluye animaciones, transiciones, narración ni sonido, y no es MP4. Las diapositivas ocultas se omiten. Las imágenes exportadas no dibujan vídeo ni algunos efectos (reflejo).
+- **Vídeo (MP4):** incluye animaciones, transiciones, narración, sonidos y vídeos incrustados, con la misma reproducción
+  que Nova (no la de PowerPoint). Los clics de animación que no se grabaron se hacen solos, con un segundo de pausa; los
+  disparadores (animaciones al hacer clic en un objeto) no se reproducen. No incluye tinta, puntero láser ni cámara. No
+  hay WMV ni se elige la calidad aparte del ancho (854 a 3840 px, 30 fps). Crearlo lleva aproximadamente lo que dura el
+  vídeo, o más con diapositivas complejas; no se ha medido con presentaciones largas y el archivo se arma en memoria.
+  Algunos efectos que no se pueden dibujar fuera de pantalla podrían verse distintos. Las imágenes exportadas no
+  dibujan vídeo ni algunos efectos (reflejo).
+- **Grabar la presentación:** graba micrófono, tiempo por diapositiva y momento de los clics. No graba cámara, ni
+  reproduce después los trazos del lápiz o el láser (la tinta se puede conservar como dibujo). Al volver a una
+  diapositiva ya grabada, se reemplaza lo suyo. Se probó con el micrófono simulado del navegador, no con uno real. Los
+  momentos de los clics se guardan como los de PowerPoint (`p14:showEvtLst`), que los acepta y conserva; no se ha
+  comprobado que su reproducción los siga igual.
+- **Herramientas al presentar:** el borrador quita trazos enteros; el zoom es a un aumento fijo y no se arrastra; no hay
+  subtítulos ni cambio de pantalla del moderador.
 - Con un `.odp` o `.ppt` abierto, **Guardar pide un nombre nuevo y guarda `.pptx`**.
 - **Asociaciones de archivo:** el instalador solo asocia los tipos propios (`.novanotes`, `.novaplan`…). `.pptx`, `.ppsx`, `.potx`, `.odp` y `.ppt` se abren con «Abrir con → SuiteNova» o desde Nova Slides, para no quitarle el doble clic a otros programas.
 
@@ -734,8 +747,8 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
   fotograma a fotograma con PowerPoint (solo el XML, que PowerPoint reconoce, y una muestra en pantalla).
   Faltan: sonidos y «después de la animación» (se conservan mientras no se editen las animaciones de la diapositiva y
   se pierden si usan un archivo de sonido), animar gráficos por series o SmartArt por nodos, marcadores multimedia, y
-  «Reproducir desde aquí» en el panel. Los clics de un desencadenador se hacen en la ventana de la presentación; la
-  vista de moderador no los muestra ni los lanza.
+  «Reproducir desde aquí» en el panel. Los clics de un desencadenador se hacen en la ventana de la presentación o
+  sobre la diapositiva actual de la vista de moderador.
 - **Transiciones:** están las de PowerPoint con sus opciones (56 tipos, 149 variantes) y sonido; se leen y se guardan igual
   (comprobado en PowerPoint). La reproducción de Nova es **propia y aproximada**: las planas (desvanecer, empujar,
   barrido, formas, persianas, reloj…) se parecen; las de tres dimensiones y las que rompen la diapositiva en trozos

@@ -111,8 +111,8 @@ export type ShowMessage =
   | { type: 'hello'; from: 'audience' | 'presenter' }
   | { type: 'deck'; deck: Deck; settings: ShowSettings; startPos: number }
   | { type: 'state'; state: ShowState }
-  | { type: 'cmd'; cmd: 'next' | 'prev' | 'goto' | 'blank' | 'end' | 'first' | 'last'; arg?: number | string }
-  | { type: 'ink'; ink: { pts: number[]; color: string; w: number }[] }
+  | { type: 'cmd'; cmd: 'next' | 'prev' | 'goto' | 'blank' | 'end' | 'first' | 'last' | 'stroke' | 'erase' | 'clearInk' | 'laser' | 'trigger'; arg?: unknown }
+  | { type: 'ink'; ink: { pts: number[]; color: string; w: number; hl?: boolean }[] }
   | { type: 'bye' };
 
 export class Show {

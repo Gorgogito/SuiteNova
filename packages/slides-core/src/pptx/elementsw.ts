@@ -129,7 +129,7 @@ function mediaXml(el: MediaEl, w: PartWriter): string {
       const target = `../media/${m.path.split('/').pop()}`;
       const link = w.rel(`http://schemas.openxmlformats.org/officeDocument/2006/relationships/${el.media}`, target);
       const embed = w.rel('http://schemas.microsoft.com/office/2007/relationships/media', target);
-      nv = `<a:${el.media}File r:link="${link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${embed}"/></p:ext></p:extLst>`;
+      nv = `<a:${el.media}File r:link="${link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${embed}">${el.trimStart || el.trimEnd ? `<p14:trim${el.trimStart ? ` st="${Math.round(el.trimStart)}"` : ''}${el.trimEnd ? ` end="${Math.round(el.trimEnd)}"` : ''}/>` : ''}</p14:media></p:ext></p:extLst>`;
     }
   }
   return `<p:pic><p:nvPicPr>${cNvPr(el, w)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr>${nv}</p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="${poster}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrmXml(el.xfrm)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;

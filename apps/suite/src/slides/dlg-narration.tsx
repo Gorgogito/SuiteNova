@@ -1,12 +1,13 @@
 import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
-import { newId, newMedia, samplesToWav, updateSlide, wavDuration, type MediaEl, type SlideElement } from '@suitenova/slides-core';
+import { newId, newMedia, samplesToWav, updateSlide, wavDuration, type MediaEl } from '@suitenova/slides-core';
 import { useEffect, useRef, useState } from 'react';
 import type { SlidesUI } from './commands';
 import { Modal } from './Dialogs';
+import { NARRATION, withoutNarration } from './narration';
 
 type P = { ui: SlidesUI; onClose: () => void };
-const NAME = 'Narración';
+const NAME = NARRATION;
 
 /** Records the narration of the current slide with the microphone and stores it as an audio that plays by itself. */
 export function NarrationDialog({ ui, onClose }: P) {
@@ -84,14 +85,14 @@ export function NarrationDialog({ ui, onClose }: P) {
     c.apply('Grabar narración', (d) =>
       updateSlide({ ...d, assets: { ...d.assets, [id]: { id, mime: 'audio/wav', data: wav, name: 'narracion.wav' } } }, c.slide.id, (s) => ({
         ...s,
-        shapes: [...s.shapes.filter((e) => !(e.kind === 'media' && e.name === NAME)), el] as SlideElement[],
+        ...withoutNarration(s, el),
         ...(advance ? { transition: { ...(s.transition ?? { type: 'cut' }), advTm: ms + 700 } } : {}),
       })),
     );
     onClose();
   };
   const remove = () => {
-    c.apply('Quitar la narración', (d) => updateSlide(d, c.slide.id, (s) => ({ ...s, shapes: s.shapes.filter((e) => !(e.kind === 'media' && e.name === NAME)) })));
+    c.apply('Quitar la narración', (d) => updateSlide(d, c.slide.id, (s) => ({ ...s, ...withoutNarration(s) })));
     onClose();
   };
   const mmss = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
@@ -130,7 +131,7 @@ export function NarrationDialog({ ui, onClose }: P) {
           <input type="checkbox" checked={advance} onChange={(e) => setAdvance(e.target.checked)} /> {t('Pasar a la siguiente diapositiva al terminar la narración')}
         </label>
         <p role="alert">{error}</p>
-        <p className="sl-note">{t('La narración se guarda como un audio WAV en la diapositiva, con un icono abajo a la derecha, y suena sola al presentar. Para que se pase de diapositiva sola, la presentación se configura con «Usar intervalos». No se graban los trazos del lápiz ni el puntero láser, ni se graba la presentación entera de una vez.')}</p>
+        <p className="sl-note">{t('La narración se guarda como un audio WAV en la diapositiva, con un icono abajo a la derecha, y suena sola al presentar. Para que se pase de diapositiva sola, la presentación se configura con «Usar intervalos». Para grabar la presentación entera con sus tiempos y clics, use «Grabar la presentación».')}</p>
       </div>
     </Modal>
   );

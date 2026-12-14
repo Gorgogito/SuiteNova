@@ -105,6 +105,7 @@ export function SetupShowDialog({ ui, onClose }: P) {
   const [loop, setLoop] = useState(!!s0.loop);
   const [anim, setAnim] = useState(s0.showAnimation !== false);
   const [timings, setTimings] = useState(s0.useTimings !== false);
+  const [voice, setVoice] = useState(s0.showNarration !== false);
   const initRange = s0.range && 'show' in s0.range ? 'custom' : s0.range ? 'range' : 'all';
   const [range, setRange] = useState<'all' | 'range' | 'custom'>(initRange);
   const [from, setFrom] = useState(s0.range && 'from' in s0.range ? s0.range.from : 1);
@@ -116,7 +117,7 @@ export function SetupShowDialog({ ui, onClose }: P) {
   const apply = () => {
     c.apply('Configurar la presentación', (d) => ({
       ...d,
-      show: { ...d.show, mode, loop: mode === 'kiosk' ? true : loop, showAnimation: anim ? undefined : false, useTimings: timings ? undefined : false, range: range === 'range' ? { from, to } : range === 'custom' && custom ? { show: custom } : undefined },
+      show: { ...d.show, mode, loop: mode === 'kiosk' ? true : loop, showAnimation: anim ? undefined : false, useTimings: timings ? undefined : false, showNarration: voice ? undefined : false, range: range === 'range' ? { from, to } : range === 'custom' && custom ? { show: custom } : undefined },
     }));
     onClose();
   };
@@ -154,6 +155,10 @@ export function SetupShowDialog({ ui, onClose }: P) {
           <label className="sl-check">
             <input type="checkbox" checked={timings} onChange={(e) => setTimings(e.target.checked)} />
             {t('Usar los intervalos guardados')}
+          </label>
+          <label className="sl-check">
+            <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} />
+            {t('Reproducir las narraciones')}
           </label>
         </fieldset>
         <fieldset className="sl-fieldset">

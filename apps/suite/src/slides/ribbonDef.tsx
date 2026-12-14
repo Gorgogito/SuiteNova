@@ -281,7 +281,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
       { id: 'start', label: 'Iniciar', icon: 'play', items: [L('slides.show.start', 'PP'), L('slides.show.current', 'PC'), L('slides.show.custom', 'PE')] },
       { id: 'setup', label: 'Configurar', icon: 'settings', items: [L('slides.show.setup', 'CP'), S('slides.slide.hide', 'OC'), L('slides.show.rehearse', 'EN')] },
       { id: 'monitors', label: 'Monitores', icon: 'monitor', items: [L('slides.show.presenter', 'MO')] },
-      { id: 'narr', label: 'Grabación', icon: 'mic', items: [L('slides.show.narration', 'GN')] },
+      { id: 'narr', label: 'Grabación', icon: 'mic', items: [L('slides.show.record', 'GP'), S('slides.show.recordCurrent', 'GD'), S('slides.show.narration', 'GN'), S('slides.rec.clearNarration', 'BN'), S('slides.rec.clearTimings', 'BT'), S('slides.rec.clearAll', 'BA')] },
     ],
   };
 

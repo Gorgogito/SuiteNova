@@ -1,7 +1,7 @@
 import { esc } from '@suitenova/writer-core';
 import { CATALOG, PRESETS, type CatalogEntry, type PresetInfo } from './animcatalog';
 import { behavioursOf, effectDuration, parsePath, pathString, scaleDurations, type Behaviour, type PathSegment } from './animfx';
-import type { AnimEffect, Slide, SlideElement, Timing } from './types';
+import type { AnimEffect, Slide, SlideElement, Timing, MediaEl } from './types';
 
 /*
  * Animations. The model keeps a flat list of effects (what happens to which object, how it starts, how long it takes), each one with
@@ -202,11 +202,40 @@ function effectNode(e: AnimEffect, spid: number, grpId: number): string {
   return `<p:par><p:cTn id="${id}" ${own}><p:stCondLst>${cond(e.delay ?? 0)}</p:stCondLst>${iterate}<p:childTnLst>${body}</p:childTnLst></p:cTn></p:par>`;
 }
 
+const mediaOf = (els: SlideElement[]): MediaEl[] => els.flatMap((e) => (e.kind === 'media' ? [e] : e.kind === 'group' ? mediaOf(e.children) : []));
+
+/** True if the file has to say something about how this sound or video plays. */
+const hasSettings = (m: MediaEl) => !!(m.autoplay || m.loop || m.mute || m.hideWhenStopped || m.fullscreen || m.volume !== undefined);
+
+/** «Starts by itself»: the command that plays it when the slide appears. */
+const playCommand = (m: MediaEl): AnimEffect => ({
+  id: `play-${m.id}`,
+  target: m.id,
+  cls: 'mediacall',
+  preset: 1,
+  subtype: 0,
+  trigger: 'afterPrev',
+  dur: 1,
+  xml: '<p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="§"/></p:tgtEl></p:cBhvr></p:cmd>',
+});
+
+function mediaNodes(media: MediaEl[], ids: Map<string, number>): string {
+  return media
+    .map((m) => {
+      const tag = m.media === 'video' ? 'p:video' : 'p:audio';
+      const own = `vol="${Math.round((m.volume ?? 0.8) * 100000)}"${m.mute ? ' mute="1"' : ''}${m.hideWhenStopped ? ' showWhenStopped="0"' : ''}`;
+      return `<${tag}${m.media === 'video' && m.fullscreen ? ' fullScrn="1"' : ''}><p:cMediaNode ${own}><p:cTn id="${++ctn}"${m.loop ? ' repeatCount="indefinite"' : ''} fill="hold" display="0"><p:stCondLst>${cond('indefinite')}</p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="${ids.get(m.id)}"/></p:tgtEl></p:cMediaNode></${tag}>`;
+    })
+    .join('');
+}
+
 /** The `p:timing` element for a list of effects of one slide. */
 export function timingXml(slide: Slide, effects: AnimEffect[]): string {
   const ids = shapeIdMap(slide);
-  const live = effects.filter((e) => ids.has(e.target));
-  if (!live.length) return '';
+  const media = mediaOf(slide.shapes).filter((m) => ids.has(m.id) && !m.linkUrl);
+  const starts = media.filter((m) => m.autoplay && !effects.some((e) => e.cls === 'mediacall' && e.target === m.id)).map(playCommand);
+  const live = [...starts, ...effects.filter((e) => ids.has(e.target))];
+  if (!live.length && !media.some(hasSettings)) return '';
   const { builds, grpOf } = buildGroups(live, ids);
   // id 1 is the root, 2 the main sequence
   ctn = 2;
@@ -230,6 +259,8 @@ export function timingXml(slide: Slide, effects: AnimEffect[]): string {
   const main = live.filter((e) => !e.triggerShape || !ids.has(e.triggerShape));
   const nav = '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>';
   let seqs = `<p:seq concurrent="1" nextAc="seek"><p:cTn id="${mainId}" dur="indefinite" nodeType="mainSeq">${main.length ? `<p:childTnLst>${sequence(main, false)}</p:childTnLst>` : ''}</p:cTn>${nav}</p:seq>`;
+
+  seqs += mediaNodes(media, ids);
 
   // one interactive sequence per shape that starts animations when it is clicked
   const triggers = [...new Set(live.filter((e) => e.triggerShape && ids.has(e.triggerShape)).map((e) => e.triggerShape!))];
@@ -257,8 +288,12 @@ export function timingXml(slide: Slide, effects: AnimEffect[]): string {
 
 export function timingFor(slide: Slide): string {
   const t: Timing | undefined = slide.timing;
-  if (!t) return '';
-  return t.rawXml ?? timingXml(slide, t.effects);
+  const media = mediaOf(slide.shapes).filter((m) => !m.linkUrl);
+  if (!t) return media.some(hasSettings) ? timingXml(slide, []) : '';
+  if (t.rawXml === undefined) return timingXml(slide, t.effects);
+  // a sound added since the file was read is not in its time tree: that one is written again
+  const ids = shapeIdMap(slide);
+  return media.every((m) => !m.autoplay || t.rawXml!.includes(`spid="${ids.get(m.id)}"`)) ? t.rawXml : timingXml(slide, t.effects);
 }
 
 export { esc };

@@ -1230,7 +1230,7 @@ await check('equations (a box with the formula, edit again) and picture tools (c
   assert.ok(!r.sr && !r.adj && !r.geom, 'reset removes crop, colour and shape');
 });
 
-await check('exports: .odp (and read back), .ppsx, images (PNG, zip), video (WebM)', async () => {
+await check('exports: .odp (and read back), .ppsx, images (PNG, zip), video (MP4)', async () => {
   await ev(() => {
     const c = window.__novaSlides.ctl; c.newDoc(); c.newSlide(); c.goTo(0);
     const s = c.slide; const t = s.shapes.find((e) => e.ph?.type === 'ctrTitle' || e.ph?.type === 'title');
@@ -1277,8 +1277,9 @@ await check('exports: .odp (and read back), .ppsx, images (PNG, zip), video (Web
   await v.getByLabel('Segundos por diapositiva').fill('0.5');
   await v.getByRole('checkbox').uncheck();
   const vid = await save(() => v.getByRole('button', { name: 'Exportar', exact: true }).click());
-  assert.match(vid.name, /\.webm$/);
-  assert.deepEqual([...vid.bytes.slice(0, 4)], [0x1a, 0x45, 0xdf, 0xa3]);
+  assert.match(vid.name, /\.mp4$/);
+  assert.equal(vid.bytes.toString('latin1', 4, 8), 'ftyp');
+  assert.ok(vid.bytes.includes('moov') && vid.bytes.includes('avc1'), 'an index and an H.264 track');
   assert.ok(vid.bytes.length > 1500, `a real video (${vid.bytes.length} bytes)`);
 });
 

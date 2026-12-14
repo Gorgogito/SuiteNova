@@ -1,5 +1,5 @@
 import { behavioursOf, effectDuration } from '../animfx';
-import type { AnimEffect, Timing } from '../types';
+import type { AnimEffect, MediaEl, SlideElement, Timing } from '../types';
 
 /*
  * Reading `p:timing`. Each effect keeps its own behaviour XML as PowerPoint wrote it, so that editing one animation does not turn the
@@ -86,4 +86,40 @@ export function readTiming(raw: string): Timing {
     }
   }
   return { effects, rawXml: raw };
+}
+
+/**
+ * How each sound and video plays, which the file keeps in the time tree: volume, silence, repetition, hiding and full screen in its
+ * media node, and «starts by itself» as a play command that opens the main sequence without waiting for a click.
+ */
+export function readMediaSettings(shapes: SlideElement[], raw: string): void {
+  const media = new Map<string, MediaEl>();
+  const visit = (els: SlideElement[]) => {
+    for (const e of els) {
+      if (e.kind === 'media' && e.srcId !== undefined) media.set(String(e.srcId), e);
+      else if (e.kind === 'group') visit(e.children);
+    }
+  };
+  visit(shapes);
+  if (!media.size) return;
+  const target = (xml: string) => media.get(/<p:spTgt\b[^>]*?\bspid="(\d+)"/.exec(xml)?.[1] ?? '');
+  for (const tag of ['p:audio', 'p:video']) {
+    for (const node of elements(raw, tag)) {
+      const m = target(node.inner);
+      const own = elements(node.inner, 'p:cMediaNode')[0];
+      if (!m || !own) continue;
+      const vol = attr(own.open, 'vol');
+      m.volume = vol === undefined ? 0.5 : Number(vol) / 100000;
+      if (attr(own.open, 'mute') === '1') m.mute = true;
+      if (attr(own.open, 'showWhenStopped') === '0') m.hideWhenStopped = true;
+      if (/repeatCount="indefinite"/.test(own.inner)) m.loop = true;
+      if (attr(node.open, 'fullScrn') === '1') m.fullscreen = true;
+    }
+  }
+  const main = elements(raw, 'p:seq').find((s) => /nodeType="mainSeq"/.test(s.inner));
+  const first = main && effectNodes(main.inner)[0];
+  if (first && attr(first.open, 'presetClass') === 'mediacall' && attr(first.open, 'nodeType') !== 'clickEffect' && /cmd="playFrom/.test(first.inner)) {
+    const m = target(first.inner);
+    if (m) m.autoplay = true;
+  }
 }

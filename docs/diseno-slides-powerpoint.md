@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 4 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 5 hechas.
 
 ## 1. Cómo se comparó
 
@@ -127,3 +127,17 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
   caracteres (`present/morph.ts`).
 - **Corregido de paso:** la presentación podía saltarse la transición si React tardaba más de dos fotogramas en montar
   las dos diapositivas (así pasaba en Edge sin ventana); «Sonido» no tenía control y se perdía al editar la transición.
+
+### Fase 5 — presentar, grabar y exportar (2026-12-14)
+
+- **Vídeo:** MP4 (H.264 + AAC) generado fotograma a fotograma con animaciones, transiciones, narración, sonidos y vídeos
+  incrustados (`export/video.tsx`, `export/timeline.ts`, `export/mp4.ts`, sin dependencias nuevas). PowerPoint 16 lo
+  inserta con su duración, 30 fps y sonido.
+- **Grabar la presentación:** narración, tiempos y clics por diapositiva; pausar, detener, guardar o descartar; borrar
+  narración o tiempos.
+- **Herramientas:** colores de tinta, borrador, conservar la tinta como forma libre, todas las diapositivas, zoom, pausar
+  el avance, última vista. En la vista de moderador: lápiz, borrador, láser, pausar y reiniciar el reloj, hora, todas las
+  diapositivas y disparadores.
+- **Corregido de paso (fallos anteriores):** no se guardaba ninguna opción de audio y vídeo (inicio automático, repetir,
+  volumen, silencio, ocultar, recorte), así que una narración dejaba de sonar sola al reabrir; con tiempos, cada clic
+  pendiente sumaba otra vez el tiempo entero de la diapositiva; «Reproducir las narraciones» no tenía control.

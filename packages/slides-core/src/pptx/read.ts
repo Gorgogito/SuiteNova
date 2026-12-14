@@ -8,7 +8,7 @@ import type { Asset, PicEl, Background, ColorMap, Comment, Deck, Hyperlink, Layo
 import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readListStyle, readTextBody, type DmlCtx } from './dml';
 import { readTree, type ElementCtx } from './elements';
 import { readTableStyles, readTheme } from './themexml';
-import { readTiming } from './timing';
+import { readMediaSettings, readTiming } from './timing';
 import { TRANSITION_TYPES } from '../transitions';
 import { chartOptions } from './chartio';
 
@@ -337,9 +337,12 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     if (tr) slide.transition = tr;
     const creation = /<p14:creationId\b[^>]*\bval="(\d+)"/.exec(sXml);
     if (creation) slide.creationId = creation[1];
+    const clicks = [...sXml.matchAll(/<p14:triggerEvt\b[^>]*?type="onClick"[^>]*?time="(\d+)"/g)].map((m) => Number(m[1]));
+    if (clicks.length) slide.clickTimes = clicks;
     const timingRaw = findKid(root, 'timing') ? sliceElement(sXml, 'p:timing') : undefined;
     const timing = timingRaw ? readTiming(timingRaw) : undefined;
     if (timing) slide.timing = timing;
+    if (timingRaw) readMediaSettings(slide.shapes, timingRaw);
     // notes and comments
     for (const r of sRels.values()) {
       if (r.type === 'notesSlide') {

@@ -109,7 +109,7 @@ function readSp(n: XNode, ctx: ElementCtx): ShapeEl {
   return el;
 }
 
-function mediaRel(ctx: ElementCtx, nvPr: XNode | undefined): { path: string; kind: 'video' | 'audio' } | undefined {
+function mediaRel(ctx: ElementCtx, nvPr: XNode | undefined): { path: string; kind: 'video' | 'audio'; trimStart?: number; trimEnd?: number } | undefined {
   const v = findKid(nvPr, 'videoFile');
   const a = findKid(nvPr, 'audioFile');
   const rid = attrOf((v ?? a) ?? {}, 'link');
@@ -119,13 +119,19 @@ function mediaRel(ctx: ElementCtx, nvPr: XNode | undefined): { path: string; kin
   // the p14:media extension names the embedded part
   const ext = findKid(nvPr, 'extLst');
   let embedded: string | undefined;
+  const cut: { trimStart?: number; trimEnd?: number } = {};
   for (const e of findKids(ext, 'ext')) {
     const m = findKid(e, 'media');
     const emb = m ? attrOf(m, 'embed') : undefined;
     if (emb) embedded = ctx.rels().get(emb)?.target;
+    const trim = findKid(m, 'trim');
+    const st = Number((trim && attrOf(trim, 'st')) || 0);
+    const end = Number((trim && attrOf(trim, 'end')) || 0);
+    if (st) cut.trimStart = st;
+    if (end) cut.trimEnd = end;
   }
   const target = embedded ?? rel.target;
-  return { path: rel.external && !embedded ? target : ctx.resolve(target), kind: v ? 'video' : 'audio' };
+  return { path: rel.external && !embedded ? target : ctx.resolve(target), kind: v ? 'video' : 'audio', ...cut };
 }
 
 const MEDIA_MIME: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', wmv: 'video/x-ms-wmv', avi: 'video/x-msvideo', mpg: 'video/mpeg', mpeg: 'video/mpeg', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', wma: 'audio/x-ms-wma', ogg: 'audio/ogg', mid: 'audio/midi' };
@@ -143,6 +149,8 @@ function readPic(n: XNode, ctx: ElementCtx): PicEl | MediaEl {
     const external = !ctx.bytes(media.path);
     const m: MediaEl = { kind: 'media', ...common, ...(look.xfrm ? { xfrm: look.xfrm } : {}), media: media.kind, src: '', mime: MEDIA_MIME[ext] };
     if (src) m.poster = src;
+    if (media.trimStart) m.trimStart = media.trimStart;
+    if (media.trimEnd) m.trimEnd = media.trimEnd;
     if (external) m.linkUrl = media.path;
     else m.src = ctx.asset(media.path) ?? '';
     return m;

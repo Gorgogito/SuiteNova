@@ -53,6 +53,54 @@ function inlineStyles(from: Element, to: Element): void {
 
 const frame = () => new Promise<void>((ok) => requestAnimationFrame(() => ok()));
 
+/** Waits until the fonts and pictures of what is drawn in `host` are ready. */
+export async function whenDrawn(host: Element): Promise<void> {
+  await frame();
+  await document.fonts?.ready;
+  // pictures decode before the copy is made
+  await Promise.all([...host.querySelectorAll('image, img')].map((n) => {
+    const href = n.getAttribute('href') ?? n.getAttribute('src');
+    if (!href) return undefined;
+    const im = new Image();
+    im.src = href;
+    return im.decode().catch(() => undefined);
+  }));
+  await frame();
+  await frame();
+}
+
+/**
+ * What `node` shows now, as a picture of `w` × `h`. Videos cannot be drawn this way: `videos` gives the picture each one shows at
+ * this moment.
+ */
+export async function domToImage(node: HTMLElement, w: number, h: number, videos?: Map<HTMLVideoElement, string>): Promise<HTMLImageElement> {
+  const clone = node.cloneNode(true) as HTMLElement;
+  inlineStyles(node, clone);
+  clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+  const originals = [...node.querySelectorAll('video')];
+  clone.querySelectorAll('video').forEach((v, i) => {
+    const picture = videos?.get(originals[i]!);
+    if (picture) {
+      const img = document.createElement('img');
+      img.setAttribute('style', v.getAttribute('style') ?? '');
+      img.src = picture;
+      v.replaceWith(img);
+    } else v.remove();
+  });
+  for (const v of clone.querySelectorAll('audio, style')) v.remove();
+  let xhtml = new XMLSerializer().serializeToString(clone);
+  xhtml = await inlineBlobs(xhtml);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><foreignObject width="${w}" height="${h}">${xhtml}</foreignObject></svg>`;
+  const img = new Image();
+  const loaded = new Promise<void>((ok, bad) => {
+    img.onload = () => ok();
+    img.onerror = () => bad(new Error('No se pudo dibujar la diapositiva.'));
+  });
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await loaded;
+  return img;
+}
+
 /** A slide drawn on a canvas `width` pixels wide. */
 export async function slideToCanvas(deck: Deck, slide: Slide, urls: AssetUrls, index: number, width: number, transparent = false): Promise<HTMLCanvasElement> {
   const host = document.createElement('div');
@@ -61,35 +109,10 @@ export async function slideToCanvas(deck: Deck, slide: Slide, urls: AssetUrls, i
   const root = createRoot(host);
   try {
     flushSync(() => root.render(<SlideCanvas deck={deck} slide={slide} urls={urls} slideNumber={index + 1} mode="show" prompts={false} transparent={transparent} />));
-    await frame();
-    await document.fonts?.ready;
-    // pictures decode before the copy is made
-    await Promise.all([...host.querySelectorAll('image, img')].map((n) => {
-      const href = n.getAttribute('href') ?? n.getAttribute('src');
-      if (!href) return undefined;
-      const im = new Image();
-      im.src = href;
-      return im.decode().catch(() => undefined);
-    }));
-    await frame();
-    await frame();
-    const node = host.firstElementChild as HTMLElement;
-    const clone = node.cloneNode(true) as HTMLElement;
-    inlineStyles(node, clone);
-    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-    for (const v of clone.querySelectorAll('video, audio')) v.remove();
-    let xhtml = new XMLSerializer().serializeToString(clone);
-    xhtml = await inlineBlobs(xhtml);
+    await whenDrawn(host);
     const w = deck.size.w;
     const h = deck.size.h;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><foreignObject width="${w}" height="${h}">${xhtml}</foreignObject></svg>`;
-    const img = new Image();
-    const loaded = new Promise<void>((ok, bad) => {
-      img.onload = () => ok();
-      img.onerror = () => bad(new Error('No se pudo dibujar la diapositiva.'));
-    });
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    await loaded;
+    const img = await domToImage(host.firstElementChild as HTMLElement, w, h);
     const cv = document.createElement('canvas');
     cv.width = Math.round(width);
     cv.height = Math.round((width * h) / w);

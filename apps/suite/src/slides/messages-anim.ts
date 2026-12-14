@@ -239,3 +239,47 @@ registerMessages('en', {
   'Acercar con rebote': 'In with bounce',
   'Alejar con rebote': 'Out with bounce',
 });
+
+// Video.
+registerMessages('en', {
+  'Usar los intervalos grabados o ensayados': 'Use recorded or rehearsed timings',
+  'Vídeo MP4 con las animaciones, las transiciones, la narración y los demás sonidos. Las animaciones al hacer clic se reproducen solas. Las diapositivas ocultas se omiten. Crearlo puede tardar varios minutos.': 'MP4 video with animations, transitions, narration and other sounds. On-click animations play by themselves. Hidden slides are skipped. Creating it can take several minutes.',
+  'Preparando el sonido…': 'Preparing sound…',
+  'Creando el vídeo: {p} %': 'Creating the video: {p}%',
+  'Vídeo MP4': 'MP4 video',
+  'Este equipo no puede crear vídeo.': 'This computer cannot create video.',
+  'No se pudo crear el vídeo.': 'The video could not be created.',
+});
+
+// Recording and the tools of a show.
+registerMessages('en', {
+  'Grabar la presentación': 'Record slide show',
+  'Grabar desde la diapositiva actual': 'Record from current slide',
+  'Graba la narración, los tiempos y los clics mientras presenta.': 'Records narration, timings and clicks while you present.',
+  'Borrar la narración de la diapositiva': 'Clear narration on slide',
+  'Borrar los tiempos de la diapositiva': 'Clear timing on slide',
+  'Borrar toda la grabación': 'Clear all recording',
+  'Borrar la narración': 'Clear narration',
+  'Borrar los tiempos': 'Clear timings',
+  'No se pudo usar el micrófono: se graban solo los tiempos.': 'The microphone could not be used: only timings are recorded.',
+  'Se grabarán el micrófono, el tiempo en cada diapositiva y los clics. La narración que ya haya en las diapositivas que grabe se reemplaza.': 'The microphone, the time on each slide and the clicks will be recorded. Existing narration on the slides you record is replaced.',
+  'Empezar a grabar': 'Start recording',
+  'Grabando: {a} en esta diapositiva · {b} en total': 'Recording: {a} on this slide · {b} in total',
+  'Reanudar': 'Resume',
+  'Pausar': 'Pause',
+  'Avance automático en pausa (S)': 'Automatic advance paused (S)',
+  '¿Guardar la grabación de {n} diapositivas?': 'Save the recording of {n} slides?',
+  '¿Conservar las anotaciones de lápiz?': 'Keep your ink annotations?',
+  'Conservar las anotaciones de lápiz': 'Keep ink annotations',
+  'Guardar la grabación': 'Save recording',
+  'Conservar': 'Keep',
+  'Color de la tinta: {c}': 'Ink color: {c}',
+  'oculta': 'hidden',
+  'Última diapositiva vista': 'Last viewed',
+  'Ver todas las diapositivas': 'See all slides',
+  'Borrar toda la tinta': 'Erase all ink',
+  'Reproducir las narraciones': 'Play narrations',
+  'Pausar el reloj': 'Pause timer',
+  'Reanudar el reloj': 'Resume timer',
+  'La narración se guarda como un audio WAV en la diapositiva, con un icono abajo a la derecha, y suena sola al presentar. Para que se pase de diapositiva sola, la presentación se configura con «Usar intervalos». Para grabar la presentación entera con sus tiempos y clics, use «Grabar la presentación».': 'Narration is stored as a WAV sound on the slide, with an icon at the bottom right, and plays by itself when presenting. To move to the next slide by itself, set the show to use timings. To record the whole show with its timings and clicks, use “Record slide show”.',
+});

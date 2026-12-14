@@ -611,6 +611,8 @@ export interface Slide {
   notesExtra?: string[];
   /** timings recorded by rehearsal (ms on screen) */
   rehearsed?: number;
+  /** when each click of its animations was made while recording, ms after the slide appeared */
+  clickTimes?: number[];
   hf?: { sldNum?: boolean; ftr?: boolean; dt?: boolean };
 }
 

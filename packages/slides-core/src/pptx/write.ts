@@ -345,7 +345,7 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     let creation = s.creationId;
     if (!creation || creations.has(creation)) creation = String(Number.parseInt(guidOf(`${s.id}:${i}`).slice(0, 7), 16));
     creations.add(creation);
-    const creationXml = `<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="${creation}"/></p:ext></p:extLst>`;
+    const creationXml = `<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="${creation}"/></p:ext>${clicksXml(s.clickTimes)}</p:extLst>`;
     const path = slidePaths.get(s.id)!;
     const { w, rels } = makePart(path);
     rels.add(`${RT}/slideLayout`, relative(path, layoutPath.get(s.layoutId) ?? layoutPath.get(deck.layouts[0]!.id)!));
@@ -552,6 +552,12 @@ export function modernCommentsXml(comments: Comment[], sldId: number, creation?:
     .join('');
   return `${XML}<p188:cmLst ${NS_188}>${cm}</p188:cmLst>`;
 }
+
+/** When each click was made while recording. PowerPoint does not open the file if an event lacks its `objId`. */
+const clicksXml = (times: number[] | undefined): string =>
+  times?.length
+    ? `<p:ext uri="{E180D4A7-C9FB-4DFB-919C-405C955672EB}"><p14:showEvtLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${times.map((t) => `<p14:triggerEvt type="onClick" time="${Math.round(t)}" objId="0"/>`).join('')}</p14:showEvtLst></p:ext>`
+    : '';
 
 export type { Effects, Fill, Ln, Master, Slide };
 export { bodyPrXml };

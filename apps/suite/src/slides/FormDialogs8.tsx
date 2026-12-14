@@ -1,11 +1,12 @@
 import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
 import JSZip from 'jszip';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { saveBytes } from '../fileio';
 import type { SlidesUI } from './commands';
 import { Modal } from './Dialogs';
 import { canvasBlob, slideToCanvas } from './export/raster';
+import { makeVideo } from './export/video';
 
 type P = { ui: SlidesUI; onClose: () => void; arg?: unknown };
 
@@ -24,7 +25,9 @@ export function ExportMediaDialog({ ui, onClose, arg }: P) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
-  const slides = () => deck.slides.map((s, i) => ({ s, i })).filter(({ s }) => !s.hidden);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const cancel = () => (stop.current?.abort(), onClose());
   const run = async () => {
     setError('');
     try {
@@ -45,42 +48,20 @@ export function ExportMediaDialog({ ui, onClose, arg }: P) {
           await saveBytes(`${baseName(ui)}.zip`, await zip.generateAsync({ type: 'uint8array' }), [{ name: 'Imágenes en un archivo ZIP', extensions: ['zip'] }]);
         }
       } else {
-        const list = slides();
-        const frames: { cv: HTMLCanvasElement; ms: number }[] = [];
-        for (const { s, i } of list) {
-          setBusy(t('Dibujando la diapositiva {n} de {m}…', { n: frames.length + 1, m: list.length }));
-          const cv = await slideToCanvas(deck, s, c.urls, i, width);
-          const ms = useTimes ? (s.rehearsed ?? s.transition?.advTm ?? secs * 1000) : secs * 1000;
-          frames.push({ cv, ms });
-        }
-        if (!frames.length) throw new Error(t('No hay diapositivas visibles.'));
-        const out = document.createElement('canvas');
-        out.width = frames[0]!.cv.width;
-        out.height = frames[0]!.cv.height;
-        const g = out.getContext('2d')!;
-        const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
-        if (!mime) throw new Error(t('Este equipo no puede grabar vídeo.'));
-        const rec = new MediaRecorder(out.captureStream(30), { mimeType: mime, videoBitsPerSecond: 4_000_000 });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-        const done = new Promise<void>((ok) => (rec.onstop = () => ok()));
-        rec.start(250);
-        let n = 0;
-        for (const f of frames) {
-          setBusy(t('Grabando la diapositiva {n} de {m}…', { n: ++n, m: frames.length }));
-          const end = performance.now() + f.ms;
-          while (performance.now() < end) {
-            g.drawImage(f.cv, 0, 0, out.width, out.height);
-            await new Promise((r) => setTimeout(r, 80));
-          }
-        }
-        rec.stop();
-        await done;
-        const data = new Uint8Array(await new Blob(chunks, { type: 'video/webm' }).arrayBuffer());
-        await saveBytes(`${baseName(ui)}.webm`, data, [{ name: 'Vídeo WebM', extensions: ['webm'] }]);
+        const abort = new AbortController();
+        stop.current = abort;
+        const data = await makeVideo(deck, c.urls, {
+          width,
+          seconds: secs,
+          useTimings: useTimes,
+          signal: abort.signal,
+          progress: (done, total, what) => setBusy(what === 'audio' ? t('Preparando el sonido…') : t('Creando el vídeo: {p} %', { p: Math.floor((done / total) * 100) })),
+        });
+        await saveBytes(`${baseName(ui)}.mp4`, data, [{ name: 'Vídeo MP4', extensions: ['mp4'] }]);
       }
       onClose();
     } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
       setError((e as Error).message);
       setBusy('');
     }
@@ -88,10 +69,10 @@ export function ExportMediaDialog({ ui, onClose, arg }: P) {
   return (
     <Modal
       title={video ? t('Exportar como vídeo') : t('Exportar como imágenes')}
-      onClose={busy ? () => undefined : onClose}
+      onClose={busy && !video ? () => undefined : cancel}
       actions={
         <>
-          <Button disabled={!!busy} onClick={onClose}>{t('Cancelar')}</Button>
+          <Button disabled={!!busy && !video} onClick={cancel}>{t('Cancelar')}</Button>
           <Button appearance="primary" disabled={!!busy} onClick={() => void run()}>{t('Exportar')}</Button>
         </>
       }
@@ -100,7 +81,7 @@ export function ExportMediaDialog({ ui, onClose, arg }: P) {
         <label className="sl-field">
           <span>{t('Ancho (px)')}</span>
           <select aria-label={t('Ancho de la imagen')} value={width} onChange={(e) => setWidth(Number(e.target.value))}>
-            {(video ? [854, 1280, 1920] : [1280, 1920, 3840]).map((w) => <option key={w} value={w}>{w}</option>)}
+            {(video ? [854, 1280, 1920, 3840] : [1280, 1920, 3840]).map((w) => <option key={w} value={w}>{w}</option>)}
           </select>
         </label>
         {!video && (
@@ -127,8 +108,8 @@ export function ExportMediaDialog({ ui, onClose, arg }: P) {
               <span>{t('Segundos por diapositiva')}</span>
               <input type="number" min={0.5} step={0.5} aria-label={t('Segundos por diapositiva')} value={secs} onChange={(e) => setSecs(Number(e.target.value))} />
             </label>
-            <label className="sl-check"><input type="checkbox" checked={useTimes} onChange={(e) => setUseTimes(e.target.checked)} /> {t('Usar los tiempos de la presentación cuando existan')}</label>
-            <p className="sl-note">{t('El vídeo es una imagen fija por diapositiva (formato WebM, sin sonido): no incluye animaciones, transiciones ni narración. Las diapositivas ocultas se omiten.')}</p>
+            <label className="sl-check"><input type="checkbox" checked={useTimes} onChange={(e) => setUseTimes(e.target.checked)} /> {t('Usar los intervalos grabados o ensayados')}</label>
+            <p className="sl-note">{t('Vídeo MP4 con las animaciones, las transiciones, la narración y los demás sonidos. Las animaciones al hacer clic se reproducen solas. Las diapositivas ocultas se omiten. Crearlo puede tardar varios minutos.')}</p>
           </>
         )}
         {busy && <p role="status" aria-live="polite">{busy}</p>}

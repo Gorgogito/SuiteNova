@@ -263,6 +263,5 @@ registerMessages('en', {
   'Tiempo grabado': 'Recorded time',
   'Escuchar la grabación': 'Listen to the recording',
   'Pasar a la siguiente diapositiva al terminar la narración': 'Go to the next slide when the narration ends',
-  'La narración se guarda como un audio WAV en la diapositiva, con un icono abajo a la derecha, y suena sola al presentar. Para que se pase de diapositiva sola, la presentación se configura con «Usar intervalos». No se graban los trazos del lápiz ni el puntero láser, ni se graba la presentación entera de una vez.': 'The narration is stored as a WAV audio on the slide, with an icon at the bottom right, and plays by itself when presenting. For the slides to advance by themselves, set up the show with "Use timings". Pen strokes and the laser pointer are not recorded, and the whole show is not recorded in one go.',
   'Conectores': 'Connectors',
 });

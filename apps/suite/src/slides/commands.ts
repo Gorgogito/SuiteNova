@@ -1,4 +1,5 @@
 import type { CommandDef } from '@suitenova/core-ui';
+import { clearRecording } from './present/record';
 import { draftComment } from './comments-ops';
 import { redo as pmRedo, undo as pmUndo } from 'prosemirror-history';
 import type { SlidesCtl } from './ctl';
@@ -89,7 +90,7 @@ export interface SlidesUI {
   save(saveAs: boolean): Promise<void>;
   exportAs(kind: 'pdf' | 'pptx' | 'ppsx' | 'potx' | 'odp' | 'png' | 'video'): Promise<void>;
   print(): void;
-  present(from: 'start' | 'current', opts?: { presenter?: boolean; rehearse?: boolean; preview?: 'transition' | 'animation'; show?: string }): void;
+  present(from: 'start' | 'current', opts?: { presenter?: boolean; rehearse?: boolean; record?: boolean; preview?: 'transition' | 'animation'; show?: string }): void;
   insertPicture(): void;
   /** takes a picture of the screen or a window the person chooses */
   captureScreen(): Promise<void>;
@@ -386,6 +387,11 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.show.current', label: 'Desde la diapositiva actual', icon: 'play', shortcut: 'Shift+F5', run: () => ui.present('current') });
   add({ id: 'slides.show.presenter', label: 'Vista de moderador (dos pantallas)', icon: 'monitor', run: () => ui.present('start', { presenter: true }) });
   add({ id: 'slides.show.rehearse', label: 'Ensayar intervalos', icon: 'timer', run: () => ui.present('start', { rehearse: true }) });
+  add({ id: 'slides.show.record', label: 'Grabar la presentación', icon: 'mic', description: 'Graba la narración, los tiempos y los clics mientras presenta.', run: () => ui.present('start', { record: true }) });
+  add({ id: 'slides.show.recordCurrent', label: 'Grabar desde la diapositiva actual', icon: 'mic', run: () => ui.present('current', { record: true }) });
+  add({ id: 'slides.rec.clearNarration', label: 'Borrar la narración de la diapositiva', icon: 'trash', run: () => ui.ctl.apply('Borrar la narración', (d) => clearRecording(d, ui.ctl.selSlides, 'narration')) });
+  add({ id: 'slides.rec.clearTimings', label: 'Borrar los tiempos de la diapositiva', icon: 'trash', run: () => ui.ctl.apply('Borrar los tiempos', (d) => clearRecording(d, ui.ctl.selSlides, 'timings')) });
+  add({ id: 'slides.rec.clearAll', label: 'Borrar toda la grabación', icon: 'trash', run: () => ui.ctl.apply('Borrar toda la grabación', (d) => { const ids = d.slides.map((s) => s.id); return clearRecording(clearRecording(d, ids, 'narration'), ids, 'timings'); }) });
   add({ id: 'slides.show.setup', label: 'Configurar la presentación…', icon: 'settings', run: () => ui.openDialog('setupShow') });
   add({ id: 'slides.sections', label: 'Secciones…', icon: 'folder', run: () => ui.openDialog('sections') });
   add({ id: 'slides.trans.preview', label: 'Vista previa de la transición', icon: 'play', run: () => ui.present('current', { preview: 'transition' }) });
