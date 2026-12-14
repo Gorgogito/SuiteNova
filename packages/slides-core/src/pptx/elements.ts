@@ -301,8 +301,8 @@ function readSmartArtDrawing(gf: XNode, dgm: XNode, ctx: ElementCtx): GroupEl | 
   for (const sp of findKids(tree, 'sp')) {
     // drawing shapes carry their own text transform; the text box is the shape itself
     const s = readSp(sp, sub);
-    const txx = findKid(sp, 'txXfrm');
-    void txx;
+    const txx = readXfrm(findKid(sp, 'txXfrm'));
+    if (txx && s.kind === 'shape') s.textXfrm = txx;
     children.push(s);
   }
   const g: GroupEl = { kind: 'group', ...commonOf(gf, 'nvGraphicFramePr', 'cNvPr', ctx), xfrm: xf, chOff: { x: 0, y: 0 }, chExt: { w: xf.w, h: xf.h }, children, smartart: true };

@@ -304,6 +304,8 @@ export interface MathBox {
 }
 
 export interface ShapeEl extends Common {
+  /** SmartArt drawings give each shape a text box of its own; `rot` is relative to the shape's. */
+  textXfrm?: Xfrm;
   kind: 'shape';
   geom?: Geometry;
   fill?: Fill;
@@ -678,12 +680,19 @@ export interface Deck {
 
 export interface TableStylePart {
   fill?: Fill;
+  /** Fill or lines taken from the theme (`a:fillRef`, `a:lnRef`). */
+  fillRef?: StyleRef['fill'];
+  lnRef?: Partial<Record<'l' | 'r' | 't' | 'b' | 'insideH' | 'insideV', StyleRef['ln']>>;
   ln?: { l?: Ln; r?: Ln; t?: Ln; b?: Ln; insideH?: Ln; insideV?: Ln };
   rPr?: RunProps;
 }
 export interface TableStyleDef {
+  /** The definition as it came in the file: written back as it was (it may hold things not modelled here). */
+  xml?: string;
   id: string;
   name: string;
+  /** Background of the whole table. */
+  tblBg?: TableStylePart;
   wholeTbl?: TableStylePart;
   band1H?: TableStylePart;
   band2H?: TableStylePart;

@@ -8,6 +8,18 @@ import type { ChartData, ChartLocale, ChartPalette, ChartSeriesData } from './da
 
 const axisBase = (palette: ChartPalette) => ({ axisLine: { lineStyle: { color: palette.grid } }, axisLabel: { color: palette.text }, nameTextStyle: { color: palette.text } });
 
+/** Office leaves zero out of a value axis only when the values are all on one side of it and close together. */
+function farFromZero(values: (number | null)[]): boolean {
+  const v = values.filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  const min = Math.min(...v);
+  const max = Math.max(...v);
+  if (!v.length || (min <= 0 && max >= 0)) return false;
+  const [near, far] = min > 0 ? [min, max] : [-max, -min];
+  return (far - near) / far <= 1 / 6;
+}
+
+const clockwise = <T>(list: T[]): T[] => [...list.slice(0, 1), ...list.slice(1).reverse()];
+
 function valueAxis(a: ChartAxis | undefined, palette: ChartPalette, o: { opposite?: boolean; grid?: boolean; percent?: boolean; scale?: boolean; inverse?: boolean } = {}): Record<string, unknown> {
   const grid = a?.gridlines ?? o.grid ?? true;
   return {
@@ -482,7 +494,7 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
       ...base,
       grid: undefined,
       radar: {
-        indicator: categories.slice(0, Math.max(n, 3)).map((name) => ({ name, max: def.axisY?.max ?? top * 1.1, min: def.axisY?.min ?? 0 })),
+        indicator: clockwise(categories.slice(0, Math.max(n, 3))).map((name) => ({ name, max: def.axisY?.max ?? top * 1.1, min: def.axisY?.min ?? 0 })),
         center: roundCenter(def),
         radius: '62%',
         axisName: { color: palette.text },
@@ -495,7 +507,7 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
           type: 'radar',
           symbol: def.radar?.markers || def.radar?.filled ? 'circle' : 'none',
           symbolSize: 5,
-          data: series.map((s, si) => ({ name: s.name, value: s.values.map((v) => v ?? 0), ...markerOf(def.series[si]?.marker, s.color, { symbol: def.radar?.markers || def.radar?.filled ? 'circle' : 'none', size: 5 }), lineStyle: { width: 2, ...lineOf(def.series[si], s.color) }, ...(def.radar?.filled ? { areaStyle: { color: withAlpha(s.color, def.series[si]?.transparency ?? 70), opacity: 1 } } : {}) })),
+          data: series.map((s, si) => ({ name: s.name, value: clockwise(s.values.map((v) => v ?? 0)), ...markerOf(def.series[si]?.marker, s.color, { symbol: def.radar?.markers || def.radar?.filled ? 'circle' : 'none', size: 5 }), lineStyle: { width: 2, ...lineOf(def.series[si], s.color) }, ...(def.radar?.filled ? { areaStyle: { color: withAlpha(s.color, def.series[si]?.transparency ?? 70), opacity: 1 } } : {}) })),
         },
       ],
     };
@@ -536,8 +548,10 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
       legend: legendOf(def, palette, [...series.map((s) => s.name), ...trends.names]),
       tooltip: { trigger: 'item', confine: true },
       graphic: trendGraphic(trends.labels, palette, def.title ? 40 : 14),
-      xAxis: { ...valueAxis(def.axisX, palette, { scale: true, grid: false }), position: undefined, nameGap: 28 },
-      yAxis: hasSecondary ? [valueAxis(def.axisY, palette, { scale: true }), valueAxis(def.axisY2, palette, { opposite: true, scale: true, grid: false })] : valueAxis(def.axisY, palette, { scale: true }),
+      xAxis: { ...valueAxis(def.axisX, palette, { scale: farFromZero(series.flatMap((s) => s.x)), grid: false }), position: undefined, nameGap: 28 },
+      yAxis: hasSecondary
+        ? [valueAxis(def.axisY, palette, { scale: farFromZero(series.filter((s) => !s.secondary).flatMap((s) => s.values)) }), valueAxis(def.axisY2, palette, { opposite: true, scale: farFromZero(series.filter((s) => s.secondary).flatMap((s) => s.values)), grid: false })]
+        : valueAxis(def.axisY, palette, { scale: farFromZero(series.flatMap((s) => s.values)) }),
       series: [
         ...series.map((s, si) => ({
           type: 'scatter',
@@ -572,6 +586,7 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
   const trends = trendDraw(def, series, locale, { category: true, categoryCount: cats.length });
   const bars = errorSeries(def, series, palette, { horizontal, scatter: false });
   const catAxisFull = { ...catAxis, data: cats };
+  const bottomUp = horizontal && !catAxis.inverse && !def.stacked && !trends.names.length && !series.some((_s, i) => def.series[i]?.errY || def.series[i]?.errX);
   const out: Record<string, unknown> = {
     ...base,
     xAxis: horizontal ? primary : catAxisFull,
@@ -593,7 +608,7 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
         case 'column':
           return { ...common, type: 'bar', ...(def.gapWidth === undefined ? { barMaxWidth: 48 } : {}), ...barSpacing, ...(def.stacked ? { stack: s.secondary ? 'secondary' : 'total' } : {}) };
         case 'area':
-          return { ...common, type: 'line', smooth: !!def.smooth, symbol: 'none', areaStyle: { opacity: 1, color: fmt?.noFill ? 'rgba(0,0,0,0)' : withAlpha(s.color, fmt?.transparency ?? 65) }, lineStyle: fmt?.line && !fmt.line.none ? lineOf(fmt, s.color) : { color: s.color }, ...(def.stacked ? { stack: s.secondary ? 'secondary' : 'total' } : {}) };
+          return { ...common, type: 'line', smooth: !!def.smooth, symbol: 'none', areaStyle: { opacity: 1, color: fmt?.noFill ? 'rgba(0,0,0,0)' : withAlpha(s.color, fmt?.transparency ?? 0) }, lineStyle: fmt?.line && !fmt.line.none ? lineOf(fmt, s.color) : { color: s.color, width: 0 }, ...(def.stacked ? { stack: s.secondary ? 'secondary' : 'total' } : {}) };
         case 'scatter':
           return { ...common, type: 'scatter', ...markerOf(fmt?.marker, s.color, { symbol: 'circle', size: 8 }) };
         default:
@@ -601,5 +616,9 @@ function buildOption(def: ChartSpec, data: ChartData, locale: ChartLocale, palet
       }
     }), ...trends.series, ...bars, ...(table ? [dataTableSeries(def, categories, series, palette)] : [])],
   };
+  if (bottomUp) {
+    (out.series as unknown[]).reverse();
+    out.legend = legendOf(def, palette, series.map((s) => s.name).reverse());
+  }
   return out;
 }

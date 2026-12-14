@@ -77,7 +77,7 @@ export function themeXml(t: Theme, ctx: WriteCtx): string {
   const bgs = t.fmt.bgFills.map((f) => fillXml(f, ctx)).join('');
   const lns = t.fmt.lns.map((l) => lnXml(l, ctx)).join('');
   const efs = t.fmt.effects.map((e) => `<a:effectStyle>${effectsXml(e) || '<a:effectLst/>'}${e.xml3d ?? ''}</a:effectStyle>`).join('');
-  return `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${esc(t.name)}"><a:themeElements><a:clrScheme name="${esc(t.name)}">${slot('dk1', c.dk1)}${slot('lt1', c.lt1)}${slot('dk2', c.dk2)}${slot('lt2', c.lt2)}${slot('accent1', c.accent1)}${slot('accent2', c.accent2)}${slot('accent3', c.accent3)}${slot('accent4', c.accent4)}${slot('accent5', c.accent5)}${slot('accent6', c.accent6)}${slot('hlink', c.hlink)}${slot('folHlink', c.folHlink)}</a:clrScheme><a:fontScheme name="${esc(t.name)}">${face('major')}${face('minor')}</a:fontScheme><a:fmtScheme name="${esc(t.name)}"><a:fillStyleLst>${fills}</a:fillStyleLst><a:lnStyleLst>${lns}</a:lnStyleLst><a:effectStyleLst>${efs}</a:effectStyleLst><a:bgFillStyleLst>${bgs}</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
+  return `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="${esc(t.name)}"><a:themeElements><a:clrScheme name="${esc(t.name)}">${slot('dk1', c.dk1)}${slot('lt1', c.lt1)}${slot('dk2', c.dk2)}${slot('lt2', c.lt2)}${slot('accent1', c.accent1)}${slot('accent2', c.accent2)}${slot('accent3', c.accent3)}${slot('accent4', c.accent4)}${slot('accent5', c.accent5)}${slot('accent6', c.accent6)}${slot('hlink', c.hlink)}${slot('folHlink', c.folHlink)}</a:clrScheme><a:fontScheme name="${esc(t.name)}">${face('major')}${face('minor')}</a:fontScheme><a:fmtScheme name="${esc(t.name)}"><a:fillStyleLst>${fills}</a:fillStyleLst><a:lnStyleLst>${lns}</a:lnStyleLst><a:effectStyleLst>${efs}</a:effectStyleLst><a:bgFillStyleLst>${bgs}</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
 // ------------------------------------------------------------------------------------------------ the writer
@@ -265,7 +265,13 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
   for (const l of deck.layouts) if (!layoutPath.has(l.id)) layoutPath.set(l.id, `ppt/slideLayouts/slideLayout${++layoutCounter}.xml`);
 
   const themeCtx = makePart('ppt/theme/theme1.xml');
-  for (const t of deck.themes) addPartRaw(themePath.get(t.id)!, themeXml(t, themeCtx.w), 'application/vnd.openxmlformats-officedocument.theme+xml');
+  // cada tema es una parte con sus propias relaciones: los fondos de muchos temas de Office son imágenes
+  const addTheme = (path: string, t: Theme) => {
+    const part = makePart(path);
+    addPartRaw(path, themeXml(t, part.w), 'application/vnd.openxmlformats-officedocument.theme+xml');
+    if (part.rels.count) addPartRaw(relsPathOf(path), part.rels.xml());
+  };
+  for (const t of deck.themes) addTheme(themePath.get(t.id)!, t);
 
   const bgXml = (b: Background | undefined, w: PartWriter): string => {
     if (!b) return '';
@@ -314,7 +320,8 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
     notesMasterPath = 'ppt/notesMasters/notesMaster1.xml';
     const { w, rels } = makePart(notesMasterPath);
     const nmTheme = `ppt/theme/theme${deck.themes.length + 1}.xml`;
-    addPartRaw(nmTheme, deck.notesMasterXml?.theme ?? themeXml(deck.themes[0]!, themeCtx.w), 'application/vnd.openxmlformats-officedocument.theme+xml');
+    if (deck.notesMasterXml) addPartRaw(nmTheme, deck.notesMasterXml.theme, 'application/vnd.openxmlformats-officedocument.theme+xml');
+    else addTheme(nmTheme, deck.themes[0]!);
     rels.add(`${RT}/theme`, relative(notesMasterPath, nmTheme));
     const nm = deck.notesMaster;
     const shapes = nm?.shapes?.length
@@ -371,7 +378,7 @@ export async function writePptx(deck: Deck, opts: { slideshow?: boolean; templat
 
   // table styles, presProps, viewProps
   const defStyle = deck.defaultTableStyle ?? TABLE_GUID.accent1!;
-  const styleDefs = (deck.tableStyles ?? []).filter((d) => usedTableStyles.has(d.id)).map((d) => tableStyleXml(d, makePart('ppt/tableStyles.xml').w)).join('');
+  const styleDefs = (deck.tableStyles ?? []).filter((d) => d.xml || usedTableStyles.has(d.id)).map((d) => d.xml ?? tableStyleXml(d, makePart('ppt/tableStyles.xml').w)).join('');
   addPartRaw('ppt/tableStyles.xml', `${XML}<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="${defStyle}">${styleDefs}</a:tblStyleLst>`, 'application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml');
   presRels.add(`${RT}/tableStyles`, 'tableStyles.xml');
   const show = deck.show;

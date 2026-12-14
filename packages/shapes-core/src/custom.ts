@@ -6,8 +6,9 @@ const f = (n: number) => (Math.round(n * 1000) / 1000).toString();
 /** SVG path data of a custom geometry (`a:custGeom`) scaled to a shape of w × h points. */
 export function customPaths(paths: CustPath[], w: number, h: number): PresetPath[] {
   return paths.map((p) => {
-    const sx = p.w ? w / p.w : 1;
-    const sy = p.h ? h / p.h : 1;
+    // a path with no size of its own is written in EMU (SmartArt connectors are)
+    const sx = p.w ? w / p.w : 1 / 12700;
+    const sy = p.h ? h / p.h : 1 / 12700;
     let d = '';
     let cx = 0;
     let cy = 0;

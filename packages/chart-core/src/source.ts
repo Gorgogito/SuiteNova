@@ -1,3 +1,4 @@
+import { formatChartDate } from './format';
 import { CHART_COLORS, type ChartData, type ChartLocale } from './data';
 import { errorAmounts, type ErrorBars } from './fit';
 import type { ChartSpec, SeriesType } from './model';
@@ -47,7 +48,7 @@ export function chartData(def: ChartSpec, src: ChartSource, locale: ChartLocale)
       name: s.name ?? (nameCell || `${locale === 'es' ? 'Serie' : 'Series'} ${i + 1}`),
       values,
       x,
-      labels: cats.labels,
+      labels: def.categoryFormat ? cats.values.map((v, k) => (typeof v === 'number' ? formatChartDate(v, def.categoryFormat!, locale) : undefined) ?? cats.labels[k] ?? '') : cats.labels,
       type,
       secondary: !!s.secondary,
       color: s.color ?? CHART_COLORS[i % CHART_COLORS.length]!,

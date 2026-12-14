@@ -120,6 +120,7 @@ export function paintFor(fill: Fill | undefined, id: string, w: number, h: numbe
   const ih = (h * 1) / Math.max(0.01, vis(sr.t) - sr.b / 100000);
   const ix = -(sr.l / 100000) * iw;
   const iy = -(sr.t / 100000) * ih;
+  const duo = fill.duotone?.map((c) => resolveClr(c, cc)).map((c) => rgbOf(c).match(/\d+/g)!.map((v) => Number(v) / 255));
   return {
     defs: null,
     value: 'none',
@@ -129,7 +130,17 @@ export function paintFor(fill: Fill | undefined, id: string, w: number, h: numbe
         <clipPath id={`${id}c`}>
           <path d={d} />
         </clipPath>
-        <image href={url} x={ix} y={iy} width={iw} height={ih} preserveAspectRatio="none" clipPath={`url(#${id}c)`} opacity={opacity} />
+        {duo && (
+          <filter id={`${id}d`} colorInterpolationFilters="sRGB">
+            <feColorMatrix type="saturate" values="0" />
+            <feComponentTransfer>
+              <feFuncR type="table" tableValues={`${duo[0]![0]} ${duo[1]![0]}`} />
+              <feFuncG type="table" tableValues={`${duo[0]![1]} ${duo[1]![1]}`} />
+              <feFuncB type="table" tableValues={`${duo[0]![2]} ${duo[1]![2]}`} />
+            </feComponentTransfer>
+          </filter>
+        )}
+        <image href={url} x={ix} y={iy} width={iw} height={ih} preserveAspectRatio="none" clipPath={`url(#${id}c)`} opacity={opacity} filter={duo ? `url(#${id}d)` : undefined} />
       </g>
     ),
   };

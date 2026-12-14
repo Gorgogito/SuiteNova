@@ -278,7 +278,8 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     const master = getText(nPath);
     const rels = [...relsOf(getText(relsPathOf(nPath))).values()];
     const th = rels.length === 1 && rels[0]!.type === 'theme' ? getText(resolvePath(nPath, rels[0]!.target)) : null;
-    if (master && th) deck.notesMasterXml = { master, theme: th };
+    // sin imágenes: sus relaciones no se copian
+    if (master && th && !/\br:(embed|link|id)=/.test(th + master)) deck.notesMasterXml = { master, theme: th };
   }
 
   // table styles

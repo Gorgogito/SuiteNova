@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fase 1 hecha.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 y 2 hechas.
 
 ## 1. Cómo se comparó
 
@@ -83,3 +83,19 @@ permiso antes del commit. `LIMITACIONES.md` dice aún que nada se ha abierto en 
   Pruebas: `pptx/preserve.test.ts`, colores en `chart-core/src/dml.test.ts`, posición en `e2e-slides-chart.mjs`.
 - **Queda para la fase 2:** bisel y giro 3D en pantalla, texto de los gráficos como PowerPoint, detalles de patrón y
   diseños que no se conservan (efectos vacíos, `buFontTx`).
+
+### Fase 2 — fidelidad con más muestras (2026-12-14)
+
+Banco de 16 presentaciones hechas en PowerPoint por COM. De cada una: ida y vuelta por Nova, volcado de ambas en
+PowerPoint y captura de cada diapositiva en Nova junto a la exportación de PowerPoint.
+
+- **Grave, estaba en la 0.0.20:** los temas con fondo de imagen (Ion, Integral, Ion Boardroom, Organic) se guardaban como
+  archivos que PowerPoint daba por dañados (el tema salía sin su relación ni el espacio de nombres `r:`).
+- **Al guardar:** los estilos de tabla del archivo vuelven enteros (se perdían el fondo y la sombra de los temáticos).
+- **En pantalla:** formas sombreadas en gris; conectores de SmartArt fuera de sitio (rutas en EMU); textos de SmartArt
+  mal colocados (`txXfrm`); fondos sin duotono; tablas temáticas vacías o sin encabezado; puntas de flecha en formas
+  cerradas.
+- **Gráficos** (también en Calc y Writer): barras horizontales invertidas, fechas como números, áreas translúcidas,
+  ejes de dispersión sin cero, radar al revés, sin título automático y paredes 3D oscuras.
+- **3D:** giro de las cámaras (`slides-core/three.ts`, ángulos medidos en PowerPoint) y bisel básico.
+- **Pendiente:** ver `docs/LIMITACIONES.md`.

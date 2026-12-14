@@ -390,3 +390,32 @@ describe('colores del documento al leer un gráfico', () => {
     expect(rewriteChartFromGrid(original, read.spec, read.grid, opts)).toBe(original);
   });
 });
+
+describe('como lo escribe PowerPoint', () => {
+  const data = [[null, 'Ventas'], [37377, 3], [37408, 5]];
+  const xml = (type: 'bar' | 'column') => chartXml({ type, legend: true, series: [{ nameRef: 'Hoja1!$B$1', categories: 'Hoja1!$A$2:$A$3', values: 'Hoja1!$B$2:$B$3' }] }, gridSource(data));
+  const read = (text: string) => {
+    const out = parseChart(dmlParser.parse(text));
+    if ('skip' in out) throw new Error(out.skip);
+    return out.def;
+  };
+
+  it('barras horizontales: minMax es «la primera abajo», y la ida y vuelta no la cambia', () => {
+    const own = xml('bar');
+    expect(read(own).axisX?.reverse).toBeUndefined();
+    const office = own.replace('<c:orientation val="maxMin"/>', '<c:orientation val="minMax"/>');
+    expect(read(office).axisX?.reverse).toBe(true);
+  });
+
+  it('una sola serie sin título propio lleva el nombre de la serie', () => {
+    const own = xml('column');
+    expect(read(own).title).toBeUndefined();
+    expect(read(own.replace('<c:autoTitleDeleted val="1"/>', '<c:autoTitleDeleted val="0"/>')).title).toBe('Ventas');
+  });
+
+  it('las categorías con formato de fecha se muestran como fechas', () => {
+    const def = read(xml('column').replace(/(<c:cat><c:numRef>.*?<c:formatCode>)General/, '$1m/d/yyyy'));
+    expect(def.categoryFormat).toBe('m/d/yyyy');
+    expect(chartData(def as never, gridSource(data), 'es').categories).toEqual(['1/05/2002', '1/06/2002']);
+  });
+});

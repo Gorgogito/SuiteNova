@@ -4,6 +4,7 @@ import { newDeck } from '../defaults';
 import { newShape } from '../factory';
 import { makeDoc } from '../text';
 import { readPptx } from './read';
+import { readTableStyles } from './themexml';
 import { writePptx } from './write';
 
 /* Lo que Nova no dibuja ni edita y aun así tiene que volver al archivo. */
@@ -51,5 +52,33 @@ describe('pptx: conservar lo que no se edita', () => {
     deck.slides.push({ ...deck.slides[0]!, id: 'copia' });
     const back = (await readPptx((await writePptx(deck)).data)).deck;
     expect(back.slides[0]!.creationId).not.toBe(back.slides[1]!.creationId);
+  });
+
+  it('el fondo con imagen de un tema lleva su relación (sin ella PowerPoint da el archivo por dañado)', async () => {
+    const deck = newDeck();
+    deck.assets['bg'] = { id: 'bg', mime: 'image/png', data: new Uint8Array([137, 80, 78, 71]) };
+    deck.themes[0]!.fmt.bgFills[2] = { t: 'blip', src: 'bg', stretch: true };
+    const zip = await JSZip.loadAsync((await writePptx(deck)).data);
+    const theme = await zip.file('ppt/theme/theme1.xml')!.async('string');
+    const rid = /r:embed="([^"]+)"/.exec(theme)![1]!;
+    const rels = await zip.file('ppt/theme/_rels/theme1.xml.rels')!.async('string');
+    expect(rels).toContain(`Id="${rid}"`);
+    expect(theme).toContain('xmlns:r=');
+  });
+
+  it('un estilo de tabla del archivo vuelve entero, con lo que Nova no modela', async () => {
+    const deck = newDeck();
+    const xml = '<a:tblStyle styleId="{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}" styleName="Tem\u00e1tico"><a:tblBg><a:effectRef idx="3"><a:schemeClr val="accent1"/></a:effectRef></a:tblBg></a:tblStyle>';
+    deck.tableStyles = [{ id: '{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}', name: 'Tem\u00e1tico', xml }];
+    const back = (await readPptx((await writePptx(deck)).data)).deck;
+    expect(back.tableStyles![0]!.xml).toBe(xml);
+  });
+
+  it('un estilo de tabla que toma relleno y líneas del tema se lee así', () => {
+    const xml = '<a:tblStyleLst xmlns:a="x" def="{A}"><a:tblStyle styleId="{A}" styleName="t"><a:tblBg><a:fillRef idx="3"><a:schemeClr val="accent1"/></a:fillRef></a:tblBg><a:wholeTbl><a:tcStyle><a:tcBdr><a:top><a:lnRef idx="1"><a:schemeClr val="accent2"/></a:lnRef></a:top></a:tcBdr><a:fillRef idx="2"><a:schemeClr val="accent1"/></a:fillRef></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>';
+    const [style] = readTableStyles(xml).styles;
+    expect(style!.tblBg?.fillRef).toEqual({ idx: 3, c: { scheme: 'accent1' } });
+    expect(style!.wholeTbl?.fillRef?.idx).toBe(2);
+    expect(style!.wholeTbl?.lnRef?.t).toEqual({ idx: 1, c: { scheme: 'accent2' } });
   });
 });

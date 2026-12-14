@@ -55,6 +55,8 @@ function readFillStyle(n: XNode, ctx: DmlCtx): Fill {
 
 // ------------------------------------------------------------------------------------------------ table styles
 
+const themeRef = (n: XNode | undefined) => (n ? { idx: Number(attrOf(n, 'idx') ?? 0), c: readClr(n) } : undefined);
+
 function part(n: XNode | undefined, ctx: DmlCtx): TableStylePart | undefined {
   if (!n) return undefined;
   const out: TableStylePart = {};
@@ -64,6 +66,8 @@ function part(n: XNode | undefined, ctx: DmlCtx): TableStylePart | undefined {
   if (tcPr) {
     const f = readFill(findKid(tcPr, 'fill'), ctx);
     if (f) out.fill = f;
+    const fr = themeRef(findKid(tcPr, 'fillRef'));
+    if (fr) out.fillRef = fr;
     const b = findKid(tcPr, 'tcBdr');
     if (b) {
       const ln = (k: string) => {
@@ -71,6 +75,11 @@ function part(n: XNode | undefined, ctx: DmlCtx): TableStylePart | undefined {
         return e ? readLn(findKid(e, 'ln'), ctx) : undefined;
       };
       out.ln = { l: ln('left'), r: ln('right'), t: ln('top'), b: ln('bottom'), insideH: ln('insideH'), insideV: ln('insideV') };
+      for (const [k, tag] of [['l', 'left'], ['r', 'right'], ['t', 'top'], ['b', 'bottom'], ['insideH', 'insideH'], ['insideV', 'insideV']] as const) {
+        const e = findKid(b, tag);
+        const lr = e ? themeRef(findKid(e, 'lnRef')) : undefined;
+        if (lr) (out.lnRef ??= {})[k] = lr;
+      }
     }
   }
   if (tcTx) {
@@ -89,12 +98,17 @@ function part(n: XNode | undefined, ctx: DmlCtx): TableStylePart | undefined {
 export function readTableStyles(xml: string, ctx: DmlCtx = noCtx): { styles: TableStyleDef[]; def?: string } {
   const root = rootOf(parseXml(xml), 'tblStyleLst');
   const styles: TableStyleDef[] = [];
+  const raw = new Map([...xml.matchAll(/<a:tblStyle\s[^>]*?\bstyleId="([^"]+)"[^>]*?(?:\/>|>[\s\S]*?<\/a:tblStyle>)/g)].map((m) => [m[1]!, m[0]]));
   for (const s of findKids(root, 'tblStyle')) {
     const d: TableStyleDef = { id: attrOf(s, 'styleId') ?? '', name: attrOf(s, 'styleName') ?? '' };
     for (const k of ['wholeTbl', 'band1H', 'band2H', 'band1V', 'band2V', 'firstRow', 'lastRow', 'firstCol', 'lastCol', 'neCell', 'nwCell', 'seCell', 'swCell'] as const) {
       const p = part(findKid(s, k), ctx);
       if (p) d[k] = p;
     }
+    const bg = findKid(s, 'tblBg');
+    if (bg) d.tblBg = { fill: readFill(findKid(bg, 'fill'), ctx), fillRef: themeRef(findKid(bg, 'fillRef')) };
+    const own = raw.get(d.id);
+    if (own && !/\br:(embed|link|id)=/.test(own)) d.xml = own;
     styles.push(d);
   }
   return { styles, def: attrOf(root ?? {}, 'def') };

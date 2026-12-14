@@ -678,10 +678,12 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
 - Un error real corregido por el camino: el lector de `.pptx` buscaba mal los rellenos y bordes de los estilos de tabla (`a:tcPr` en lugar de `a:tcStyle`), así que las tablas de PowerPoint salían sin color.
 
 ### Sin verificar
-- **PowerPoint 16 (2026-12-14):** una presentación de 6 diapositivas hecha en PowerPoint, pasada por Nova, se abre en PowerPoint sin diferencias en objetos, posiciones, animaciones, transiciones, notas ni imagen (ver `docs/diseno-slides-powerpoint.md`). Es una sola muestra: el resto de funciones, **LibreOffice** y `.odp` siguen sin comprobar.
+- **PowerPoint 16 (2026-12-14):** 16 presentaciones hechas en PowerPoint (8 temas con sus diseños, 32 tipos de gráfico, 29 SmartArt, tablas, 137 formas, texto, 3D), pasadas por Nova, se abren en PowerPoint con los mismos objetos, posiciones, texto, fuentes y efectos que comprueba el volcado. **LibreOffice** y `.odp` siguen sin comprobar.
 - **Se conservan sin editarlos ni dibujarlos:** formato 3D (bisel, cámara, luz), patrón de notas, encabezado, fecha, pie y número de las páginas de notas, identificadores de objetos y diapositivas, y fuentes del tema por idioma. Al guardar siguen perdiéndose algunos ajustes menores (identificadores de filas y columnas de tabla, estilos de tabla sin usar, miniatura del archivo) y los comentarios antiguos pasan al formato actual de PowerPoint.
-- **3D:** en pantalla las formas e imágenes con bisel o giro 3D se ven planas.
-- **Gráficos de PowerPoint en pantalla:** las etiquetas y el tamaño del texto no son los de PowerPoint (puede saltarse categorías). Los colores de tema que no sean el acento automático de la serie no cambian al cambiar el tema en Nova.
+- **3D en pantalla:** se dibujan el giro de la cámara y un bisel simple (igual para los 12 tipos). No se dibujan luces, material, extrusión ni contorno, así que los tonos de una forma girada son planos.
+- **Gráficos de PowerPoint en pantalla:** no se dibujan los de burbujas, rectángulos (treemap) ni proyección solar (se conservan). El texto es algo mayor que en PowerPoint y puede saltarse categorías; los ejes pueden usar otro paso. Los colores de tema que no sean el acento automático de la serie no cambian al cambiar el tema en Nova.
+- **Fuentes de Office descargables** (Tw Cen MT, Gill Sans MT y otras que Office baja a su propia caché): Nova no las ve y usa otra, así que los saltos de línea pueden cambiar.
+- **Otros detalles que no coinciden:** la sombra interior de algunos estilos de WordArt no se dibuja (ese texto se ve muy tenue) y el texto de la pirámide de SmartArt sale en blanco (en PowerPoint, negro).
 - El cuadro de impresión de WebView2, la presentación en dos pantallas físicas y los diálogos nativos de Tauri no se pueden probar sin un equipo con esos elementos; la vista de moderador se probó con dos ventanas de Edge.
 - **`.ppt`:** la prueba usa un archivo que se construyó a mano con la estructura de registros; no hay ningún `.ppt` real para contrastar.
 

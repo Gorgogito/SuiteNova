@@ -3,6 +3,7 @@ export * from './color';
 export * from './text';
 export * from './defaults';
 export * from './resolve';
+export * from './three';
 export * from '@suitenova/shapes-core';
 export { readPptx, type ReadResult } from './pptx/read';
 export { writePptx, transitionXml, type WriteResult } from './pptx/write';

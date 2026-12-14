@@ -180,6 +180,8 @@ export interface ChartSeries {
 
 export interface ChartSpec {
   type: ChartType;
+  /** Number format of the categories when they are numbers (dates, mostly). */
+  categoryFormat?: string;
   title?: string;
   legend: boolean;
   /** Where the legend goes; the bottom when empty. */

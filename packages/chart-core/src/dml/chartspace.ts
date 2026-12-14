@@ -322,9 +322,9 @@ function strCache(values: ChartCell[]): string {
   return `<c:strCache><c:ptCount val="${values.length}"/>${pts}</c:strCache>`;
 }
 
-function numCache(values: ChartCell[]): string {
+function numCache(values: ChartCell[], format?: string): string {
   const pts = values.map((v, i) => (typeof v === 'number' ? `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>` : '')).join('');
-  return `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
+  return `<c:numCache><c:formatCode>${escapeXml(format ?? 'General')}</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
 }
 
 type GroupKind = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter' | 'radar' | 'stock' | 'surface';
@@ -347,7 +347,7 @@ function serXml(item: { s: ChartSeries; index: number }, g: Group, def: ChartSpe
   const catVals = s.categories ? src.range(s.categories).values : [];
   const numericCats = catVals.length > 0 && catVals.every((v) => typeof v === 'number');
   const cat = s.categories
-    ? `<c:cat>${numericCats ? `<c:numRef><c:f>${escapeXml(s.categories)}</c:f>${numCache(catVals)}</c:numRef>` : `<c:strRef><c:f>${escapeXml(s.categories)}</c:f>${strCache(catVals)}</c:strRef>`}</c:cat>`
+    ? `<c:cat>${numericCats ? `<c:numRef><c:f>${escapeXml(s.categories)}</c:f>${numCache(catVals, def.categoryFormat)}</c:numRef>` : `<c:strRef><c:f>${escapeXml(s.categories)}</c:f>${strCache(catVals)}</c:strRef>`}</c:cat>`
     : '';
   const val = `<c:val><c:numRef><c:f>${escapeXml(s.values)}</c:f>${numCache(vals)}</c:numRef></c:val>`;
   const head = `<c:idx val="${index}"/><c:order val="${index}"/>${tx}`;
@@ -759,6 +759,15 @@ export function parseChart(doc: XNode, theme: string[] = DEFAULT_CHART_THEME, au
   const def: Omit<ChartSpec, 'id' | 'x' | 'y' | 'width' | 'height'> = { type, legend: chart.legend !== undefined, series };
   const t = richText(chart.title);
   if (t) def.title = t;
+  else if ((chart.title !== undefined || chart.autoTitleDeleted !== undefined) && attr(chart.autoTitleDeleted, 'val') !== '1' && series.length === 1) {
+    // PowerPoint and Excel title a chart of one series with its name
+    const name = asArray(asArray(groups[0]!.node.ser)[0]?.tx?.strRef?.strCache?.pt)[0]?.v;
+    const text = typeof name === 'object' ? name?.['#text'] : name;
+    if (text !== undefined && text !== '') def.title = String(text);
+  }
+  const catCode = asArray(groups[0]!.node.ser)[0]?.cat?.numRef?.numCache?.formatCode;
+  const code = typeof catCode === 'object' ? catCode?.['#text'] : catCode;
+  if (code && code !== 'General') def.categoryFormat = String(code);
   const fonts: ChartFonts = {};
   const fChart = readFont(doc.chartSpace?.txPr, theme);
   if (fChart) fonts.chart = fChart;
@@ -852,6 +861,13 @@ export function parseChart(doc: XNode, theme: string[] = DEFAULT_CHART_THEME, au
   const yAx = axes.get(firstIds[1] ?? '');
   const ax = readAxis(first.kind === 'scatter' ? xAx?.node : xAx?.node);
   if (ax) def.axisX = ax;
+  if (type === 'bar') {
+    const axis: ChartAxis = { ...(def.axisX ?? {}) };
+    if (axis.reverse) delete axis.reverse;
+    else axis.reverse = true;
+    if (Object.keys(axis).length) def.axisX = axis;
+    else delete def.axisX;
+  }
   const ay = readAxis(yAx?.node);
   if (ay) def.axisY = ay;
   const sec = groups.find((g) => isSecondary(g));

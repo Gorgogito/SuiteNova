@@ -1,4 +1,7 @@
 import {
+  bevelOf,
+  cameraOf,
+  cameraTransform,
   chainFor,
   colorContext,
   docNode,
@@ -226,6 +229,9 @@ function ShapeView({ el, ctx }: { el: ShapeEl; ctx: CanvasCtx }) {
   void fontRef;
   const st = wrapStyle(x);
   if (fx.reflection) (st as Record<string, unknown>).WebkitBoxReflect = fx.reflection;
+  const xml3d = el.xml3d ?? look.effects.xml3d;
+  turn3d(st, xml3d, w, h);
+  const bevel = bevelOf(xml3d);
   const lightenStroke = false;
   void lightenStroke;
   const empty = !el.text || isEmptyDoc(el.text.doc);
@@ -241,8 +247,10 @@ function ShapeView({ el, ctx }: { el: ShapeEl; ctx: CanvasCtx }) {
             {Children.toArray(fillPaint.defs)}
             {Children.toArray(stroke.defs)}
             {Children.toArray(fx.defs)}
+            {bevel ? <Bevel id={`${id}b`} width={Math.min(bevel, w / 4, h / 4)} /> : null}
           </defs>
           <g filter={fx.filter}>
+           <g filter={bevel ? `url(#${id}b)` : undefined}>
             {g.paths.map((p, i) => {
               const filled = p.fill !== 'none' && !isLine;
               const shade = p.fill === 'darken' ? 'rgba(0,0,0,.4)' : p.fill === 'darkenLess' ? 'rgba(0,0,0,.2)' : p.fill === 'lighten' ? 'rgba(255,255,255,.4)' : p.fill === 'lightenLess' ? 'rgba(255,255,255,.2)' : undefined;
@@ -250,21 +258,60 @@ function ShapeView({ el, ctx }: { el: ShapeEl; ctx: CanvasCtx }) {
                 <g key={i}>
                   {filled && fillPaint.layer && i === 0 ? fillPaint.layer(p.d) : null}
                   {filled && !(fillPaint.layer && i === 0) && (
-                    <path d={p.d} fill={shade ? 'none' : fillPaint.value} fillOpacity={fillPaint.opacity} stroke="none" />
+                    <path d={p.d} fill={fillPaint.value} fillOpacity={fillPaint.opacity} stroke="none" />
                   )}
-                  {filled && shade && <path d={p.d} fill={shade} stroke="none" />}
-                  {p.stroke && !stroke.none && <path d={p.d} fill="none" {...(stroke.attrs as Record<string, string | number>)} />}
+                  {filled && shade && (fillPaint.value !== 'none' || fillPaint.layer) && <path d={p.d} fill={shade} stroke="none" />}
+                  {p.stroke && !stroke.none && <path d={p.d} fill="none" {...(stroke.attrs as Record<string, string | number>)} {...(/z\s*$/i.test(p.d) ? NO_ENDS : null)} />}
                 </g>
               );
             })}
+           </g>
           </g>
         </svg>
       )}
       {el.math && <MathContent el={el} ctx={ctx} />}
       {showText && !editing && tc && body && (
-        <TextBox el={el} ctx={ctx} x={x} geom={g.textRect} body={body} tc={tc} text={el.text} prompt={prompt} look={look} />
+        el.textXfrm && el.xfrm ? (
+          <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', transform: el.textXfrm.rot ? `rotate(${el.textXfrm.rot}deg)` : undefined, transformOrigin: `${el.textXfrm.x - el.xfrm.x + el.textXfrm.w / 2}px ${el.textXfrm.y - el.xfrm.y + el.textXfrm.h / 2}px` }}>
+            <TextBox el={el} ctx={ctx} x={x} geom={{ l: el.textXfrm.x - el.xfrm.x, t: el.textXfrm.y - el.xfrm.y, r: el.textXfrm.x - el.xfrm.x + el.textXfrm.w, b: el.textXfrm.y - el.xfrm.y + el.textXfrm.h }} body={body} tc={tc} text={el.text} prompt={prompt} look={look} />
+          </div>
+        ) : (
+          <TextBox el={el} ctx={ctx} x={x} geom={g.textRect} body={body} tc={tc} text={el.text} prompt={prompt} look={look} />
+        )
       )}
     </div>
+  );
+}
+
+/** A closed outline has no ends: PowerPoint draws no arrow heads on it, whatever the style says. */
+const NO_ENDS = { markerStart: undefined, markerEnd: undefined };
+
+/** The turn of a 3D camera, on top of the shape's own rotation. */
+function turn3d(st: CSSProperties, xml3d: string | undefined, w: number, h: number): void {
+  const camera = cameraOf(xml3d);
+  if (camera) st.transform = `${st.transform ?? ''} ${cameraTransform(camera, w, h)}`.trim();
+}
+
+/** A plain bevel: light along the top and left edges, shade along the other two. */
+function Bevel({ id, width }: { id: string; width: number }) {
+  const edge = (dx: number, color: string, name: string) => (
+    <>
+      <feOffset in="SourceAlpha" dx={dx} dy={dx} result={`${name}o`} />
+      <feComposite in="SourceAlpha" in2={`${name}o`} operator="out" result={`${name}b`} />
+      <feFlood floodColor={color} floodOpacity={0.35} />
+      <feComposite in2={`${name}b`} operator="in" result={name} />
+    </>
+  );
+  return (
+    <filter id={id} x="0" y="0" width="100%" height="100%">
+      {edge(width, '#fff', 'light')}
+      {edge(-width, '#000', 'dark')}
+      <feMerge>
+        <feMergeNode in="SourceGraphic" />
+        <feMergeNode in="light" />
+        <feMergeNode in="dark" />
+      </feMerge>
+    </filter>
   );
 }
 
@@ -396,6 +443,8 @@ function PicView({ el, ctx }: { el: PicEl; ctx: CanvasCtx }) {
   const adjId = `${id}a`;
   const st = wrapStyle(x);
   if (fx.reflection) (st as Record<string, unknown>).WebkitBoxReflect = fx.reflection;
+  turn3d(st, el.xml3d ?? look.effects.xml3d, w, h);
+  const bevel = bevelOf(el.xml3d ?? look.effects.xml3d);
   const cc = withPh(env.cc, look.fillClr);
   void cc;
   const filters: ReactNode[] = [];
@@ -443,8 +492,10 @@ function PicView({ el, ctx }: { el: PicEl; ctx: CanvasCtx }) {
           {Children.toArray(fx.defs)}
           <clipPath id={`${id}c`}>{g.paths.slice(0, 1).map((p, i) => <path key={i} d={p.d} />)}</clipPath>
           {filters.length > 0 && <filter id={adjId}>{filters}</filter>}
+          {bevel ? <Bevel id={`${id}b`} width={Math.min(bevel, w / 4, h / 4)} /> : null}
         </defs>
         <g filter={fx.filter}>
+         <g filter={bevel ? `url(#${id}b)` : undefined}>
           {look.fill.t !== 'none' && g.paths[0] && <path d={g.paths[0].d} fill={fillPaint.value} />}
           {url ? (
             <image href={url} x={ix} y={iy} width={iw} height={ih} preserveAspectRatio="none" clipPath={`url(#${id}c)`} opacity={a?.alpha !== undefined ? a.alpha / 100 : undefined} filter={filters.length ? `url(#${adjId})` : undefined} />
@@ -452,6 +503,7 @@ function PicView({ el, ctx }: { el: PicEl; ctx: CanvasCtx }) {
             <rect width={w} height={h} fill="#eee" stroke="#aaa" strokeDasharray="4 3" />
           )}
           {!stroke.none && g.paths[0] && <path d={g.paths[0].d} fill="none" {...(stroke.attrs as Record<string, string | number>)} />}
+         </g>
         </g>
       </svg>
     </div>

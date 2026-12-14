@@ -253,7 +253,9 @@ function cartesian3d(inp: Chart3DInput): string {
   // column mode: x = categories, y = values. Bar mode swaps them: x = values, y = categories (first at the top).
   const X = (cat: number) => (cat / n) * W;
   const Yv = (val: number) => ((val - vmin) / range) * H;
-  const wallColor = inp.bg === '#ffffff' ? '#f1f1f1' : '#2d2d2d';
+  const rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(inp.bg);
+  const dark = !!rgb && rgb.slice(1).reduce((sum, h) => sum + parseInt(h, 16), 0) < 384;
+  const wallColor = dark ? '#2d2d2d' : '#f1f1f1';
   const gridColor = inp.grid;
 
   // floor and walls
