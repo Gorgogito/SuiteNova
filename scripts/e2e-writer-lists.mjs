@@ -184,6 +184,82 @@ await check('un estilo de lista se guarda y se puede volver a elegir', async () 
   await d.getByRole('button', { name: 'Cancelar' }).click();
 });
 
+await check('cambiar el nivel de lista desde la cinta, también en el primer elemento', async () => {
+  const b = await page.evaluate(() => {
+    const w = window.__novaWriter;
+    const v = w.ctl.mainView;
+    const { nodes } = v.state.schema;
+    const item = (t) => nodes.list_item.create(null, nodes.paragraph.create(null, v.state.schema.text(t)));
+    const section = v.state.doc.firstChild;
+    v.dispatch(v.state.tr.replaceWith(1, 1 + section.content.size, [nodes.ordered_list.create(null, [item('Alfa'), item('Beta'), item('Gamma')])]));
+  });
+  const level = async (n) => {
+    await page.getByRole('tab', { name: 'Inicio', exact: true }).click();
+    await page.locator('button[aria-haspopup="menu"][aria-label="Numeración"]').first().click();
+    await page.getByRole('menuitem', { name: 'Cambiar nivel de lista' }).click();
+    await page.getByRole('menuitem', { name: `Nivel ${n}` }).or(page.getByRole('menuitemcheckbox', { name: `Nivel ${n}` })).click();
+    await page.waitForTimeout(300);
+  };
+  const margins = () => page.evaluate(() => [...document.querySelectorAll('.ProseMirror .nw-p[data-label]')].map((p) => Math.round(parseFloat(p.style.marginLeft))));
+  await at('Beta');
+  await level(3);
+  let m = await margins();
+  assert.ok(m[1] > m[0] && m[2] === m[0], `sangrías ${m}`);
+  assert.equal((await lines())[2], '2. Gamma');
+  await at('Alfa');
+  await level(2);
+  m = await margins();
+  assert.ok(m[0] > m[2], `sangrías ${m}`);
+  await at('Beta');
+  await level(1);
+  m = await margins();
+  assert.equal(m[1], m[2]);
+  await shot('nivel');
+});
+
+await check('un número que no cabe lleva el texto a la siguiente tabulación', async () => {
+  await at('Gamma');
+  await menu('Numeración', 'Definir nuevo formato de número…');
+  const d = page.getByRole('dialog');
+  await d.getByLabel('Texto del número').fill('Disposición número %1.');
+  await d.getByRole('button', { name: 'Aceptar' }).click();
+  await page.waitForTimeout(600);
+  const got = await page.evaluate(() => {
+    const p = [...document.querySelectorAll('.ProseMirror .nw-p')].find((x) => x.textContent === 'Gamma');
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    const text = [...r.getClientRects()].at(-1).left;
+    const margin = p.parentElement.closest('.nw-section, .ProseMirror').getBoundingClientRect().left;
+    return { hang: p.style.getPropertyValue('--nw-hang'), width: parseFloat(getComputedStyle(p, '::before').width), x: text - p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).marginLeft), margin };
+  });
+  assert.match(got.hang, /px$/);
+  // the text starts on a multiple of 36 pt
+  assert.ok(Math.abs(got.x / 48 - Math.round(got.x / 48)) < 0.05, JSON.stringify(got));
+  await shot('tabulacion');
+});
+
+await check('el estilo de lista viaja con el documento y sale en la galería', async () => {
+  await at('Gamma');
+  await menu('Lista multinivel', 'Definir nueva lista multinivel…');
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Texto del número').fill('Art. %1');
+  await d.getByLabel('Nombre del estilo de lista').fill('Artículos');
+  await d.getByRole('button', { name: 'Aceptar' }).click();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => localStorage.removeItem('nova.writer.listStyles'));
+  await saveAndReopen();
+  await at('Gamma');
+  await menu('Viñetas', 'Viñeta redonda');
+  await menu('Lista multinivel', 'Artículos');
+  assert.match((await lines()).join('|'), /Art\. \d Gamma/);
+  await menu('Lista multinivel', 'Definir nueva lista multinivel…');
+  d = page.getByRole('dialog');
+  await d.getByLabel('Estilos de lista guardados').selectOption('Artículos');
+  await d.getByRole('button', { name: 'Eliminar estilo' }).click();
+  await d.getByRole('button', { name: 'Cancelar' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__novaWriter.ctl.listStyles.map((x) => x.name).filter((n) => n === 'Artículos')), []);
+});
+
 console.log(results.map((r) => r.join('  ')).join('\n'));
 if (errors.length) console.log('ERRORES:', errors.slice(0, 8));
 await browser.close();

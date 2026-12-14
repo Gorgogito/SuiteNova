@@ -2,10 +2,10 @@ import { Button } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
 import { levelLabel, plainLevel, type ListLevel } from '@suitenova/writer-core';
 import { useState } from 'react';
-import { applyLevels, currentList, runList } from './commands-list';
+import { applyLevels, applyListStyle, currentList, runList } from './commands-list';
 import type { WriterUI } from './commands';
 import { Modal } from './dialogs';
-import { restartNumbering } from './list-ops';
+import { restartNumbering, updateListsOfStyle } from './list-ops';
 import { BULLET_CHOICES, NUMBER_FORMATS, withLevel } from './list-presets';
 import { applyListDef } from './list-ops';
 
@@ -75,7 +75,8 @@ function DefineDialog({ ui, mode, onClose }: { ui: WriterUI; mode: 'bullet' | 'n
   });
   const [at, setAt] = useState(cur.depth);
   const [saveAs, setSaveAs] = useState('');
-  const saved = savedListStyles();
+  // the styles of the document first, then those kept on this computer
+  const [saved, setSaved] = useState<SavedStyle[]>(() => [...ui.ctl.listStyles, ...savedListStyles().filter((s) => !ui.ctl.listStyles.some((d) => d.name === s.name))]);
   const level = levels[at]!;
   const set = (patch: Partial<ListLevel>) => setLevels(levels.map((l, i) => (i === at ? { ...l, ...patch } : l)));
   const bullet = level.fmt === 'bullet';
@@ -83,12 +84,21 @@ function DefineDialog({ ui, mode, onClose }: { ui: WriterUI; mode: 'bullet' | 'n
   const apply = () => {
     onClose();
     const name = saveAs.trim();
-    if (name) localStorage.setItem(STORE, JSON.stringify([...saved.filter((s) => s.name !== name), { name, levels }]));
-    if (mode === 'multi') return applyLevels(ui, levels, name || undefined);
+    if (name) localStorage.setItem(STORE, JSON.stringify([...savedListStyles().filter((s) => s.name !== name), { name, levels }]));
+    if (mode === 'multi') return name ? applyListStyle(ui, { name, levels }) : applyLevels(ui, levels);
     const def = withLevel(cur.def, cur.def ? cur.bullet : mode === 'bullet', at, levels[at]!);
     // the level as chosen, font and picture included
     def.levels[at] = levels[at]!;
     runList(ui, () => applyListDef(ui.ctl.mainState!, def));
+  };
+
+  const remove = () => {
+    const name = saveAs.trim();
+    localStorage.setItem(STORE, JSON.stringify(savedListStyles().filter((s) => s.name !== name)));
+    ui.ctl.deleteListStyle(name);
+    runList(ui, () => updateListsOfStyle(ui.ctl.mainState!, name, null));
+    setSaved(saved.filter((s) => s.name !== name));
+    setSaveAs('');
   };
 
   const picture = (file: File | undefined) => {
@@ -223,6 +233,7 @@ function DefineDialog({ ui, mode, onClose }: { ui: WriterUI; mode: 'bullet' | 'n
             <span>{t('Guardar como estilo de lista')}</span>
             <input aria-label={t('Nombre del estilo de lista')} value={saveAs} placeholder={t('Nombre (opcional)')} onChange={(e) => setSaveAs(e.target.value)} />
           </label>
+          {saved.some((s) => s.name === saveAs.trim()) && <Button onClick={remove}>{t('Eliminar estilo')}</Button>}
         </div>
       )}
     </Modal>

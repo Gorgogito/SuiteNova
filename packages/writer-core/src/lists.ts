@@ -41,6 +41,12 @@ export interface ListDef {
   type?: 'singleLevel' | 'hybridMultilevel' | 'multilevel';
 }
 
+/** A list style of the document: a name for a list definition. */
+export interface ListStyle {
+  name: string;
+  levels: ListLevel[];
+}
+
 const session = Math.random().toString(36).slice(2, 6);
 let ids = 0;
 export const newListId = (): string => `l${session}-${++ids}`;

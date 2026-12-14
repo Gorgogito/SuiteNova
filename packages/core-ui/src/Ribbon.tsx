@@ -65,6 +65,23 @@ function MenuEntries({ entries }: { entries: MenuEntry[] }) {
       {entries.map((entry, i) => {
         if (entry.kind === 'separator') return <MenuDivider key={i} />;
         if (entry.kind === 'header') return <div key={i} className="nv-menu-header">{t(entry.label)}</div>;
+        if (entry.kind === 'action')
+          return (
+            <MenuItem key={entry.id} onClick={entry.run}>
+              {entry.label}
+            </MenuItem>
+          );
+        if (entry.kind === 'submenu')
+          return (
+            <Menu key={entry.label}>
+              <MenuTrigger disableButtonEnhancement>
+                <MenuItem>{t(entry.label)}</MenuItem>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuEntries entries={entry.entries} />
+              </MenuPopover>
+            </Menu>
+          );
         const def = registry.get(entry.command);
         if (!def) return null;
         const shortcut = registry.shortcutLabel(entry.command);

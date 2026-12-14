@@ -13,7 +13,7 @@ import { emuToPx, type FxColor, type FxFill, type WordArtFx } from '@suitenova/w
 import { drawingRelId, parseDataModel, type SmartArtParts } from '@suitenova/smartart-core';
 import { readChartPart } from '@suitenova/chart-core';
 import { parseAnchor, type Anchor } from './anchor';
-import { newListId, plainLevel, type ListDef, type ListLevel } from '../lists';
+import { newListId, plainLevel, type ListDef, type ListLevel, type ListStyle } from '../lists';
 import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape-style';
 import { fromWordDate, parseFieldInstr } from './shared';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
@@ -645,6 +645,17 @@ class Converter {
       this.sh.listDefs.set(key, def);
     }
     return def;
+  }
+
+  /** The numbering styles of the file, with the levels they number with. */
+  listStyles(): ListStyle[] {
+    const out: ListStyle[] = [];
+    for (const s of this.sh.styles.values()) {
+      if (s.type !== 'numbering' || !s.pp.numId || !this.sh.numbering.has(s.pp.numId)) continue;
+      out.push({ name: s.name, levels: this.listDef(s.pp.numId).levels });
+    }
+    // «No List» and its like have no levels of their own
+    return out;
   }
 
   private listItem(numId: number, ilvl: number, para: PMNode): ListItem {
@@ -1443,6 +1454,7 @@ class Converter {
     const dsc = attrOf(findKid(tblPr, 'tblDescription') ?? {}, 'val');
     if (cap) tblProps.caption = cap;
     if (dsc) tblProps.descr = dsc;
+    if (!styleId || styleId === 'TableNormal') tblProps.plain = true;
     if (nova) {
       tblProps.tstyle = nova.id;
       tblProps.topts = optionsOfTblLook(findKid(tblPr, 'tblLook'));
@@ -2113,6 +2125,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
     blocks = blocks.map((b) => clampImages(b, px(props.page.width - props.page.marginLeft - props.page.marginRight), px(props.page.height - props.page.marginTop - props.page.marginBottom)));
     sections.push(makeSection(blocks, props));
   }
+  const listStyles = main.listStyles();
   const body = nodeTypes.doc!.create(null, sections);
 
   const defaults: DocDefaults = {
@@ -2150,6 +2163,7 @@ export async function readDocx(data: Uint8Array | ArrayBuffer): Promise<ReadResu
   const doc: WriterDoc = {
     ...emptyWriterDoc(defaults),
     body,
+    ...(listStyles.length ? { listStyles } : {}),
     ...(sh.custom.size ? { styles: [...PARAGRAPH_STYLES.map((s) => ({ ...s })), ...sh.custom.values()] } : {}),
     parts,
     evenAndOdd,

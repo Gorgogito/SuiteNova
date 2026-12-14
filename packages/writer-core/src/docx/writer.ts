@@ -59,6 +59,7 @@ export class Ctx {
   defNum = new Map<string, number>();
   /** Paragraph styles linked to a level of a list (numbered headings). */
   linkedStyles = new Map<string, { def: string; level: number }>();
+  listStyles: { name: string; def: string; numId: number }[] = [];
   revId = 1;
   bookmarkId = 1;
   sdtId = 100;
@@ -787,7 +788,7 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
   const nova = t.attrs.tstyle ? styleById(String(t.attrs.tstyle), paletteOf(writing)) : undefined;
   if (nova) ctx.tableStyles.set(nova.id, nova);
   const look = nova ? tblLookXml({ ...DEFAULT_OPTIONS, ...(t.attrs.topts ?? {}) }) : '<w:tblLook w:val="04A0"/>';
-  let out = `<w:tbl><w:tblPr>${nova ? `<w:tblStyle w:val="${novaStyleId(nova)}"/>` : t.attrs.borders ? '<w:tblStyle w:val="TableGrid"/>' : ''}<w:tblW w:w="0" w:type="auto"/>${jc}${nova ? '' : borders}<w:tblLayout w:type="fixed"/>${mar}${look}${t.attrs.caption ? `<w:tblCaption w:val="${esc(String(t.attrs.caption))}"/>` : ''}${t.attrs.descr ? `<w:tblDescription w:val="${esc(String(t.attrs.descr))}"/>` : ''}</w:tblPr>`;
+  let out = `<w:tbl><w:tblPr>${nova ? `<w:tblStyle w:val="${novaStyleId(nova)}"/>` : t.attrs.borders && !t.attrs.plain ? '<w:tblStyle w:val="TableGrid"/>' : ''}<w:tblW w:w="0" w:type="auto"/>${jc}${nova ? '' : borders}<w:tblLayout w:type="fixed"/>${mar}${look}${t.attrs.caption ? `<w:tblCaption w:val="${esc(String(t.attrs.caption))}"/>` : ''}${t.attrs.descr ? `<w:tblDescription w:val="${esc(String(t.attrs.descr))}"/>` : ''}</w:tblPr>`;
   out += `<w:tblGrid>${grid.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
   const occ: { left: number; span: number }[] = [];
   let rowIndex = 0;
@@ -904,6 +905,23 @@ function plainLevels(kind: string): ListLevel[] {
 }
 
 /** The numbering part, and the relationships of its picture bullets. */
+const styleIdOf = (name: string): string => name.replace(/\s+/g, '');
+
+/**
+ * The list styles of the document, and those of the lists that name one. Each has one definition that carries it: the
+ * list that still looks like the style, or one of its own.
+ */
+function registerListStyles(doc: WriterDoc, ctx: Ctx): void {
+  const styles = new Map((doc.listStyles ?? []).map((s) => [s.name, s.levels]));
+  for (const def of ctx.listDefs.values()) if (def.styleLink && !styles.has(def.styleLink)) styles.set(def.styleLink, def.levels);
+  for (const [name, levels] of styles) {
+    const same = JSON.stringify(levels);
+    let def = [...ctx.listDefs.values()].find((d) => d.styleLink === name && JSON.stringify(d.levels) === same);
+    def ??= { id: `style ${name}`, levels, styleLink: name, type: 'multilevel' };
+    ctx.listStyles.push({ name, def: def.id, numId: ctx.numForDef(def, null, 0) });
+  }
+}
+
 function numberingXml(ctx: Ctx): { xml: string; rels: string[] } {
   let pictures = '';
   const pictureIds = new Map<string, number>();
@@ -942,7 +960,8 @@ function numberingXml(ctx: Ctx): { xml: string; rels: string[] } {
   let abstracts = '';
   for (const [key, id] of ctx.abstracts) {
     const def = ctx.listDefs.get(key);
-    const styleLink = def?.styleLink ? `<w:styleLink w:val="${esc(def.styleLink.replace(/\s+/g, ''))}"/>` : '';
+    const carried = ctx.listStyles.find((s) => s.def === key);
+    const styleLink = carried ? `<w:styleLink w:val="${esc(styleIdOf(carried.name))}"/>` : '';
     abstracts += `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="${def ? (def.type ?? 'multilevel') : 'hybridMultilevel'}"/>${styleLink}${(def ? def.levels : plainLevels(key)).map(level).join('')}</w:abstractNum>`;
   }
   const nums = ctx.nums
@@ -989,6 +1008,7 @@ function stylesXml(doc: WriterDoc, ctx: Ctx): string {
   out += '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:semiHidden/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>';
   out += '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr><w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join('') + '</w:tblBorders></w:tblPr></w:style>';
   for (const s of ctx.tableStyles.values()) out += tableStyleXml(s);
+  for (const s of ctx.listStyles) out += `<w:style w:type="numbering" w:styleId="${esc(styleIdOf(s.name))}"><w:name w:val="${esc(s.name)}"/><w:pPr><w:numPr><w:numId w:val="${s.numId}"/></w:numPr></w:pPr></w:style>`;
   return out + '</w:styles>';
 }
 
@@ -1213,6 +1233,7 @@ export async function writeDocx(doc: WriterDoc): Promise<WriteResult> {
   zip.file('word/document.xml', `${XML_HEAD}<w:document ${W_NS}>${doc.pageColor ? `<w:background w:color="${hex(doc.pageColor)}"/>` : ''}<w:body>${bodyContent}${finalSect}</w:body></w:document>`);
   zip.file('word/theme/theme1.xml', writeThemeXml(writing));
   mainRels.push('<Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>');
+  registerListStyles(doc, ctx);
   zip.file('word/styles.xml', stylesXml(doc, ctx));
   const numbering = numberingXml(ctx);
   zip.file('word/numbering.xml', numbering.xml);

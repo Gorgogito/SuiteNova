@@ -887,6 +887,8 @@ const tNodes = tableNodes({
   headerRow: { default: false },
   /** The table style (`family-accent` of `@suitenova/table-core`, e.g. `medium-1`) and its options; null: no style (the borders flag decides). */
   tstyle: { default: null },
+  /** A table of the file with no table style: it is written back without one, so its paragraphs keep their spacing. */
+  plain: { default: false },
   topts: { default: null },
   /** Alternative text of the table: a title and a description (read by screen readers; Word's `w:tblCaption` and `w:tblDescription`). */
   caption: { default: null },

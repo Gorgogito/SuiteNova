@@ -1,10 +1,11 @@
 import { PAGE_POSITIONS } from './object-layout';
 import { BULLET_CHOICES, MULTILEVEL, NUMBER_CHOICES } from './list-presets';
+import { applyListStyle } from './commands-list';
 import { BordersMenu, GridPicker, ShadingMenu, StyleGallery } from '../tables';
 import { writerTableHost } from './tables-host';
 import { COVERS } from './cover';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
-import { Icon, RibbonItemView, t, type RibbonItem, type RibbonTab } from '@suitenova/core-ui';
+import { Icon, RibbonItemView, t, type RibbonItem, type RibbonTab, type MenuEntry } from '@suitenova/core-ui';
 import { MARGIN_PRESETS, PAGE_SIZES, markTypes } from '@suitenova/writer-core';
 import { ChevronDown } from 'lucide-react';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -232,7 +233,13 @@ function FontGroup({ ui }: { ui: WriterUI }) {
   );
 }
 
-function ParagraphGroup() {
+const LIST_LEVELS: MenuEntry = { kind: 'submenu', label: 'Cambiar nivel de lista', entries: Array.from({ length: 9 }, (_, i) => ({ kind: 'command' as const, command: `writer.list.level.${i + 1}` })) };
+
+function ParagraphGroup({ ui }: { ui: WriterUI }) {
+  const c = useCtl(ui);
+  const own: MenuEntry[] = c.listStyles.length
+    ? [{ kind: 'header', label: 'Estilos de lista del documento' }, ...c.listStyles.map((s): MenuEntry => ({ kind: 'action', id: `listStyle:${s.name}`, label: s.name, run: () => applyListStyle(ui, s) }))]
+    : [];
   return (
     <Rows>
       <Row>
@@ -244,7 +251,7 @@ function ParagraphGroup() {
             icon: 'list',
             size: 'small',
             primaryCommand: 'writer.bullets',
-            entries: [...BULLET_CHOICES.map((b) => b.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.bullets.${k}` })),
+            entries: [...[...BULLET_CHOICES.map((b) => b.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.bullets.${k}` })), LIST_LEVELS],
           }}
         />
         <Item
@@ -258,6 +265,7 @@ function ParagraphGroup() {
             entries: [
               ...['decimal', 'lowerLetter', 'upperLetter', 'lowerRoman', 'upperRoman', ...NUMBER_CHOICES.map((n) => n.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.numbering.${k}` })),
               ...['restart', 'continue', 'value'].map((k) => ({ kind: 'command' as const, command: `writer.list.${k}` })),
+              LIST_LEVELS,
             ],
           }}
         />
@@ -269,7 +277,7 @@ function ParagraphGroup() {
             icon: 'listTree',
             size: 'small',
             iconOnly: true,
-            entries: [...MULTILEVEL.map((m) => m.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.multilevel.${k}` })),
+            entries: [...[...MULTILEVEL.map((m) => m.id), 'define'].map((k) => ({ kind: 'command' as const, command: `writer.multilevel.${k}` })), ...own],
           }}
         />
         <Sep />
@@ -356,7 +364,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
         ],
       },
       { id: 'font', label: 'Fuente', icon: 'bold', items: [{ kind: 'custom', id: 'fontGroup', label: 'Fuente', keytip: 'FN', render: () => <FontGroup ui={ui} /> }] },
-      { id: 'paragraph', label: 'Párrafo', icon: 'alignLeft', items: [{ kind: 'custom', id: 'paraGroup', label: 'Párrafo', keytip: 'P', render: () => <ParagraphGroup /> }] },
+      { id: 'paragraph', label: 'Párrafo', icon: 'alignLeft', items: [{ kind: 'custom', id: 'paraGroup', label: 'Párrafo', keytip: 'P', render: () => <ParagraphGroup ui={ui} /> }] },
       {
         id: 'styles',
         label: 'Estilos',

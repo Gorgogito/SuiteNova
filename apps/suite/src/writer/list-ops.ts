@@ -145,3 +145,66 @@ export function numberHeadings(state: EditorState, def: ListDef): Transaction | 
   }
   return tr.docChanged ? tr : null;
 }
+
+/** Gives every list of the style named `def.styleLink` its levels, or (with `null`) takes the name away from them. */
+export function updateListsOfStyle(state: EditorState, name: string, def: ListDef | null): Transaction {
+  const tr = state.tr;
+  for (const l of topLists(state.doc)) {
+    const own = l.node.attrs.def as ListDef | null;
+    if (own?.styleLink !== name) continue;
+    if (def) define(tr, l.pos, l.node, def, 0);
+    else tr.setNodeMarkup(l.pos, undefined, { ...l.node.attrs, def: { ...own, styleLink: undefined } });
+  }
+  return tr;
+}
+
+/** How deep the list at the cursor is nested (0 = not inside another list). */
+function nesting(state: EditorState, depth: number): number {
+  let n = -1;
+  for (let d = 1; d <= depth; d++) if (isList(state.selection.$from.node(d))) n++;
+  return n;
+}
+
+/** The level (0-8) of the item at the cursor. */
+export function levelAt(state: EditorState): number | null {
+  const list = listAt(state);
+  return list ? Math.min((list.node.attrs.level as number | null) ?? nesting(state, list.depth), 8) : null;
+}
+
+/** Sets the level of the selected items of the list at the cursor, without moving them in or out. */
+export function setItemsLevel(state: EditorState, target: number): Transaction | null {
+  const list = listAt(state);
+  if (!list) return null;
+  const { $from, $to } = state.selection;
+  const first = $from.index(list.depth);
+  const last = $to.depth >= list.depth && $to.start(list.depth) === $from.start(list.depth) ? $to.index(list.depth) : first;
+  const outer = listAt(state, true)!;
+  let def = outer.node.attrs.def as ListDef | null;
+  const tr = state.tr;
+  if (!def) {
+    // a list without definition would start again when split in two
+    const bullet = outer.node.type === nodeTypes.bullet_list;
+    const format = (outer.node.attrs.format as string | undefined) ?? 'decimal';
+    def = { id: newListId(), type: 'hybridMultilevel', levels: Array.from({ length: 9 }, (_, i) => plainLevel(bullet, format, i)) };
+    tr.setNodeMarkup(outer.pos, undefined, { ...outer.node.attrs, def });
+  }
+  // cut the list after the last and before the first of the items, so that only they change
+  const itemStart = (index: number): number => {
+    let at = list.pos + 1;
+    for (let i = 0; i < index; i++) at += list.node.child(i).nodeSize;
+    return at;
+  };
+  if (last + 1 < list.node.childCount) tr.split(itemStart(last + 1), 1);
+  let pos = list.pos;
+  if (first > 0) {
+    const cut = itemStart(first);
+    tr.split(cut, 1);
+    pos = cut + 1;
+  }
+  const node = tr.doc.nodeAt(pos)!;
+  const nested = nesting(state, list.depth);
+  const type = typeFor(def, target);
+  const own = list.depth === outer.depth ? def : (node.attrs.def as ListDef | null);
+  tr.setNodeMarkup(pos, type, { ...node.attrs, ...(type === nodeTypes.ordered_list ? { format: plainFormat(def.levels[target]!.fmt), start: def.levels[target]!.start } : {}), def: own, level: target === nested ? null : target });
+  return tr;
+}

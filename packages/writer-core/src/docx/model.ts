@@ -1,3 +1,4 @@
+import type { ListStyle } from '../lists';
 import type { DocTheme } from '@suitenova/theme-core';
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
 import type { DocDefaults, StyleTable } from '../styles';
@@ -115,6 +116,8 @@ export interface WriterDoc {
   defaults: DocDefaults;
   /** Paragraph styles of the document (built-in ones may be modified). */
   styles?: StyleTable;
+  /** List styles (Word's numbering styles). */
+  listStyles?: ListStyle[];
   title?: string;
   author?: string;
   /** Otras propiedades del documento (docProps/core.xml). */

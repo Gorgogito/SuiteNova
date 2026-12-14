@@ -61,6 +61,7 @@ import {
   type Watermark,
   type WriterDoc,
   tableStylePlugin,
+  type ListStyle,
 } from '@suitenova/writer-core';
 import { removeCommentMarks } from './review';
 import { selectionParagraph } from './editing';
@@ -191,6 +192,8 @@ export class WriterCtl {
   dirty = false;
   defaults: DocDefaults = { ...DEFAULT_DOC_DEFAULTS };
   styles: StyleTable = defaultStyles();
+  /** List styles of the document. */
+  listStyles: ListStyle[] = [];
   title?: string;
   author?: string;
   subject?: string;
@@ -656,6 +659,7 @@ export class WriterCtl {
     this.evenAndOdd = doc.evenAndOdd;
     this.defaults = doc.defaults;
     this.styles = doc.styles ?? defaultStyles();
+    this.listStyles = doc.listStyles ?? [];
     this.title = doc.title;
     this.author = doc.author;
     this.subject = doc.subject;
@@ -745,6 +749,7 @@ export class WriterCtl {
       evenAndOdd: this.evenAndOdd,
       defaults: this.defaults,
       styles: this.styles,
+      ...(this.listStyles.length ? { listStyles: this.listStyles } : {}),
       title: this.title,
       author: this.author,
       subject: this.subject,
@@ -1458,6 +1463,19 @@ export class WriterCtl {
     this.dirty = true;
     this.touch();
     if (this.mainView) repaginate(this.mainView);
+  }
+
+  /** Adds a list style to the document, or replaces the one of the same name. */
+  upsertListStyle(style: ListStyle): void {
+    this.listStyles = [...this.listStyles.filter((s) => s.name !== style.name), style];
+    this.dirty = true;
+    this.touch();
+  }
+
+  deleteListStyle(name: string): void {
+    this.listStyles = this.listStyles.filter((s) => s.name !== name);
+    this.dirty = true;
+    this.touch();
   }
 
   /** Cambia un estilo existente (o lo añade si no está). */

@@ -5,7 +5,7 @@
 import { listItems, isList, type ListLevel } from '@suitenova/writer-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { Plugin, PluginKey } from 'prosemirror-state';
-import { Decoration, DecorationSet } from 'prosemirror-view';
+import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 
 /** Bullets written with Symbol or Wingdings, as the Unicode character that looks the same. */
 const SYMBOLS: Record<string, string> = {
@@ -39,7 +39,7 @@ function itemAttrs(label: string, level: ListLevel, paragraph: PMNode): Record<s
   return attrs;
 }
 
-export function listDecorations(doc: PMNode): Decoration[] {
+export function listDecorations(doc: PMNode, widths: Map<number, number> = new Map()): Decoration[] {
   const out: Decoration[] = [];
   const styles = new Map<number, Record<string, string>>();
   const add = (pos: number, attrs: Record<string, string>) => {
@@ -56,7 +56,11 @@ export function listDecorations(doc: PMNode): Decoration[] {
     li.forEach((child, offset, index) => {
       if (child.type.name !== 'paragraph') return;
       const pos = item.pos + 1 + offset;
-      if (index === 0) add(pos, itemAttrs(item.label, item.level, child));
+      if (index === 0) {
+        add(pos, itemAttrs(item.label, item.level, child));
+        const wide = widths.get(pos);
+        if (wide !== undefined) add(pos, { style: `--nw-hang:${wide}px` });
+      }
       else if (!child.attrs.indentLeft) add(pos, { style: `margin-left:${item.level.left}pt` });
     });
   }
@@ -81,15 +85,83 @@ export function listDecorations(doc: PMNode): Decoration[] {
   return out;
 }
 
-const key = new PluginKey<DecorationSet>('nw-list-labels');
+/** Word's default tab stops: every 36 pt. */
+const STOP_PX = 48;
+
+/**
+ * Where the text goes after a number that does not fit before it: the next tab stop. Positions in px from the margin;
+ * `start` is where the number begins and `text` where the text of the paragraph is indented to.
+ */
+export function numberWidth(label: number, start: number, text: number, stops: number[]): number | null {
+  const end = start + label;
+  if (end <= text + 0.5) return null;
+  const custom = stops.filter((s) => s > end + 0.5).sort((a, b) => a - b)[0];
+  return Math.round((custom ?? (Math.floor((end + 0.5) / STOP_PX) + 1) * STOP_PX) * 100 - start * 100) / 100;
+}
+
+/** The widths of the numbers that run past the indent of their paragraph, by position of the paragraph. */
+function measureNumbers(view: EditorView, pen: CanvasRenderingContext2D): Map<number, number> {
+  const out = new Map<number, number>();
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'paragraph') return !node.isTextblock;
+    const p = view.nodeDOM(pos) as HTMLElement | null;
+    if (!p?.dataset?.label || p.dataset.suffix || p.dataset.align) return false;
+    const own = getComputedStyle(p);
+    const number = getComputedStyle(p, '::before');
+    pen.font = `${number.fontStyle} ${number.fontWeight} ${number.fontSize} ${number.fontFamily}`;
+    const left = parseFloat(own.marginLeft) || 0;
+    const stops = Array.isArray(node.attrs.tabs) ? (node.attrs.tabs as { pos: number }[]).map((t) => (t.pos * 96) / 72) : [];
+    const wide = numberWidth(pen.measureText(p.dataset.label).width, left + (parseFloat(own.textIndent) || 0), left, stops);
+    if (wide !== null) out.set(pos, wide);
+    return false;
+  });
+  return out;
+}
+
+interface Labels {
+  widths: Map<number, number>;
+  set: DecorationSet;
+}
+
+const key = new PluginKey<Labels>('nw-list-labels');
+
+const build = (doc: PMNode, widths: Map<number, number>): Labels => ({ widths, set: DecorationSet.create(doc, listDecorations(doc, widths)) });
 
 export function listLabelsPlugin(): Plugin {
-  return new Plugin<DecorationSet>({
+  return new Plugin<Labels>({
     key,
     state: {
-      init: (_, state) => DecorationSet.create(state.doc, listDecorations(state.doc)),
-      apply: (tr, set) => (tr.docChanged ? DecorationSet.create(tr.doc, listDecorations(tr.doc)) : set),
+      init: (_, state) => build(state.doc, new Map()),
+      apply: (tr, cur) => {
+        const measured = tr.getMeta(key) as Map<number, number> | undefined;
+        if (measured) return build(tr.doc, measured);
+        if (!tr.docChanged) return cur;
+        return build(tr.doc, new Map([...cur.widths].map(([pos, w]) => [tr.mapping.map(pos), w])));
+      },
     },
-    props: { decorations: (state) => key.getState(state) },
+    props: { decorations: (state) => key.getState(state)!.set },
+    view: (view) => {
+      let frame = 0;
+      const pen = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+      const later = () => {
+        if (!pen || frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (view.isDestroyed) return;
+          const next = measureNumbers(view, pen);
+          const cur = key.getState(view.state)!.widths;
+          if (next.size !== cur.size || [...next].some(([pos, w]) => cur.get(pos) !== w)) view.dispatch(view.state.tr.setMeta(key, next).setMeta('addToHistory', false));
+        });
+      };
+      later();
+      // the fonts may arrive after the first drawing
+      void document.fonts?.ready.then(later);
+      return {
+        update: later,
+        destroy: () => {
+          if (frame) cancelAnimationFrame(frame);
+        },
+      };
+    },
   });
 }

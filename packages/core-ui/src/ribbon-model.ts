@@ -15,7 +15,10 @@ export interface ButtonItem {
 export type MenuEntry =
   | { kind: 'command'; command: string; keytip?: string }
   | { kind: 'separator' }
-  | { kind: 'header'; label: string };
+  | { kind: 'header'; label: string }
+  | { kind: 'submenu'; label: string; entries: MenuEntry[] }
+  /** An entry made while drawing (e.g. the names of the styles of the document); its label is shown as it is. */
+  | { kind: 'action'; id: string; label: string; run: () => void };
 
 export interface DropdownItem {
   kind: 'dropdown';

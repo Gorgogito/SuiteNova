@@ -123,7 +123,6 @@
   display: inline-block;
   box-sizing: border-box;
   min-width: var(--nw-hang, 18pt);
-  padding-right: 3px;
   text-indent: 0;
   white-space: pre;
   font-family: var(--nw-num-font, inherit);
@@ -134,7 +133,6 @@
 }
 .nw-doc p[data-label][data-suffix]::before {
   min-width: 0;
-  padding-right: 0;
 }
 .nw-doc p[data-label][data-align='right']::before {
   width: var(--nw-hang, 18pt);

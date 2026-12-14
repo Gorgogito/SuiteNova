@@ -145,6 +145,10 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   «Reiniciar en 1», «Continuar numeración», «Establecer valor», títulos numerados y estilos de lista guardados.
 - **Comprobado:** `scripts/e2e-writer-lists.mjs` (7 comprobaciones) y los documentos creados en Nova abiertos en Word 16
   (mismos números, sangrías y viñeta de imagen).
+- **Límites corregidos después (mismo día):** los estilos de lista viajan en el documento como estilos de numeración de
+  Word; «Cambiar nivel de lista» en la cinta; el texto tras un número ancho salta a la siguiente tabulación; y las
+  tablas sin estilo se guardan sin «Table Grid», con lo que `3-tablas.docx` vuelve a tener 5 páginas en Word (antes 4).
+  La e2e de listas tiene ahora 10 comprobaciones y los 7 documentos de muestra vuelven de Word con 0 diferencias.
 
 ### Fase 3 — objetos flotantes (2026-12-12)
 
