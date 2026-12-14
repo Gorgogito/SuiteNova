@@ -44,6 +44,9 @@ type Gesture =
   | { kind: 'pt-node'; id: string; si: number; ni: number; paths0: Paths; x0: Xfrm }
   | { kind: 'pt-handle'; id: string; si: number; ni: number; which: 'hin' | 'hout'; paths0: Paths; x0: Xfrm };
 
+import { addDrawnPath, pasteAnimation } from './animctl';
+import { MotionPaths } from './MotionPaths';
+
 interface FreeformDraft {
   pts: Pt[];
   hover: Pt | null;
@@ -229,6 +232,12 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       return;
     }
     const sub = from.mode === 'polygon' ? { nodes: pts.map((q) => ({ x: q.x, y: q.y, kind: 'corner' as const })), closed } : curveThrough(pts, closed && from.mode === 'curve');
+    const motion = ctl.tool.kind === 'freeform' ? ctl.tool.motion : undefined;
+    if (motion) {
+      addDrawnPath(ctl, motion, sub.nodes);
+      ctl.setTool({ kind: 'select' });
+      return;
+    }
     ctl.addElement(newFreeform([sub], from.mode === 'scribble' ? 'Garabato' : from.mode === 'curve' ? 'Curva' : 'Forma libre'));
     ctl.setTool({ kind: 'select' });
   };
@@ -326,6 +335,10 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
     }
     // format painter
     const target = hit(p);
+    if (ctl.animPainter && target) {
+      pasteAnimation(ctl, target.id);
+      return;
+    }
     if (ctl.painter && target) {
       pasteFormat(ctl, [target.id]);
       if (!ctl.painter.sticky) ctl.painter = null;
@@ -995,6 +1008,7 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
           {marquee && <div className="sl-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h, borderWidth: 1 / zoom }} />}
           {draw && <DrawPreview draw={draw} tool={ctl.tool} zoom={zoom} />}
           {ff && <FreeformPreview ff={ff} zoom={zoom} w={w} h={h} />}
+          {ctl.tool.kind === 'select' && !ctl.editing && <MotionPaths ctl={ctl} surface={surface} zoom={zoom} />}
           {editOn && editEl && <PointsOverlay paths={ctl.pointsOf(editEl)} xf={ctl.xfrmOf(editEl)} sel={ctl.editPt} zoom={zoom} w={w} h={h} />}
         </div>
       </div>

@@ -357,14 +357,14 @@ await check('Animations tab: add to the selected object, pane, start/duration, r
   await tab('Animaciones');
   assert.equal(await ev(() => window.__novaSlides.ctl.selection.length), 1);
   await page.getByRole('button', { name: 'Animación', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Desvanecer', exact: true }).click();
+  await page.getByRole('group', { name: 'Entrada' }).getByRole('menuitem', { name: 'Desvanecer', exact: true }).click();
   const effects = () => ev(() => (window.__novaSlides.ctl.slide.timing?.effects ?? []).map((e) => ({ id: e.id, cls: e.cls, preset: e.preset, trigger: e.trigger, dur: e.dur, target: e.target })));
   assert.equal((await effects()).length, 1);
   // a second object, added with "Agregar animación"
   const firstShape = await ev(() => window.__novaSlides.ctl.slide.shapes.filter((s) => !s.ph)[0].id);
   await ev((id) => window.__novaSlides.ctl.select([id]), firstShape);
   await page.getByRole('button', { name: 'Agregar animación', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Zoom', exact: true }).click();
+  await page.getByRole('group', { name: 'Entrada' }).getByRole('menuitem', { name: 'Zoom', exact: true }).click();
   assert.equal((await effects()).length, 2);
   await btn('Panel de animación');
   await page.waitForSelector('.sl-animpane li');

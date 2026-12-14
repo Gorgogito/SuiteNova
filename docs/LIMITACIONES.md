@@ -725,7 +725,18 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
 - **Vista de lectura:** sin animaciones ni transiciones (usa «Presentar»).
 - **Pincel de formato:** copia el formato del primer párrafo y de su primer texto, y sobreescribe el del destino.
 - **Reglas:** siempre en centímetros. **Ortografía:** por diálogo, no subrayada mientras se escribe. **Buscar:** selecciona el objeto.
-- **Transiciones y animaciones:** aproximadas a las de PowerPoint.
+- **Animaciones:** 50 efectos de entrada, 30 de énfasis, 50 de salida y 64 trayectorias, con sus direcciones, guardados
+  tal como los escribe PowerPoint 16 (catálogo generado por COM), más trayectorias dibujadas y editables, desencadenadores,
+  por párrafos, por palabras o letras, repetición, autorreversa, comienzo y final suaves, rebobinado y «Copiar animación».
+  En pantalla se reproducen interpretando ese XML, así que son **aproximaciones**: no se dibuja la inclinación
+  (`xshear`, en «A la velocidad de la luz»); persianas, cuadros, disolver y barras son máscaras parecidas, no el mismo
+  patrón; el color de relleno, línea o texto se aplica sin el degradado de PowerPoint; y no se compararon los efectos
+  fotograma a fotograma con PowerPoint (solo el XML, que PowerPoint reconoce, y una muestra en pantalla).
+  Faltan: sonidos y «después de la animación» (se conservan mientras no se editen las animaciones de la diapositiva y
+  se pierden si usan un archivo de sonido), animar gráficos por series o SmartArt por nodos, marcadores multimedia, y
+  «Reproducir desde aquí» en el panel. Los clics de un desencadenador se hacen en la ventana de la presentación; la
+  vista de moderador no los muestra ni los lanza.
+- **Transiciones:** aproximadas a las de PowerPoint.
 - **Presentación en dos pantallas:** se comprobó con dos ventanas; no se pudo probar con dos monitores.
 - **Idiomas:** la interfaz está traducida al inglés casi por completo; algunos textos nuevos pueden aparecer aún en español.
 

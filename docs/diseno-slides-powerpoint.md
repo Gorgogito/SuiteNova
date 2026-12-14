@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 y 2 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 3 hechas.
 
 ## 1. Cómo se comparó
 
@@ -99,3 +99,19 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
   ejes de dispersión sin cero, radar al revés, sin título automático y paredes 3D oscuras.
 - **3D:** giro de las cámaras (`slides-core/three.ts`, ángulos medidos en PowerPoint) y bisel básico.
 - **Pendiente:** ver `docs/LIMITACIONES.md`.
+
+### Fase 3 — animaciones (2026-12-14)
+
+- **Catálogo medido:** PowerPoint generó por COM cada efecto con cada dirección (514 variantes); de ahí sale
+  `slides-core/src/animcatalog.ts` (273 entradas: el XML exacto de cada efecto).
+- **Modelo:** cada efecto conserva su XML. Editar una animación ya no convierte las demás en algo más simple.
+- **Guardado:** `p:timing` se genera como PowerPoint (secuencias interactivas, `bldLst`, inicio automático, repetición).
+  Las 514 variantes, leídas y regeneradas, dan en PowerPoint el mismo volcado; una presentación creada en Nova con los
+  197 efectos, por letras, desencadenador y trayectoria dibujada se abre y se reconoce entera.
+- **En pantalla:** un solo intérprete (`animfx.ts`, `present/fx.ts`) para cualquier efecto; los estados finales se
+  mantienen (trayectorias, tamaño, giro), los desencadenadores funcionan y la primera diapositiva ya reproduce sus
+  animaciones automáticas.
+- **Interfaz:** galería completa, opciones por dirección, párrafo, palabra y letra, intervalos, desencadenador, panel con
+  barras de tiempo y arrastre, trayectorias dibujadas y editables sobre la diapositiva, «Copiar animación».
+- **Corregido de paso:** duplicar o pegar una diapositiva borraba sus animaciones.
+

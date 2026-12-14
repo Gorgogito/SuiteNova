@@ -4,6 +4,7 @@ import './messages-more1';
 import './messages-more2';
 import './messages-more3';
 import './messages-more4';
+import './messages-anim';
 import './messages-objects';
 import './messages-text2';
 

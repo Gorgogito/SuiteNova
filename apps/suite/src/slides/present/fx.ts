@@ -1,4 +1,5 @@
-import { presetInfo, type AnimEffect, type Transition } from '@suitenova/slides-core';
+import { attrOfEffect, behavioursFor, effectXml, progress, repeatOf, stateAt, type AnimEffect, type FxBox, type FxState, type Transition } from '@suitenova/slides-core';
+import { filterLook, type Look } from './animRender';
 
 /*
  * Visual effects of a show drawn with the Web Animations API: transitions between slides and the animations of objects.
@@ -144,64 +145,262 @@ export function setVisible(nodes: HTMLElement[], visible: boolean): void {
   for (const n of nodes) n.style.visibility = visible ? 'visible' : 'hidden';
 }
 
-/** Plays one effect. The final state (shown/hidden) is applied when it ends. */
-export function playEffect(root: HTMLElement, e: AnimEffect, delay: number, dur: number): Promise<void> {
+/** Where the earlier effects left a node: what the next one starts from. */
+interface Rest {
+  tx: number;
+  ty: number;
+  rotate: number;
+  sx: number;
+  sy: number;
+  opacity: number;
+  hue: number;
+  light: number;
+  sat: number;
+}
+
+const rests = new WeakMap<HTMLElement, Rest>();
+const restOf = (n: HTMLElement): Rest => rests.get(n) ?? { tx: 0, ty: 0, rotate: 0, sx: 1, sy: 1, opacity: 1, hue: 0, light: 0, sat: 0 };
+
+/** Where a node is, as fractions of the slide, and the size of the slide in its own pixels. */
+function place(slide: HTMLElement, n: HTMLElement): { box: FxBox; w: number; h: number } {
+  const s = slide.getBoundingClientRect();
+  const r = n.getBoundingClientRect();
+  const sw = s.width || 1;
+  const sh = s.height || 1;
+  return { box: { x: (r.left + r.width / 2 - s.left) / sw, y: (r.top + r.height / 2 - s.top) / sh, w: r.width / sw || 1e-3, h: r.height / sh || 1e-3 }, w: slide.offsetWidth || sw, h: slide.offsetHeight || sh };
+}
+
+/** The slide inside a layer of the show: the box that fractions of an effect refer to. */
+const slideOf = (root: HTMLElement): HTMLElement => (root.querySelector<HTMLElement>('.sl-slide') ?? (root.firstElementChild as HTMLElement | null) ?? root);
+
+interface Frame {
+  css: Keyframe;
+  state: FxState;
+}
+
+function frameOf(state: FxState, at: { box: FxBox; w: number; h: number }, rest: Rest, size: { w: number; h: number }): Keyframe {
+  const { box } = at;
+  let dx = (state.x - box.x) * at.w;
+  let dy = (state.y - box.y) * at.h;
+  let opacity = rest.opacity * state.opacity;
+  let clipPath = 'none';
+  let mask = 'none';
+  let maskSize = 'auto';
+  for (const f of state.filters) {
+    const look: Look = filterLook(f.name, f.arg, f.shown);
+    if (look.opacity !== undefined) opacity *= look.opacity;
+    if (look.clipPath) clipPath = look.clipPath;
+    if (look.mask) mask = look.mask;
+    if (look.maskSize) maskSize = look.maskSize;
+    if (look.shift) {
+      dx += look.shift[0] * size.w;
+      dy += look.shift[1] * size.h;
+    }
+  }
+  let hue = rest.hue;
+  let light = rest.light;
+  let sat = rest.sat;
+  for (const c of state.colors) {
+    if (!c.hsl) continue;
+    hue += c.hsl.h * c.progress;
+    sat += c.hsl.s * c.progress;
+    light += c.hsl.l * c.progress;
+  }
+  const css: Keyframe = {
+    translate: `${rest.tx + dx}px ${rest.ty + dy}px`,
+    rotate: `${rest.rotate + state.rotate}deg`,
+    scale: `${rest.sx * state.scaleX * Math.max(0, state.w / box.w)} ${rest.sy * state.scaleY * Math.max(0, state.h / box.h)}`,
+    opacity: Math.max(0, Math.min(1, opacity)),
+    filter: hue || light || sat ? `hue-rotate(${hue}deg) saturate(${Math.max(0, 1 + sat)}) brightness(${Math.max(0, 1 + light)})` : 'none',
+    clipPath,
+    maskImage: mask,
+    webkitMaskImage: mask,
+    maskSize,
+    webkitMaskSize: maskSize,
+  };
+  if (state.visible !== undefined) css.visibility = state.visible ? 'visible' : 'hidden';
+  const st = state.styles;
+  if (st['style.textDecorationUnderline'] !== undefined) css.textDecoration = st['style.textDecorationUnderline'] === 'true' ? 'underline' : 'none';
+  if (st['style.fontWeight']) css.fontWeight = st['style.fontWeight'];
+  if (st['style.fontStyle']) css.fontStyle = st['style.fontStyle'];
+  if (st['style.fontFamily']) css.fontFamily = st['style.fontFamily'];
+  if (st['style.textDecorationLineThrough'] !== undefined) css.textDecoration = st['style.textDecorationLineThrough'] === 'true' ? 'line-through' : 'none';
+  return css;
+}
+
+/** Colour changes are painted on what has the colour: the shape's paths or its letters. */
+function colorTargets(n: HTMLElement, attr: string): { nodes: Element[]; prop: 'fill' | 'stroke' | 'color' } {
+  if (/stroke/.test(attr)) return { nodes: [...n.querySelectorAll('svg path')].filter((p) => (p.getAttribute('stroke') ?? 'none') !== 'none'), prop: 'stroke' };
+  if (/fill/i.test(attr)) return { nodes: [...n.querySelectorAll('svg path')].filter((p) => (p.getAttribute('fill') ?? 'none') !== 'none'), prop: 'fill' };
+  return { nodes: [n, ...n.querySelectorAll('span')], prop: 'color' };
+}
+
+export type ColorOf = (c: NonNullable<FxState['colors'][number]['to']>) => string;
+
+/** A copy of the node with its text cut into words or letters, to bring them in one after another. */
+function splitText(n: HTMLElement, type: 'wd' | 'lt'): { clone: HTMLElement; parts: HTMLElement[] } | undefined {
+  const clone = n.cloneNode(true) as HTMLElement;
+  clone.removeAttribute('data-id');
+  const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) texts.push(walker.currentNode as Text);
+  const parts: HTMLElement[] = [];
+  for (const text of texts) {
+    const pieces = type === 'lt' ? [...(text.textContent ?? '')] : (text.textContent ?? '').split(/(\s+)/);
+    const frag = document.createDocumentFragment();
+    for (const piece of pieces) {
+      if (!piece) continue;
+      if (/^\s+$/.test(piece)) {
+        frag.append(piece);
+        continue;
+      }
+      const span = document.createElement('span');
+      span.style.display = 'inline-block';
+      span.style.whiteSpace = 'pre';
+      span.textContent = piece;
+      frag.append(span);
+      parts.push(span);
+    }
+    text.replaceWith(frag);
+  }
+  if (!parts.length) return undefined;
+  n.after(clone);
+  return { clone, parts };
+}
+
+function playMedia(nodes: HTMLElement[], e: AnimEffect): void {
+  const cmd = /\bcmd="([^"(]+)/.exec(effectXml(e).xml)?.[1] ?? 'playFrom';
+  for (const n of nodes) {
+    const media = n.querySelector<HTMLMediaElement>('video, audio');
+    if (!media) continue;
+    if (cmd === 'pause' || cmd === 'togglePause') cmd === 'pause' || !media.paused ? media.pause() : void media.play().catch(() => undefined);
+    else if (cmd === 'stop') (media.pause(), (media.currentTime = 0));
+    else void media.play().catch(() => undefined);
+  }
+}
+
+/** The keyframes of one effect on one node, sampled from its behaviours. */
+function framesOf(e: AnimEffect, at: { box: FxBox; w: number; h: number }, rest: Rest, size: { w: number; h: number }): { frames: Frame[]; dur: number } {
+  const list = behavioursFor(e);
+  const dur = Math.max(1, e.dur ?? 500);
+  const accel = Number(attrOfEffect(e, 'accel') ?? 0) / 100000;
+  const decel = Number(attrOfEffect(e, 'decel') ?? 0) / 100000;
+  const count = dur <= 1 ? 1 : Math.min(360, Math.ceil(dur / 16));
+  const frames: Frame[] = [];
+  for (let i = 0; i <= count; i++) {
+    const real = (dur * i) / count;
+    const ms = accel || decel ? dur * (progress({ kind: 'set', delay: 0, dur, accel, decel }, real) ?? 0) : real;
+    const state = stateAt(list, ms, at.box);
+    frames.push({ css: frameOf(state, at, rest, size), state });
+  }
+  return { frames, dur };
+}
+
+/** Leaves the node as the effect ends. */
+function commit(n: HTMLElement, last: Frame, e: AnimEffect, colorOf?: ColorOf): void {
+  const hold = attrOfEffect(e, 'fill') !== 'remove';
+  const { state, css } = last;
+  if (state.visible !== undefined) n.style.visibility = state.visible ? 'visible' : 'hidden';
+  else if (e.cls === 'entr') n.style.visibility = 'visible';
+  else if (e.cls === 'exit') n.style.visibility = 'hidden';
+  // entrances end where the object is and exits are hidden: nothing else to keep from them
+  if (!hold || e.cls === 'entr' || e.cls === 'exit') return;
+  const rest = restOf(n);
+  const next: Rest = { ...rest };
+  const [tx, ty] = String(css.translate).split(' ').map(parseFloat) as [number, number];
+  const [sx, sy] = String(css.scale).split(' ').map(Number) as [number, number];
+  next.tx = tx;
+  next.ty = ty;
+  next.sx = sx;
+  next.sy = sy;
+  next.rotate = parseFloat(String(css.rotate));
+  next.opacity = Number(css.opacity);
+  for (const c of state.colors) {
+    if (c.hsl) {
+      next.hue += c.hsl.h;
+      next.sat += c.hsl.s;
+      next.light += c.hsl.l;
+    } else if (c.to && colorOf) {
+      const t = colorTargets(n, c.attr);
+      for (const node of t.nodes) (node as HTMLElement).style.setProperty(t.prop, colorOf(c.to), 'important');
+    }
+  }
+  rests.set(n, next);
+  n.style.translate = `${next.tx}px ${next.ty}px`;
+  n.style.rotate = `${next.rotate}deg`;
+  n.style.scale = `${next.sx} ${next.sy}`;
+  n.style.opacity = String(next.opacity);
+  n.style.filter = next.hue || next.light || next.sat ? String(css.filter) : '';
+  for (const k of ['textDecoration', 'fontWeight', 'fontStyle', 'fontFamily'] as const) if (css[k] !== undefined) n.style[k] = String(css[k]);
+}
+
+/** Applies the end state of an effect at once (a step that was already seen). */
+export function settleEffect(root: HTMLElement, e: AnimEffect, colorOf?: ColorOf): void {
+  if (e.cls === 'mediacall') return;
+  const slide = slideOf(root);
+  for (const n of targetsOf(root, e)) {
+    const at = place(slide, n);
+    const { frames } = framesOf(e, at, restOf(n), { w: n.offsetWidth, h: n.offsetHeight });
+    const repeats = repeatOf(e);
+    // an effect that reverses ends where it began
+    commit(n, frames[attrOfEffect(e, 'autoRev') === '1' && Number.isFinite(repeats) ? 0 : frames.length - 1]!, e, colorOf);
+    if (e.cls === 'entr') n.style.visibility = 'visible';
+    if (e.cls === 'exit') n.style.visibility = 'hidden';
+  }
+}
+
+/** Plays one effect. Its end state stays on the node; resolves when it is over (at once if it repeats for ever). */
+export function playEffect(root: HTMLElement, e: AnimEffect, delay: number, dur: number, colorOf?: ColorOf): Promise<void> {
   const nodes = targetsOf(root, e);
   if (!nodes.length) return Promise.resolve();
-  const p = presetInfo(e.cls, e.preset);
-  const kind = p?.kind ?? 'fade';
-  const enter = e.cls === 'entr';
-  const exit = e.cls === 'exit';
-  const slide = root.getBoundingClientRect();
+  if (e.cls === 'mediacall') {
+    window.setTimeout(() => playMedia(nodes, e), delay);
+    return Promise.resolve();
+  }
+  const slide = slideOf(root);
+  const repeats = repeatOf(e);
+  const autoRev = attrOfEffect(e, 'autoRev') === '1';
+  const step = /<p:iterate\b[^>]*type="(wd|lt)"/.exec(effectXml(e).iterate)?.[1] as 'wd' | 'lt' | undefined;
+  const gap = Number(/<p:tmPct val="(\d+)"/.exec(effectXml(e).iterate)?.[1] ?? 10000) / 100000;
   const done: Promise<unknown>[] = [];
   for (const n of nodes) {
-    const r = n.getBoundingClientRect();
-    const k = slide.width / (root.offsetWidth || slide.width);
-    const opts: KeyframeAnimationOptions = { duration: Math.max(1, dur), delay, fill: 'both', easing: 'ease-in-out' };
-    let frames: Keyframe[] = [];
-    const shown = !enter ? { opacity: 1 } : { opacity: 1 };
-    if (enter) n.style.visibility = 'hidden';
-    switch (e.cls) {
-      case 'emph':
-        if (kind === 'spin') frames = [{ transform: 'rotate(0deg)' }, { transform: `rotate(${e.value ? Number(e.value) : 360}deg)` }];
-        else if (kind === 'grow') frames = [{ transform: 'scale(1)' }, { transform: 'scale(1.5)' }];
-        else if (kind === 'pulse') frames = [{ transform: 'scale(1)' }, { transform: 'scale(1.1)' }, { transform: 'scale(1)' }];
-        else if (kind === 'teeter') frames = [{ transform: 'rotate(0)' }, { transform: 'rotate(5deg)' }, { transform: 'rotate(-5deg)' }, { transform: 'rotate(0)' }];
-        else frames = [{ opacity: 1 }, { opacity: 0.4 }, { opacity: 1 }];
-        break;
-      default: {
-        const vis: Keyframe = enter ? { opacity: 0 } : shown;
-        const full: Keyframe = enter ? shown : { opacity: 0 };
-        void vis;
-        const from = (kf: Keyframe): Keyframe[] => (enter ? [kf, {}] : [{}, kf]);
-        if (kind === 'appear') frames = [{ opacity: enter ? 1 : 1 }];
-        else if (kind === 'fade') frames = from({ opacity: 0 });
-        else if (kind === 'fly') {
-          const dir = (e.subtype === 8 ? 'l' : e.subtype === 2 ? 'r' : e.subtype === 1 ? 'u' : 'd') as Dir;
-          const dx = dir === 'l' ? -(r.right - slide.left) / k : dir === 'r' ? (slide.right - r.left) / k : 0;
-          const dy = dir === 'u' ? -(r.bottom - slide.top) / k : dir === 'd' ? (slide.bottom - r.top) / k : 0;
-          frames = from({ transform: `translate(${dx}px,${dy}px)` });
-        } else if (kind === 'wipe') {
-          const dir = e.subtype === 8 ? 'inset(0 100% 0 0)' : e.subtype === 2 ? 'inset(0 0 0 100%)' : e.subtype === 1 ? 'inset(0 0 100% 0)' : 'inset(100% 0 0 0)';
-          frames = from({ clipPath: dir });
-        } else if (kind === 'zoom' || kind === 'float' || kind === 'bounce') frames = from({ transform: kind === 'zoom' ? 'scale(0)' : 'translateY(40px)', opacity: kind === 'zoom' ? 1 : 0 });
-        else if (kind === 'blinds' || kind === 'split' || kind === 'wheel') frames = from({ clipPath: kind === 'split' ? 'inset(50% 0 50% 0)' : kind === 'wheel' ? 'circle(0% at 50% 50%)' : 'inset(0 0 100% 0)' });
-        else frames = from({ opacity: 0 });
-        void full;
-      }
+    const split = step ? splitText(n, step) : undefined;
+    if (split) {
+      // the copy shows while its pieces move; then the object itself takes its place again
+      const before = n.style.visibility;
+      n.style.visibility = 'hidden';
+      split.clone.style.visibility = 'visible';
+      const pieces = split.parts.map((part, i) => animate(slide, part, e, delay + i * gap * dur, dur, repeats, autoRev, colorOf));
+      done.push(
+        Promise.all(pieces).then(() => {
+          split.clone.remove();
+          n.style.visibility = e.cls === 'entr' ? 'visible' : e.cls === 'exit' ? 'hidden' : before;
+        }),
+      );
+      continue;
     }
-    const a = n.animate(frames, opts);
-    done.push(
-      a.finished.then(() => {
-        if (enter) n.style.visibility = 'visible';
-        if (exit) n.style.visibility = 'hidden';
-        // keep the end state out of the animation so later steps can animate the same node
-        a.cancel();
-        n.style.removeProperty('opacity');
-        n.style.removeProperty('transform');
-        n.style.removeProperty('clip-path');
-      }, () => undefined),
-    );
+    done.push(animate(slide, n, e, delay, dur, repeats, autoRev, colorOf));
   }
-  return Promise.all(done).then(() => undefined);
+  return repeats === Infinity ? Promise.resolve() : Promise.all(done).then(() => undefined);
+}
+
+function animate(slide: HTMLElement, n: HTMLElement, e: AnimEffect, delay: number, dur: number, repeats: number, autoRev: boolean, colorOf?: ColorOf): Promise<void> {
+  if (e.cls === 'entr') n.style.visibility = 'hidden';
+  const at = place(slide, n);
+  const size = { w: n.offsetWidth, h: n.offsetHeight };
+  const { frames } = framesOf(e, at, restOf(n), size);
+  const options: KeyframeAnimationOptions = { duration: Math.max(1, dur), delay, fill: 'forwards', easing: 'linear', iterations: repeats * (autoRev ? 2 : 1), direction: autoRev ? 'alternate' : 'normal' };
+  const running = [n.animate(frames.map((f) => f.css), options)];
+  for (const c of frames[frames.length - 1]!.state.colors) {
+    if (!c.to || !colorOf) continue;
+    const t = colorTargets(n, c.attr);
+    for (const node of t.nodes) running.push(node.animate([{}, { [t.prop]: colorOf(c.to) }], { ...options, fill: 'none' }));
+  }
+  return running[0]!.finished.then(
+    () => {
+      commit(n, frames[autoRev ? 0 : frames.length - 1]!, e, colorOf);
+      for (const a of running) a.cancel();
+    },
+    () => undefined,
+  );
 }

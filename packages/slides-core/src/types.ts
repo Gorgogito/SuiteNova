@@ -550,17 +550,14 @@ export interface AnimEffect {
   /** milliseconds */
   delay?: number;
   dur?: number;
-  repeat?: number;
-  rewind?: boolean;
-  autoRev?: boolean;
-  /** by paragraph, motion path, etc. */
-  path?: string;
-  /** for emphasis presets: colour, scale, angle… */
-  value?: number | string;
-  /** trigger shape for interactive sequences */
+  /** the shape whose click starts it (interactive sequence) */
   triggerShape?: string;
-  /** the effect's own time-node XML, kept for presets this model does not generate */
-  rawXml?: string;
+  /** behaviour XML of the effect as PowerPoint writes it, `§` standing for the target; without it the catalogue's is used */
+  xml?: string;
+  /** attributes of the effect's time node (fill, accel, repeatCount…) */
+  attrs?: string;
+  /** `p:iterate`: the text comes in by words or letters */
+  iterate?: string;
 }
 export interface Timing {
   effects: AnimEffect[];

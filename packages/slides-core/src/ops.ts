@@ -130,6 +130,20 @@ export function cloneElement(e: SlideElement): SlideElement {
   return copy;
 }
 
+/** A copy of the shapes of a slide with new ids, and its animations pointing at the copies. */
+export function cloneSlideContent(s: Slide): Pick<Slide, 'shapes' | 'timing'> {
+  const shapes = cloneElements(s.shapes);
+  const map = new Map<string, string>();
+  const pair = (from: SlideElement[], to: SlideElement[]) =>
+    from.forEach((e, i) => {
+      map.set(e.id, to[i]!.id);
+      if (e.kind === 'group') pair(e.children, (to[i] as typeof e).children);
+    });
+  pair(s.shapes, shapes);
+  const effects = s.timing?.effects.map((e) => ({ ...e, id: newId('an'), target: map.get(e.target) ?? e.target, ...(e.triggerShape ? { triggerShape: map.get(e.triggerShape) ?? e.triggerShape } : {}) }));
+  return { shapes, timing: effects?.length ? { effects } : undefined };
+}
+
 export function duplicateSlides(deck: Deck, ids: string[]): { deck: Deck; ids: string[] } {
   const set = new Set(ids);
   const slides: Slide[] = [];
@@ -138,7 +152,7 @@ export function duplicateSlides(deck: Deck, ids: string[]): { deck: Deck; ids: s
   for (const s of deck.slides) {
     slides.push(s);
     if (set.has(s.id)) {
-      const copy: Slide = { ...s, id: newId('s'), shapes: cloneElements(s.shapes), timing: undefined };
+      const copy: Slide = { ...s, id: newId('s'), ...cloneSlideContent(s) };
       slides.push(copy);
       created.push(copy.id);
       for (const sec of sections) {
@@ -218,7 +232,7 @@ export function removeElements(deck: Deck, slideId: string, ids: string[]): Deck
   return updateSlide(deck, slideId, (s) => {
     const shapes = strip(s.shapes);
     // animations of removed shapes go away with them
-    const timing = s.timing && shapes !== s.shapes ? { ...s.timing, effects: s.timing.effects.filter((e) => !set.has(e.target)), rawXml: undefined } : s.timing;
+    const timing = s.timing && shapes !== s.shapes ? { ...s.timing, effects: s.timing.effects.filter((e) => !set.has(e.target)).map((e) => (e.triggerShape && set.has(e.triggerShape) ? { ...e, triggerShape: undefined } : e)), rawXml: undefined } : s.timing;
     return shapes === s.shapes ? s : { ...s, shapes, timing };
   });
 }

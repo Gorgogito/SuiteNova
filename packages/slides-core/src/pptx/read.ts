@@ -4,10 +4,11 @@ import { DEFAULT_CLRMAP } from '../color';
 import { newDeck, newId, officeTheme } from '../defaults';
 import { mapDoc } from '../text';
 import type { PixelEdits } from '@suitenova/image-core';
-import type { AnimEffect, Asset, PicEl, Background, ColorMap, Comment, Deck, Hyperlink, Layout, ListStyle, Master, RunProps, SchemeSlot, Section, Slide, SlideElement, TextBody, Theme, Timing, Transition } from '../types';
+import type { Asset, PicEl, Background, ColorMap, Comment, Deck, Hyperlink, Layout, ListStyle, Master, RunProps, SchemeSlot, Section, Slide, SlideElement, TextBody, Theme, Transition } from '../types';
 import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readListStyle, readTextBody, type DmlCtx } from './dml';
 import { readTree, type ElementCtx } from './elements';
 import { readTableStyles, readTheme } from './themexml';
+import { readTiming } from './timing';
 import { chartOptions } from './chartio';
 
 export interface ReadResult {
@@ -335,7 +336,8 @@ export async function readPptx(data: Uint8Array): Promise<ReadResult> {
     if (tr) slide.transition = tr;
     const creation = /<p14:creationId\b[^>]*\bval="(\d+)"/.exec(sXml);
     if (creation) slide.creationId = creation[1];
-    const timing = readTiming(sXml, findKid(root, 'timing'));
+    const timingRaw = findKid(root, 'timing') ? sliceElement(sXml, 'p:timing') : undefined;
+    const timing = timingRaw ? readTiming(timingRaw) : undefined;
     if (timing) slide.timing = timing;
     // notes and comments
     for (const r of sRels.values()) {
@@ -602,62 +604,6 @@ function readTransition(xml: string, ctx: ElementCtx): Transition | undefined {
 
 // ---- animations
 
-const NODE_TRIGGER: Record<string, AnimEffect['trigger']> = { clickEffect: 'onClick', withEffect: 'withPrev', afterEffect: 'afterPrev' };
-
-function readTiming(xml: string, node: XNode | undefined): Timing | undefined {
-  if (!node) return undefined;
-  const raw = sliceElement(xml, 'p:timing');
-  const effects: AnimEffect[] = [];
-  const walk = (n: XNode) => {
-    if (tagOf(n) === 'cTn' && attrOf(n, 'presetClass') !== undefined) {
-      const cls = attrOf(n, 'presetClass') as AnimEffect['cls'];
-      const spTgt = findSp(n);
-      const trigger = NODE_TRIGGER[attrOf(n, 'nodeType') ?? 'clickEffect'] ?? 'onClick';
-      const e: AnimEffect = {
-        id: newId('an'),
-        target: spTgt?.spid ?? '',
-        cls,
-        preset: numAttr(n, 'presetID') ?? 0,
-        trigger,
-      };
-      const st = numAttr(n, 'presetSubtype');
-      if (st !== undefined) e.subtype = st;
-      if (spTgt?.para) e.para = spTgt.para;
-      const delay = numAttr(findKid(findKid(n, 'stCondLst'), 'cond'), 'delay');
-      if (delay !== undefined && delay >= 0) e.delay = delay;
-      const dur = findDur(n);
-      if (dur !== undefined) e.dur = dur;
-      effects.push(e);
-      return;
-    }
-    for (const k of kidsOf(n)) walk(k);
-  };
-  walk(node);
-  return { effects, rawXml: raw };
-}
-
-function findSp(n: XNode): { spid: string; para?: [number, number] } | undefined {
-  if (tagOf(n) === 'spTgt') {
-    const pr = findKid(findKid(n, 'txEl'), 'pRg');
-    return { spid: attrOf(n, 'spid') ?? '', ...(pr ? { para: [numAttr(pr, 'st') ?? 0, numAttr(pr, 'end') ?? 0] as [number, number] } : {}) };
-  }
-  for (const k of kidsOf(n)) {
-    const r = findSp(k);
-    if (r) return r;
-  }
-  return undefined;
-}
-function findDur(n: XNode): number | undefined {
-  for (const k of kidsOf(n)) {
-    if (tagOf(k) === 'cBhvr') {
-      const d = numAttr(findKid(k, 'cTn'), 'dur');
-      if (d !== undefined && d !== 1) return d;
-    }
-    const r = findDur(k);
-    if (r !== undefined) return r;
-  }
-  return undefined;
-}
 function mapTimingTargets(s: Slide): void {
   const bySrc = new Map<string, string>();
   const visit = (els: SlideElement[]) => {
@@ -667,7 +613,10 @@ function mapTimingTargets(s: Slide): void {
     }
   };
   visit(s.shapes);
-  for (const e of s.timing?.effects ?? []) e.target = bySrc.get(e.target) ?? e.target;
+  for (const e of s.timing?.effects ?? []) {
+    e.target = bySrc.get(e.target) ?? e.target;
+    if (e.triggerShape) e.triggerShape = bySrc.get(e.triggerShape) ?? e.triggerShape;
+  }
 }
 
 // ---- comments

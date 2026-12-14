@@ -262,7 +262,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
         id: 'anAdvanced',
         label: 'Animación avanzada',
         icon: 'animOrder',
-        items: [{ kind: 'custom', id: 'anAdd', label: 'Agregar animación', keytip: 'AA', render: () => <AnimGallery ui={ui} mode="add" /> }, L('slides.anim.pane', 'AP'), S('slides.anim.remove', 'AQ')],
+        items: [{ kind: 'custom', id: 'anAdd', label: 'Agregar animación', keytip: 'AA', render: () => <AnimGallery ui={ui} mode="add" /> }, L('slides.anim.pane', 'AP'), S('slides.anim.copy', 'AC'), S('slides.anim.remove', 'AQ')],
       },
       {
         id: 'anTime',

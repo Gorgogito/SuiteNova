@@ -1,4 +1,4 @@
-import { newEffect, updateSlide, withTiming, type AnimEffect, type PresetInfo, type Slide, type Transition } from '@suitenova/slides-core';
+import { copyEffect, customPathEffect, newEffect, presetInfo, presetPatch, updateSlide, withDuration, withTiming, type AnimEffect, type PathSegment, type PresetInfo, type Slide, type Transition } from '@suitenova/slides-core';
 import type { SlidesCtl } from './ctl';
 
 /** Operations of the Animations and Transitions tabs on the current slide. Each is one undo step. */
@@ -14,21 +14,66 @@ function setEffects(c: SlidesCtl, label: string, fn: (list: AnimEffect[]) => Ani
 export function addEffect(c: SlidesCtl, preset: PresetInfo): void {
   const targets = c.selection.filter((id) => c.element(id));
   if (!targets.length) return void c.say('Seleccione un objeto para animarlo.');
-  const made = targets.map((id) => newEffect(id, preset));
-  setEffects(c, 'Agregar animación', (l) => [...l, ...made]);
-  c.selEffect = made[made.length - 1]!.id;
+  append(c, targets.map((id) => newEffect(id, preset)), 'Agregar animación');
+}
+
+function append(c: SlidesCtl, made: AnimEffect[], label: string): void {
+  setEffects(c, label, (l) => [...l, ...made]);
+  c.selEffect = made[made.length - 1]?.id ?? c.selEffect;
   c.touch();
 }
 
-/** Applies the animation chosen in the gallery: replaces the selected one (keeping its timing), else adds. */
+/** Applies the animation chosen in the gallery: replaces the selected one (keeping when it starts), else adds. */
 export function applyEffect(c: SlidesCtl, preset: PresetInfo): void {
   const sel = effectsOf(c.slide).find((e) => e.id === c.selEffect && c.selection.includes(e.target));
   if (!sel) return addEffect(c, preset);
-  patchEffect(c, sel.id, { cls: preset.cls, preset: preset.id, subtype: preset.subtypes?.[0]?.id, rawXml: undefined } as Partial<AnimEffect>, 'Cambiar animación');
+  const patch = presetPatch(preset);
+  editEffect(c, (e) => ({ ...e, ...patch }));
+}
+
+/** The effect and, when it goes by paragraph, its sisters for the other paragraphs. */
+export function sameBuild(c: SlidesCtl, sel: AnimEffect): AnimEffect[] {
+  if (!sel.para) return [sel];
+  return effectsOf(c.slide).filter((e) => e.para && e.target === sel.target && e.cls === sel.cls && e.preset === sel.preset && e.triggerShape === sel.triggerShape);
+}
+
+/** Changes the selected effect (and its paragraphs) with `fn`. */
+export function editEffect(c: SlidesCtl, fn: (e: AnimEffect) => AnimEffect, label = 'Cambiar animación'): void {
+  const sel = selectedEffect(c);
+  if (!sel) return;
+  const ids = new Set(sameBuild(c, sel).map((e) => e.id));
+  setEffects(c, label, (l) => l.map((e) => (ids.has(e.id) ? fn(e) : e)));
 }
 
 export function patchEffect(c: SlidesCtl, id: string, patch: Partial<AnimEffect>, label = 'Cambiar animación'): void {
-  setEffects(c, label, (l) => l.map((e) => (e.id === id ? { ...e, ...patch, rawXml: undefined } : e)));
+  setEffects(c, label, (l) => l.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+}
+
+export function setOption(c: SlidesCtl, subtype: number): void {
+  editEffect(c, (e) => {
+    const info = presetInfo(e.cls, e.preset)!;
+    return withDuration({ ...e, ...presetPatch(info, subtype) }, e.dur ?? 500);
+  });
+}
+
+/** The text of an object all at once, or one animation per paragraph. */
+export function setByParagraph(c: SlidesCtl, on: boolean): void {
+  const sel = selectedEffect(c);
+  const el = sel && c.element(sel.target);
+  if (!sel || el?.kind !== 'shape' || !el.text) return void c.say('Seleccione la animación de un objeto con texto.');
+  const paragraphs: number[] = [];
+  (el.text.doc as { content?: unknown[] }).content?.forEach((p, i) => JSON.stringify(p).includes('"text"') && paragraphs.push(i));
+  if (on === !!sel.para || (on && !paragraphs.length)) return;
+  const group = new Set(sameBuild(c, sel).map((e) => e.id));
+  const made: AnimEffect[] = on ? paragraphs.map((p, i) => ({ ...copyEffect(sel, sel.target), para: [p, p], trigger: i === 0 ? sel.trigger : 'onClick' })) : [{ ...copyEffect(sel, sel.target), para: undefined }];
+  setEffects(c, 'Secuencia del texto', (l) => {
+    const at = l.findIndex((e) => group.has(e.id));
+    const rest = l.filter((e) => !group.has(e.id));
+    rest.splice(at, 0, ...made);
+    return rest;
+  });
+  c.selEffect = made[0]!.id;
+  c.touch();
 }
 
 export function removeEffect(c: SlidesCtl, id: string): void {
@@ -40,17 +85,63 @@ export function removeEffect(c: SlidesCtl, id: string): void {
 }
 
 export function moveEffect(c: SlidesCtl, id: string, delta: -1 | 1): void {
+  moveEffectTo(c, id, effectsOf(c.slide).findIndex((e) => e.id === id) + delta);
+}
+
+export function moveEffectTo(c: SlidesCtl, id: string, to: number): void {
   setEffects(c, 'Reordenar animaciones', (l) => {
     const i = l.findIndex((e) => e.id === id);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= l.length) return l;
+    if (i < 0 || to < 0 || to >= l.length || i === to) return l;
     const out = [...l];
-    [out[i], out[j]] = [out[j]!, out[i]!];
+    out.splice(to, 0, ...out.splice(i, 1));
     return out;
   });
 }
 
 export const selectedEffect = (c: SlidesCtl): AnimEffect | undefined => effectsOf(c.slide).find((e) => e.id === c.selEffect);
+
+/** The animation painter: the effects of the selected object, to be given to the next one clicked. */
+export function copyAnimation(c: SlidesCtl): void {
+  if (c.animPainter) c.animPainter = null;
+  else {
+    const list = effectsOf(c.slide).filter((e) => c.selection.length === 1 && e.target === c.selection[0]);
+    if (!list.length) return void c.say('Seleccione un objeto animado para copiar su animación.');
+    c.animPainter = list;
+  }
+  c.touch();
+}
+
+export function pasteAnimation(c: SlidesCtl, target: string): void {
+  const source = c.animPainter;
+  c.animPainter = null;
+  if (!source) return c.touch();
+  // paragraph animations become one animation of the whole object
+  const seen = new Set<string>();
+  const made: AnimEffect[] = [];
+  for (const e of source) {
+    const key = `${e.cls}:${e.preset}`;
+    if (e.para && seen.has(key)) continue;
+    if (e.para) seen.add(key);
+    made.push({ ...copyEffect(e, target), para: undefined });
+  }
+  // the animations of the object are replaced, as PowerPoint does
+  setEffects(c, 'Copiar animación', (l) => [...l.filter((e) => e.target !== target), ...made]);
+  c.touch();
+}
+
+/** Adds a motion path the user drew: points in slide points, the first one is where the object starts. */
+export function addDrawnPath(c: SlidesCtl, target: string, nodes: { x: number; y: number; hin?: { x: number; y: number }; hout?: { x: number; y: number } }[]): void {
+  const { w, h } = c.deck.size;
+  const start = nodes[0]!;
+  const rel = (p: { x: number; y: number }): [number, number] => [(p.x - start.x) / w, (p.y - start.y) / h];
+  const segments: PathSegment[] = [{ c: 'M', p: [[0, 0]] }];
+  for (let i = 1; i < nodes.length; i++) {
+    const a = nodes[i - 1]!;
+    const b = nodes[i]!;
+    segments.push(a.hout || b.hin ? { c: 'C', p: [rel(a.hout ?? a), rel(b.hin ?? b), rel(b)] } : { c: 'L', p: [rel(b)] });
+  }
+  append(c, [customPathEffect(target, segments)], 'Trayectoria personalizada');
+}
 
 // ---------------------------------------------------------------------------------------------- transitions
 

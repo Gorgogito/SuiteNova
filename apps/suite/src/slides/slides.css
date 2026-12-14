@@ -506,7 +506,24 @@
 .sl-animlist__cls--entr { color: #2e9d4b; }
 .sl-animlist__cls--exit { color: #c0392b; }
 .sl-animlist__cls--emph { color: #d6a100; }
-.sl-animpane footer { display: flex; gap: 6px; }
+.sl-animpane footer { display: flex; gap: 6px; flex-wrap: wrap; }
+.sl-effects--anim .sl-effects__group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; }
+.sl-effects--anim .sl-swatchtitle { grid-column: 1 / -1; }
+.sl-effects--anim button { font-size: 12px; }
+.sl-timing-cols { display: flex; gap: 10px; align-items: flex-start; }
+.sl-timing-cols .sl-timing { gap: 1px; }
+.sl-timing-cols .sl-check { min-height: 22px; margin: 0; padding: 0; }
+.sl-animlist__trigger { font-size: 12px; font-weight: 600; margin-top: 6px; }
+.sl-animlist__bar { display: block; height: 4px; border-radius: 2px; background: #2e9d4b; max-width: 100%; }
+.sl-animlist__bar--exit { background: #c0392b; }
+.sl-animlist__bar--emph { background: #d6a100; }
+.sl-animlist__bar--path { background: #0f6cbd; }
+.sl-animlist__cls--path { color: #0f6cbd; }
+.sl-motion path { fill: none; stroke: #0f6cbd; stroke-dasharray: 5 4; }
+.sl-motion .sl-motion__arm { stroke: #888; stroke-dasharray: none; }
+.sl-motion circle { fill: #fff; stroke: #0f6cbd; cursor: move; pointer-events: all; }
+.sl-motion circle.sl-motion__start { fill: #2e9d4b; stroke: #2e9d4b; cursor: default; }
+.sl-motion circle.sl-motion__end { fill: #c0392b; stroke: #c0392b; }
 .sl-pane__empty { color: var(--colorNeutralForeground3); font-size: 12px; }
 
 /* dialogs */

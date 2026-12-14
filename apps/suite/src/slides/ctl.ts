@@ -4,7 +4,7 @@ import {
   addSlide,
   alignElements,
   chainFor,
-  cloneElement,
+  cloneElement, cloneSlideContent,
   deleteSlides,
   applyTableStyle,
   distributeElements,
@@ -76,7 +76,7 @@ import { SlidesImageOcr } from './ocr-images';
 import { SlidesReader } from './read-aloud';
 
 export type SlidesView = 'normal' | 'sorter' | 'reading' | 'outline' | 'master' | 'notes';
-export type Tool = { kind: 'select' } | { kind: 'text' } | { kind: 'shape'; prst: string } | { kind: 'freeform'; mode: 'polygon' | 'curve' | 'scribble' } | { kind: 'line'; prst: string };
+export type Tool = { kind: 'select' } | { kind: 'text' } | { kind: 'shape'; prst: string } | { kind: 'freeform'; mode: 'polygon' | 'curve' | 'scribble'; /** draws the motion path of this object instead of a shape */ motion?: string } | { kind: 'line'; prst: string };
 
 interface Snapshot {
   deck: Deck;
@@ -174,6 +174,8 @@ export class SlidesCtl {
   message = '';
   /** the animation selected in the animation pane */
   selEffect: string | null = null;
+  /** the animation painter: what will be given to the next object clicked */
+  animPainter: import('@suitenova/slides-core').AnimEffect[] | null = null;
   /** the comment (thread) selected in the comments pane */
   selComment: string | null = null;
   /** the comment being written or edited in the comments pane */
@@ -861,7 +863,7 @@ export class SlidesCtl {
     const c = this.clip;
     if (!c) return;
     if (c.slides?.length && !c.els.length) {
-      const copies = c.slides.map((s) => ({ ...s, id: newId('s'), shapes: s.shapes.map(cloneElement), timing: undefined }));
+      const copies = c.slides.map((s) => ({ ...s, id: newId('s'), ...cloneSlideContent(s) }));
       const at = this.index;
       this.apply('Pegar diapositivas', (d) => {
         const slides = [...d.slides];

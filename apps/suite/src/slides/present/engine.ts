@@ -1,4 +1,4 @@
-import { presetInfo, type AnimEffect, type Deck, type Slide } from '@suitenova/slides-core';
+import { totalDuration, type AnimEffect, type Deck, type Slide } from '@suitenova/slides-core';
 
 /*
  * The logic of a slide show, independent of the screen: which slides are shown, how animations split a slide into steps ("builds"),
@@ -10,9 +10,7 @@ export interface Build {
   groups: AnimEffect[][];
 }
 
-/** The click groups of a slide: group 0 runs when the slide appears (effects before the first click), then one per click. */
-export function clickGroups(slide: Slide): AnimEffect[][] {
-  const effects = slide.timing?.effects ?? [];
+function groupsOf(effects: AnimEffect[]): AnimEffect[][] {
   const groups: AnimEffect[][] = [[]];
   for (const e of effects) {
     if (e.trigger === 'onClick') groups.push([e]);
@@ -21,23 +19,42 @@ export function clickGroups(slide: Slide): AnimEffect[][] {
   return groups;
 }
 
+/** The click groups of a slide: group 0 runs when the slide appears (effects before the first click), then one per click. */
+export const clickGroups = (slide: Slide): AnimEffect[][] => groupsOf((slide.timing?.effects ?? []).filter((e) => !e.triggerShape));
+
+/** The animations started by clicking a shape, one click after another. */
+export function triggerGroups(slide: Slide): Map<string, AnimEffect[][]> {
+  const by = new Map<string, AnimEffect[]>();
+  for (const e of slide.timing?.effects ?? []) {
+    if (!e.triggerShape) continue;
+    const list = by.get(e.triggerShape);
+    if (list) list.push(e);
+    else by.set(e.triggerShape, [e]);
+  }
+  return new Map([...by].map(([shape, list]) => [shape, groupsOf(list).filter((g) => g.length)]));
+}
+
 /** How many clicks a slide takes before the next slide (the number of click groups). */
 export const clickCount = (slide: Slide): number => Math.max(0, clickGroups(slide).length - 1);
 
-/** Ids of elements that start hidden: the targets of entrance effects (until their effect has played). */
+/** Ids of elements that are hidden after `playedUpTo` clicks: entrances still to come and exits already played. */
 export function initiallyHidden(slide: Slide, playedUpTo: number): Set<string> {
   const hidden = new Set<string>();
+  const seen = new Set<string>();
   const groups = clickGroups(slide);
-  groups.forEach((g, gi) => {
+  const later = [...triggerGroups(slide).values()].flat();
+  [...groups, ...later].forEach((g, gi) => {
     for (const e of g) {
-      if (e.para) continue;
-      if (e.cls === 'entr') {
-        if (gi > playedUpTo) hidden.add(e.target);
-        else hidden.delete(e.target);
-      } else if (e.cls === 'exit') {
-        if (gi <= playedUpTo) hidden.add(e.target);
-        else hidden.delete(e.target);
+      if (e.para || (e.cls !== 'entr' && e.cls !== 'exit')) continue;
+      const played = gi < groups.length && gi <= playedUpTo;
+      // what an object looks like before its first effect: hidden if that effect brings it in
+      if (!seen.has(e.target)) {
+        seen.add(e.target);
+        if (e.cls === 'entr') hidden.add(e.target);
       }
+      if (!played) continue;
+      if (e.cls === 'entr') hidden.delete(e.target);
+      else hidden.add(e.target);
     }
   });
   return hidden;
@@ -49,14 +66,13 @@ export function timeline(group: AnimEffect[]): { e: AnimEffect; start: number; d
   let prevEnd = 0;
   let prevStart = 0;
   group.forEach((e, i) => {
-    const dur = e.dur ?? 500;
     let start: number;
     if (i === 0 || e.trigger === 'onClick') start = e.delay ?? 0;
     else if (e.trigger === 'afterPrev') start = prevEnd + (e.delay ?? 0);
     else start = prevStart + (e.delay ?? 0);
-    out.push({ e, start, dur });
+    out.push({ e, start, dur: e.dur ?? 500 });
     prevStart = start;
-    prevEnd = Math.max(prevEnd, start + dur);
+    prevEnd = Math.max(prevEnd, start + totalDuration(e));
   });
   return out;
 }
@@ -213,6 +229,3 @@ export class Show {
     return [...this.times].map(([index, ms]) => ({ index, ms }));
   }
 }
-
-/** The animation presets that need the element's rectangle to build their keyframes. */
-export const needsGeometry = (e: AnimEffect): boolean => presetInfo(e.cls, e.preset)?.kind === 'fly';

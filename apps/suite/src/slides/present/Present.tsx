@@ -1,10 +1,10 @@
 import { t } from '@suitenova/core-ui';
-import type { Deck, Hyperlink, Slide } from '@suitenova/slides-core';
+import { chainFor, clrCss, colorContext, type Deck, type Hyperlink, type Slide } from '@suitenova/slides-core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SlidesCtl } from '../ctl';
 import { SlideCanvas } from '../render/SlideCanvas';
-import { clickGroups, initiallyHidden, Show, timeline, type ShowMessage, type ShowSettings } from './engine';
-import { playEffect, playTransition, setVisible, targetsOf, transitionMs } from './fx';
+import { clickGroups, initiallyHidden, Show, timeline, triggerGroups, type ShowMessage, type ShowSettings } from './engine';
+import { playEffect, playTransition, setVisible, settleEffect, targetsOf, transitionMs, type ColorOf } from './fx';
 
 export interface PresentRequest {
   from: 'start' | 'current';
@@ -72,8 +72,13 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
   // ---- state of the slide on screen: a layer per slide so that a transition can show both
   const [layers, setLayers] = useState<{ pos: number; key: number }[]>([{ pos: show.state.pos, key: 0 }]);
   const keyRef = useRef(0);
-  const shownPos = useRef(show.state.pos);
+  // -1 until the first slide has started
+  const shownPos = useRef(-1);
   const shownBuild = useRef(0);
+  /** the step a new layer is drawn at (-1: nothing played yet) */
+  const settled = useRef(-1);
+  /** clicks already made on each shape that starts animations */
+  const triggered = useRef(new Map<string, number>());
 
   const slideAt = (pos: number): Slide => deck.slides[show.order[pos]!]!;
 
@@ -164,33 +169,36 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
         const key = ++keyRef.current;
         const oldPos = shownPos.current;
         shownPos.current = cur.pos;
-        shownBuild.current = 0;
+        shownBuild.current = cur.build;
+        // coming back to a slide shows it as it was left, without replaying
+        settled.current = cur.build > 0 ? cur.build : -1;
+        triggered.current.clear();
         busy.current = true;
-        setLayers([{ pos: oldPos, key: keyRef.current - 1 }, { pos: cur.pos, key }]);
+        setLayers(oldPos < 0 ? [{ pos: cur.pos, key }] : [{ pos: oldPos, key: key - 1 }, { pos: cur.pos, key }]);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const holder = root.current;
         const nodes = holder?.querySelectorAll<HTMLElement>('.sl-layer');
         if (nodes && nodes.length >= 2) {
           const [o, n] = [nodes[0]!, nodes[nodes.length - 1]!];
-          const tr = slide.transition;
-          await playTransition(o, n, tr);
+          await playTransition(o, n, slide.transition);
         }
         setLayers([{ pos: cur.pos, key }]);
         await new Promise((r) => requestAnimationFrame(r));
         busy.current = false;
         // the automatic effects at the start of the slide
-        await playGroup(layerRoot(), groups[0] ?? []);
-        if (cur.build > 0) for (let b = 1; b <= cur.build; b++) await playGroup(layerRoot(), groups[b] ?? []);
-        shownBuild.current = cur.build;
+        if (settled.current < 0) await playGroup(layerRoot(), slide, groups[0] ?? []);
         scheduleAdvance(slide);
       } else if (cur.build > shownBuild.current) {
-        for (let b = shownBuild.current + 1; b <= cur.build; b++) await playGroup(layerRoot(), groups[b] ?? []);
+        const from = shownBuild.current + 1;
         shownBuild.current = cur.build;
+        for (let b = from; b <= cur.build; b++) await playGroup(layerRoot(), slide, groups[b] ?? []);
         scheduleAdvance(slide);
       } else if (cur.build < shownBuild.current) {
         // going back: draw the slide again at that step
         const key = ++keyRef.current;
         shownBuild.current = cur.build;
+        settled.current = cur.build;
+        triggered.current.clear();
         setLayers([{ pos: cur.pos, key }]);
       }
     };
@@ -203,10 +211,11 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
     return nodes ? nodes[nodes.length - 1]! : (root.current as HTMLElement);
   };
 
-  const playGroup = async (rootEl: HTMLElement, group: ReturnType<typeof clickGroups>[number]) => {
+  const playGroup = async (rootEl: HTMLElement, slide: Slide, group: ReturnType<typeof clickGroups>[number]) => {
     if (!group.length) return;
     const tl = timeline(group);
-    await Promise.all(tl.map(({ e, start, dur }) => playEffect(rootEl, e, start, dur)));
+    const colors = colorsOf(deck, slide);
+    await Promise.all(tl.map(({ e, start, dur }) => playEffect(rootEl, e, start, dur, colors)));
   };
 
   // ---- automatic advance (rehearsed or set timings)
@@ -313,6 +322,17 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
       setLive({ pts: [p.x, p.y], color: tool === 'pen' ? '#e81123' : '#ffe34d', w: tool === 'pen' ? 3 : 18, hl: tool === 'highlighter' });
       return;
     }
+    // a click on a shape that starts animations plays the next of them instead of advancing
+    const slide = slideAt(show.state.pos);
+    const triggers = triggerGroups(slide);
+    for (let node = (e.target as HTMLElement).closest<HTMLElement>('[data-id]'); node && tool !== 'laser'; node = node.parentElement?.closest<HTMLElement>('[data-id]') ?? null) {
+      const list = triggers.get(node.dataset.id!);
+      if (!list?.length) continue;
+      const at = triggered.current.get(node.dataset.id!) ?? 0;
+      triggered.current.set(node.dataset.id!, at + 1);
+      void playGroup(layerRoot(), slide, list[at % list.length]!);
+      return;
+    }
     const link = (e.target as HTMLElement).closest<HTMLElement>('[data-link]');
     if (link) {
       follow(JSON.parse(link.dataset.link!) as Hyperlink);
@@ -381,7 +401,7 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
         {layers.map((l) => (
           <div key={l.key} className="sl-layer" data-pos={l.pos} style={{ position: 'absolute', inset: 0 }}>
             <div style={{ transform: `scale(${scale})`, transformOrigin: '0 0', width: deck.size.w, height: deck.size.h }}>
-              <LayerSlide deck={deck} slide={slideAt(l.pos)} index={show.order[l.pos]!} urls={ctl.urls} build={l.key === cur.key ? shownBuildFor(state.build, l.pos, shownPos.current) : 0} prompts={ctl.showPromptsInShow} onLink={follow} />
+              <LayerSlide deck={deck} slide={slideAt(l.pos)} index={show.order[l.pos]!} urls={ctl.urls} build={l.key === cur.key && l.pos === shownPos.current ? settled.current : -1} prompts={ctl.showPromptsInShow} onLink={follow} />
               <svg className="sl-ink" width={deck.size.w} height={deck.size.h} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
                 {l.key === cur.key &&
                   strokes.map((s, i) => (
@@ -432,38 +452,44 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
   );
 }
 
-function shownBuildFor(build: number, pos: number, shownPos: number): number {
-  return pos === shownPos ? build : 0;
-}
-
 export const firstText = (s: Slide): string => {
   for (const e of s.shapes) if (e.kind === 'shape' && e.ph && (e.ph.type === 'title' || e.ph.type === 'ctrTitle')) return JSON.stringify(e.text?.doc ?? '').match(/"text":"([^"]*)"/)?.[1] ?? '';
   return '';
 };
 
+/** The colours an effect names, as this slide's theme gives them. */
+const colorsOf = (deck: Deck, slide: Slide): ColorOf => {
+  const cc = colorContext(chainFor(deck, slide));
+  return (c) => clrCss(c, cc);
+};
+
 /**
  * One slide in the show. Its animated objects start hidden (entrances) and are shown by the player; when it is drawn at a given
- * build (after going back) they are in the state of that step.
+ * step (after going back) they are put in the state of that step.
  */
 function LayerSlide({ deck, slide, index, urls, build, prompts, onLink }: { deck: Deck; slide: Slide; index: number; urls: SlidesCtl['urls']; build: number; prompts: boolean; onLink: (h: Hyperlink) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const hidden = useMemo(() => initiallyHidden(slide, build), [slide, build]);
+  const hidden = useMemo(() => initiallyHidden(slide, -1), [slide]);
+  // only the step the layer was created at: later steps are played
+  const settledAt = useRef(build);
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    // paragraph-level effects: hide the paragraphs that have not appeared yet
     const groups = clickGroups(slide);
-    groups.forEach((g, gi) => {
-      for (const e of g) {
-        if (!e.para) continue;
-        const nodes = targetsOf(root, e);
-        if (e.cls === 'entr') setVisible(nodes, gi <= build);
-        else if (e.cls === 'exit') setVisible(nodes, gi > build);
-      }
-    });
+    const effects = [...groups, ...[...triggerGroups(slide).values()].flat()];
+    // paragraphs that have not appeared yet are hidden one by one
+    const seen = new Set<string>();
+    for (const e of effects.flat()) {
+      const key = `${e.target}:${e.para?.[0]}`;
+      if (!e.para || (e.cls !== 'entr' && e.cls !== 'exit') || seen.has(key)) continue;
+      seen.add(key);
+      setVisible(targetsOf(root, e), e.cls === 'exit');
+    }
+    const colors = colorsOf(deck, slide);
+    for (let g = 0; g <= settledAt.current; g++) for (const e of groups[g] ?? []) settleEffect(root, e, colors);
     // media that starts by itself
     root.querySelectorAll<HTMLMediaElement>('video[data-autoplay], audio[data-autoplay]').forEach((m) => void m.play().catch(() => undefined));
-  }, [slide, build]);
+  }, [deck, slide]);
   return (
     <div ref={ref} style={{ position: 'absolute', left: 0, top: 0 }}>
       {hidden.size > 0 && <style>{[...hidden].map((id) => `[data-id="${CSS.escape(id)}"]{visibility:hidden}`).join('')}</style>}

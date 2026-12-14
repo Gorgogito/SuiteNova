@@ -20,7 +20,7 @@ import { ocrCommands } from './commands-ocr';
 import { voiceCommands } from './commands-voice';
 import { remakePicture } from './pichost';
 import { reviewCommands2 } from './commands-review2';
-import { effectsOf, moveEffect, removeEffect, transitionToAll } from './animctl';
+import { effectsOf, copyAnimation, moveEffect, removeEffect, transitionToAll } from './animctl';
 
 export type SlidesDialog =
   | 'about'
@@ -392,6 +392,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.trans.applyAll', label: 'Aplicar a todas las diapositivas', icon: 'copy', enabled: () => !!c.slide.transition, run: () => transitionToAll(c) });
   add({ id: 'slides.anim.preview', label: 'Vista previa de las animaciones', icon: 'play', enabled: () => effectsOf(c.slide).length > 0, run: () => ui.present('current', { preview: 'animation' }) });
   add({ id: 'slides.anim.pane', label: 'Panel de animación', icon: 'animOrder', checked: () => c.pane === 'animations', run: () => ((c.pane = c.pane === 'animations' ? 'none' : 'animations'), c.touch()) });
+  add({ id: 'slides.anim.copy', label: 'Copiar animación', icon: 'sparkles', checked: () => !!c.animPainter, enabled: () => !!c.animPainter || (c.selection.length === 1 && effectsOf(c.slide).some((e) => e.target === c.selection[0])), run: () => copyAnimation(c) });
   add({ id: 'slides.anim.remove', label: 'Quitar la animación', icon: 'trash', enabled: () => !!c.selEffect && effectsOf(c.slide).some((e) => e.id === c.selEffect), run: () => c.selEffect && removeEffect(c, c.selEffect) });
   add({ id: 'slides.anim.earlier', label: 'Mover antes', icon: 'moveUp', enabled: () => !!c.selEffect, run: () => c.selEffect && moveEffect(c, c.selEffect, -1) });
   add({ id: 'slides.anim.later', label: 'Mover después', icon: 'moveDown', enabled: () => !!c.selEffect, run: () => c.selEffect && moveEffect(c, c.selEffect, 1) });
