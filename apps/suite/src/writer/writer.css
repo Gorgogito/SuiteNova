@@ -120,7 +120,7 @@
 .nw-doc .nw-listed > li {
   list-style-type: none !important;
 }
-.nw-doc p[data-label]::before {
+.nw-doc :is(p, div.nw-p)[data-label]::before {
   content: attr(data-label);
   display: inline-block;
   box-sizing: border-box;
@@ -133,14 +133,14 @@
   font-style: var(--nw-num-style, inherit);
   color: var(--nw-num-color, inherit);
 }
-.nw-doc p[data-label][data-suffix]::before {
+.nw-doc :is(p, div.nw-p)[data-label][data-suffix]::before {
   min-width: 0;
 }
-.nw-doc p[data-label][data-align='right']::before {
+.nw-doc :is(p, div.nw-p)[data-label][data-align='right']::before {
   width: var(--nw-hang, 18pt);
   text-align: right;
 }
-.nw-doc p[data-picture]::before {
+.nw-doc :is(p, div.nw-p)[data-picture]::before {
   content: '';
   height: 0.8em;
   background: var(--nw-num-picture) no-repeat left center / 0.75em;
@@ -900,12 +900,12 @@
 .nw-doc del.nw-del {
   text-decoration-thickness: 1px;
 }
-.nw-doc p.nw-pins::after,
-.nw-doc p.nw-pdel::after {
+.nw-doc :is(p, div.nw-p).nw-pins::after,
+.nw-doc :is(p, div.nw-p).nw-pdel::after {
   content: '¶';
   color: #b32424;
 }
-.nw-doc p.nw-pdel::after {
+.nw-doc :is(p, div.nw-p).nw-pdel::after {
   text-decoration: line-through;
 }
 /* markup display */
@@ -918,16 +918,16 @@
 .nw-mk-none del.nw-del {
   display: none;
 }
-.nw-mk-simple p:has(ins.nw-ins, del.nw-del),
-.nw-mk-simple p.nw-pins {
+.nw-mk-simple :is(p, div.nw-p):has(ins.nw-ins, del.nw-del),
+.nw-mk-simple :is(p, div.nw-p).nw-pins {
   box-shadow: -10px 0 0 -8px #c00000;
 }
-.nw-mk-none p.nw-pins::after,
-.nw-mk-none p.nw-pdel::after,
-.nw-mk-simple p.nw-pins::after,
-.nw-mk-simple p.nw-pdel::after,
-.nw-mk-original p.nw-pins::after,
-.nw-mk-original p.nw-pdel::after {
+.nw-mk-none :is(p, div.nw-p).nw-pins::after,
+.nw-mk-none :is(p, div.nw-p).nw-pdel::after,
+.nw-mk-simple :is(p, div.nw-p).nw-pins::after,
+.nw-mk-simple :is(p, div.nw-p).nw-pdel::after,
+.nw-mk-original :is(p, div.nw-p).nw-pins::after,
+.nw-mk-original :is(p, div.nw-p).nw-pdel::after {
   content: none;
 }
 .nw-mk-original ins.nw-ins {
@@ -936,6 +936,26 @@
 .nw-mk-original del.nw-del {
   color: inherit;
   text-decoration: none;
+}
+/* tracked rows of a table */
+.nw-doc tr.nw-row-ins > * {
+  background: color-mix(in srgb, #1a7f37 12%, transparent);
+}
+.nw-doc tr.nw-row-del > * {
+  background: color-mix(in srgb, #c62828 12%, transparent);
+  text-decoration: line-through;
+}
+.nw-mk-simple tr.nw-row-ins > *,
+.nw-mk-none tr.nw-row-ins > *,
+.nw-mk-simple tr.nw-row-del > *,
+.nw-mk-none tr.nw-row-del > * {
+  background: none;
+  text-decoration: none;
+}
+.nw-mk-simple tr.nw-row-del,
+.nw-mk-none tr.nw-row-del,
+.nw-mk-original tr.nw-row-ins {
+  display: none;
 }
 .nw-mk-none .nw-comment,
 .nw-mk-original .nw-comment {
@@ -1155,11 +1175,11 @@
 .nw-doc .nw-dstrike { text-decoration: line-through; text-decoration-style: double; }
 
 /* ---- hyphenation, column breaks ---- */
-.nw-doc.nw-hyphens p.nw-p {
+.nw-doc.nw-hyphens :is(p, div.nw-p).nw-p {
   hyphens: auto;
   -webkit-hyphens: auto;
 }
-.nw-doc p.nw-p[data-col-break] {
+.nw-doc :is(p, div.nw-p).nw-p[data-col-break] {
   break-before: column;
 }
 .nw-doc .nw-group-content {
@@ -1373,3 +1393,159 @@
 .nw-ccb-repeating { outline: 1px dashed #8a8a8a; outline-offset: 4px; }
 tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
 .nw-ccb-item + .nw-ccb-item { border-top: 1px dotted #b0b0b0; }
+
+/* ---- views: split, side by side, reading and several pages ---- */
+.nw-panes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nw-panes > .nw-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.nw-split {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 4px solid var(--colorNeutralStroke1, #bbb);
+  background: #fff;
+}
+.nw-split-mount {
+  margin: 0 auto;
+  padding: 16px 0 40px;
+}
+.nw-split-doc {
+  position: relative;
+  padding: 0 96px;
+  box-sizing: border-box;
+  outline: none;
+}
+.nw-side {
+  flex: 0 0 44%;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--colorNeutralStroke2, #ccc);
+  min-width: 0;
+}
+.nw-side header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.nw-side iframe {
+  flex: 1;
+  border: 0;
+  background: #fff;
+}
+.nw-reading,
+.nw-grid {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.nw-reading {
+  background: #fbfaf7;
+  color: #000;
+}
+.nw-reading header,
+.nw-grid header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+.nw-reading header span {
+  display: flex;
+  gap: 6px;
+}
+.nw-reading footer {
+  text-align: center;
+  padding: 8px;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.nw-reading-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  padding: 0 12px;
+}
+.nw-reading-turn {
+  border: 0;
+  background: none;
+  font-size: 40px;
+  cursor: pointer;
+  color: inherit;
+}
+.nw-reading-turn:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+.nw-reading-flow {
+  flex: 1;
+  min-width: 0;
+  max-width: 1100px;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.nw-reading-columns {
+  height: 100%;
+  columns: 2 24em;
+  column-gap: 48px;
+  column-fill: auto;
+}
+.nw-reading-columns > .nw-doc {
+  position: static;
+}
+/* the sections carry the margins and width of the page: here the column decides */
+.nw-reading-columns section.nw-section {
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.nw-reading-flow img,
+.nw-reading-flow table {
+  max-width: 100%;
+}
+.nw-grid {
+  background: #d9d9d9;
+  color: #000;
+}
+.nw-grid-pages {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  justify-content: center;
+  align-content: flex-start;
+  padding: 16px;
+}
+.nw-grid-page {
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  cursor: pointer;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
+  text-align: left;
+}
+@media print {
+  .nw-split,
+  .nw-side {
+    display: none;
+  }
+}

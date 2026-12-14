@@ -1,5 +1,6 @@
 export * from './line-metrics';
 export * from './fields';
+export * from './combine';
 export * from './number-words';
 export * from './field-formula';
 export { fieldInstr, parseFieldInstr, type FieldSpec } from './docx/shared';

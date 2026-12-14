@@ -20,7 +20,7 @@ import { inheritedDef, isList, type ListDef, type ListLevel } from '../lists';
 import { anchorXml, keptAnchor } from './anchor';
 import { shapeStyleXml, type ShapeStyle } from './shape-style';
 import { splitInstr } from '../fields';
-import type { RowRepeat } from '../schema';
+import type { RowChange, RowRepeat } from '../schema';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
 import { commentsExtendedXml, commentsXml, customXmlParts, footnotesXml, settingsXml, watermarkParagraph, type NoteOut } from './writer-parts';
 
@@ -879,7 +879,9 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
         item = repeat.item;
       }
     }
-    out += rowIndex++ === 0 && t.attrs.headerRow ? '<w:tr><w:trPr><w:tblHeader/></w:trPr>' : '<w:tr>';
+    const change = row.attrs.change as RowChange | null;
+    const trPr = (rowIndex++ === 0 && t.attrs.headerRow ? '<w:tblHeader/>' : '') + (change ? `<w:${change.kind} ${ctx.rev(change.author, change.date)}/>` : '');
+    out += trPr ? `<w:tr><w:trPr>${trPr}</w:trPr>` : '<w:tr>';
     let col = 0;
     const flushOcc = () => {
       while (occ[col] && occ[col]!.left > 0) {

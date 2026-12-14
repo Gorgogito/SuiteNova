@@ -168,9 +168,9 @@ await check('guardar en .docx y reabrir la deja en el mismo sitio', async () => 
 });
 
 await check('al imprimir, la forma conserva el sitio en la hoja', async () => {
-  // measured from the text: the print view starts it a few pixels lower than the screen does, with or without objects
+  // measured from the sheet: a paragraph with a shape must print where it is drawn
   const rel = () => {
-    const t = document.querySelector('.ProseMirror').getBoundingClientRect();
+    const t = document.querySelector('.nw-sheet').getBoundingClientRect();
     const r = document.querySelector('.ProseMirror .nw-shape').getBoundingClientRect();
     return { x: r.left - t.left, y: r.top - t.top };
   };

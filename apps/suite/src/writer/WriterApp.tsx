@@ -1,7 +1,9 @@
 import { AppFrame, CommandRegistry, clampZoom, coreCommands, t, useLocale, useSetting, useThemeMode, type BackstageEntry } from '@suitenova/core-ui';
 import type { IconPick } from '../icons/raster';
 import { useImageSources } from '../images/useSources';
-import { readDoc, readOdt, readRtf, writeOdt, writeRtf, WrongPasswordError, decryptPackage, encryptPackage, isEncryptedPackage, nodeTypes, ptToPx, readDocx, styleCss, writeDocx } from '@suitenova/writer-core';
+import { readDoc, readOdt, readRtf, writeOdt, writeRtf, WrongPasswordError, decryptPackage, encryptPackage, isEncryptedPackage, nodeTypes, ptToPx, readDocx, styleCss, writeDocx, writerSchema, defaultStyles, withCharacterStyles, type PageSetup, type WriterDoc } from '@suitenova/writer-core';
+import { officeTheme, type DocTheme } from '@suitenova/theme-core';
+import { DOMSerializer } from 'prosemirror-model';
 import { isInTable } from 'prosemirror-tables';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { helpTab, zoomCommands } from '../common';
@@ -10,8 +12,13 @@ import { addRecent } from '../recents';
 import type { ModuleInfo } from '../modules';
 import { backstageEntries, fileCommands } from '../options';
 import { useCloseGuard } from '../close-guard';
-import { closeThisWindow, isTauri, openModuleWindow } from '../platform';
+import { closeThisWindow, isTauri, openModuleWindow, openWindowQuery } from '../platform';
 import { writerCommands, type WriterDialog, type WriterUI } from './commands';
+import { reviewerCss } from './review';
+import { makeSerializable } from './serializable';
+import { PageGrid, ReadingView, SidePane } from './views';
+import { mirrorChannel, type MirrorMessage } from './mirror';
+import { finishPdf, pdfOutline, printWindowToPdf } from './pdf-export';
 import { DialogHost } from './dialogs';
 import { ControlPopup } from './ControlPopup';
 import { EditorPane, ReviewMenu, ThesaurusPane, WordMenu } from '../spell';
@@ -72,8 +79,11 @@ const OPEN_FILTERS = [
   { name: 'Página web', extensions: ['html', 'htm'] },
 ];
 
+const hiddenCss = (ctl: WriterCtl): string => reviewerCss(ctl.hiddenReviewers, ctl.comments.filter((c) => ctl.hiddenReviewers.has(c.author)).map((c) => c.id));
+
 /** The full HTML of the paginated document, ready to be printed from a clean page (no scaling, no gaps between pages). */
-export function buildPrintHtml(ctl: WriterCtl, sheet: HTMLElement): string {
+/** A copy of the sheet without scaling or gaps between pages, and the size of the paper in inches. */
+function printSheet(ctl: WriterCtl, sheet: HTMLElement): { clone: HTMLElement; w: string; h: string } {
   const clone = sheet.cloneNode(true) as HTMLElement;
   const first = ctl.sections()[0]?.props.page ?? ctl.page;
   const total = ctl.pageRects().reduce((a, r) => a + r.height, 0);
@@ -81,15 +91,66 @@ export function buildPrintHtml(ctl: WriterCtl, sheet: HTMLElement): string {
   clone.style.setProperty('--nw-gap', '0px');
   clone.style.height = `${total - 1}px`;
   clone.classList.add('nw-printing');
-  const heads = [...document.head.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join('\n');
-  const w = (first.width / 72).toFixed(4);
-  const h = (first.height / 72).toFixed(4);
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${(ctl.fileName ?? 'Documento').replace(/</g, '&lt;')}</title>${heads}<style>${styleCss(ctl.styles, ctl.defaults, ctl.theme)}
-@page{size:${w}in ${h}in;margin:0}
+  return { clone, w: (first.width / 72).toFixed(4), h: (first.height / 72).toFixed(4) };
+}
+
+const printRules = (ctl: WriterCtl, w: string, h: string): string => `@page{size:${w}in ${h}in;margin:0}
 html,body{margin:0;padding:0;background:#fff!important;height:auto!important;overflow:visible!important}
 .nw-sheet{box-shadow:none!important;margin:0!important}
 .nw-page{box-shadow:none!important}
+${hiddenCss(ctl)}`;
+
+/** Put the pages in the window itself, to be what it prints; returns how to take them away. */
+export function mountPrintCopy(ctl: WriterCtl, sheet: HTMLElement): () => void {
+  const { clone, w, h } = printSheet(ctl, sheet);
+  const root = document.createElement('div');
+  root.id = 'nw-print-root';
+  root.appendChild(clone);
+  const style = document.createElement('style');
+  style.textContent = `@media screen{#nw-print-root{position:absolute;left:-100000px;top:0}}
+@media print{${printRules(ctl, w, h)}
+body>*:not(#nw-print-root){display:none!important}}`;
+  document.body.append(style, root);
+  return () => {
+    style.remove();
+    root.remove();
+  };
+}
+
+export function buildPrintHtml(ctl: WriterCtl, sheet: HTMLElement): string {
+  const { clone, w, h } = printSheet(ctl, sheet);
+  makeSerializable(clone);
+  const heads = [...document.head.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join('\n');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${(ctl.fileName ?? 'Documento').replace(/</g, '&lt;')}</title>${heads}<style>${styleCss(ctl.styles, ctl.defaults, ctl.theme)}
+${printRules(ctl, w, h)}
 </style></head><body>${clone.outerHTML}</body></html>`;
+}
+
+const headStyles = (): string => [...document.head.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join('\n');
+
+/** Another document as running text in a page of its own, so that its styles do not mix with the ones of this window. */
+function flowHtml(doc: WriterDoc): string {
+  const div = document.createElement('div');
+  div.appendChild(DOMSerializer.fromSchema(writerSchema).serializeFragment(doc.body.content));
+  makeSerializable(div);
+  const page = (doc.body.firstChild?.attrs.page as PageSetup | undefined) ?? undefined;
+  const width = page ? Math.round(((page.width - page.marginLeft - page.marginRight) * 96) / 72) : 600;
+  const theme = (doc.body.attrs.theme as DocTheme | null) ?? officeTheme();
+  return `<!doctype html><html><head><meta charset="utf-8">${headStyles()}<style>${styleCss(doc.styles ? withCharacterStyles(doc.styles) : defaultStyles(), doc.defaults, theme)}
+html,body{margin:0;background:#fff!important;color:#000;height:auto!important;overflow:auto!important}
+body{padding:24px}.nw-doc{max-width:${width}px;margin:0 auto;position:relative}</style></head><body><div class="nw-doc ProseMirror">${div.innerHTML}</div></body></html>`;
+}
+
+/** The pages as they are on screen, for the window that follows this one. */
+function mirrorHtml(ctl: WriterCtl, sheet: HTMLElement): string {
+  const clone = sheet.cloneNode(true) as HTMLElement;
+  clone.style.transform = 'none';
+  clone.style.margin = '16px auto';
+  clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+  makeSerializable(clone);
+  return `<!doctype html><html><head><meta charset="utf-8">${headStyles()}<style>${styleCss(ctl.styles, ctl.defaults, ctl.theme)}
+html,body{margin:0;background:#e8e8e8!important;height:auto!important;overflow:auto!important}
+${hiddenCss(ctl)}</style></head><body>${clone.outerHTML}</body></html>`;
 }
 
 function Status({ ctl }: { ctl: WriterCtl }) {
@@ -234,6 +295,26 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         if (w) setZoom(clampZoom(Math.floor(((w - 48) / ctl.sheetWidth()) * 100)));
       },
       newWindow: () => void openModuleWindow('writer', module.name),
+      mirrorWindow: () => {
+        mirrorId.current ??= Math.random().toString(36).slice(2, 10);
+        setMirroring(true);
+        const id = mirrorId.current;
+        void openWindowQuery(`app=writer&mirror=${id}`, ctl.docTitle, `writer-mirror-${id}`);
+      },
+      sideBySide: async () => {
+        const f = await pickAndRead(OPEN_FILTERS).catch(() => null);
+        if (!f) return;
+        try {
+          const { doc } = await readDocx(f.data);
+          ctl.side = { name: f.name, html: flowHtml(doc) };
+          zoomBeforeSide.current = zoomRef.current;
+          ctl.touch();
+          // once the pane is there, the page is fitted to what is left
+          setTimeout(() => ui.fitWidth(), 50);
+        } catch (e) {
+          window.alert(t('No se pudo abrir "{name}": {error}', { name: f.name, error: (e as Error).message }));
+        }
+      },
       open: async () => {
         if (ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
         const f = await pickAndRead(OPEN_FILTERS).catch((e) => {
@@ -328,6 +409,24 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
           setTimeout(() => frame.remove(), 60_000);
         }, 400);
       },
+      exportPdf: async () => {
+        const sheet = sheetRef.current;
+        if (!sheet) return;
+        if (!isTauri()) {
+          window.alert(t('La exportación directa a PDF está en la aplicación de Windows. Aquí use Imprimir y elija «Guardar como PDF».'));
+          return;
+        }
+        ctl.updateFieldsNow();
+        const name = (ctl.fileName ?? 'Documento1').replace(/\.[^.]+$/, '');
+        const info = { title: ctl.title || name, author: ctl.author ?? '', subject: ctl.subject ?? '', keywords: ctl.keywords ?? '', outline: pdfOutline(ctl) };
+        const unmount = mountPrintCopy(ctl, sheet);
+        try {
+          const raw = await printWindowToPdf().finally(unmount);
+          await saveBytes(`${name}.pdf`, await finishPdf(raw, info), [{ name: 'PDF', extensions: ['pdf'] }]);
+        } catch (e) {
+          window.alert(t('No se pudo exportar a PDF: {error}', { error: (e as Error).message ?? String(e) }));
+        }
+      },
       insertImage: () => fileRef.current?.click(),
       pictureFromClipboard: () => void sources.fromClipboard(),
       pictureFromScreen: () => void sources.fromScreen(),
@@ -363,9 +462,11 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
     if (!import.meta.env.DEV) return;
     (window as unknown as { __novaWriter: unknown }).__novaWriter = {
       ctl,
+      registry,
       docx: { writeDocx, readDocx },
       formats: { readRtf, writeRtf, readOdt, writeOdt, readDoc },
       printHtml: () => buildPrintHtml(ctl, sheetRef.current!),
+      pdf: { mount: () => mountPrintCopy(ctl, sheetRef.current!), outline: () => pdfOutline(ctl), finish: finishPdf },
       load: async (b64: string, name: string) => {
         const bin = atob(b64);
         const data = new Uint8Array(bin.length);
@@ -373,9 +474,60 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         await loadFile({ name, path: null, data });
       },
     };
-  }, [ctl, loadFile]);
+  }, [ctl, loadFile, registry]);
 
   useCloseGuard(() => ctl.dirty);
+
+  const zoomBeforeSide = useRef<number | null>(null);
+  useEffect(() => {
+    if (ctl.side || zoomBeforeSide.current === null) return;
+    setZoom(zoomBeforeSide.current);
+    zoomBeforeSide.current = null;
+  }, [ctl, ctl.side]);
+
+  const mirrorId = useRef<string | null>(null);
+  const [mirroring, setMirroring] = useState(false);
+  useEffect(() => {
+    const id = mirrorId.current;
+    if (!mirroring || !id) return;
+    const channel = new BroadcastChannel(mirrorChannel(id));
+    let timer = 0;
+    let last = '';
+    const send = (force = false) => {
+      const sheet = sheetRef.current;
+      if (!sheet) return;
+      const html = mirrorHtml(ctl, sheet);
+      if (!force && html === last) return;
+      last = html;
+      channel.postMessage({ type: 'page', html, title: ctl.docTitle } satisfies MirrorMessage);
+    };
+    channel.onmessage = (e: MessageEvent<MirrorMessage>) => e.data.type === 'hello' && send(true);
+    const off = ctl.subscribe(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(send, 400);
+    });
+    const bye = () => channel.postMessage({ type: 'closed' } satisfies MirrorMessage);
+    window.addEventListener('pagehide', bye);
+    return () => {
+      off();
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', bye);
+      bye();
+      channel.close();
+    };
+  }, [mirroring, ctl]);
+
+  const splitRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ctl.split || !splitRef.current) return;
+    ctl.attachSplit(splitRef.current);
+    return () => ctl.detachSplit();
+  }, [ctl, ctl.split]);
+  const closeOverlay = () => {
+    ctl.overlay = null;
+    ctl.touch();
+    setTimeout(() => ctl.focus(), 0);
+  };
 
   // Ctrl+wheel zoom
   useEffect(() => {
@@ -417,6 +569,7 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
       { kind: 'command', command: 'writer.exportOdt' },
       { kind: 'command', command: 'writer.exportTxt' },
       { kind: 'command', command: 'writer.exportHtml' },
+      { kind: 'command', command: 'writer.exportPdf' },
       { kind: 'command', command: 'writer.print' },
       { kind: 'separator' },
       ...pages,
@@ -447,10 +600,12 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
       {/* the page itself turns dark in Black, unless View > Switch modes says otherwise or the document colours its page */}
       <div className="nw-app" data-dark-page={darkTheme && !lightPage && !ctl.pageColor ? '' : undefined}>
         <style>{styleCss(ctl.styles, ctl.defaults, ctl.theme)}</style>
+        {ctl.hiddenReviewers.size > 0 && <style data-reviewers="">{hiddenCss(ctl)}</style>}
         {ctl.readAloud.visible && <ReadAloudBar ctrl={ctl.readAloud.voice} onClose={() => ctl.readAloud.stop()} />}
         {find && <FindPanel host={findHost} replace={find.replace} goTo={find.goTo} key={String(find.replace) + String(find.goTo)} className="nw-find-bar" onClose={() => { setFind(null); ctl.clearFind(); ctl.focus(); }} />}
         <div className="nw-body">
         {ctl.showNav && <NavPane ctl={ctl} onClose={() => { ctl.showNav = false; ctl.touch(); }} />}
+        <div className="nw-panes">
         <div className="nw-scroll" ref={scrollRef}>
           {!web && ctl.showRuler && (
             <div className="nw-rulerwrap" style={{ width: sheetW * z }}>
@@ -479,6 +634,13 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
             </div>
           </div>
         </div>
+        {ctl.split && (
+          <div className="nw-split" style={{ zoom: z }}>
+            <div ref={splitRef} className="nw-split-mount" style={{ width: sheetW }} />
+          </div>
+        )}
+        </div>
+        {ctl.side && <SidePane name={ctl.side.name} html={ctl.side.html} other={scrollRef.current} sync={ctl.syncScroll} onSync={(v) => { ctl.syncScroll = v; ctl.touch(); }} onClose={() => { ctl.side = null; ctl.touch(); }} />}
         {ctl.showReview && <ReviewPane ctl={ctl} />}
         <StyleInspector ctl={ctl} />
         {ctl.showThesaurus && <ThesaurusPane host={writerThesaurusHost(ctl)} onClose={() => { ctl.showThesaurus = false; ctl.touch(); }} />}
@@ -486,6 +648,19 @@ export function WriterApp({ module }: { module: ModuleInfo }) {
         </div>
         {spellTarget && !spellTarget.issue && spellTarget.word && ctl.mainView && <WordMenu host={writerHost(ctl)} view={ctl.mainView} target={spellTarget.word} x={spellTarget.x} y={spellTarget.y} onClose={() => setSpellTarget(null)} onThesaurus={() => { ctl.showThesaurus = true; ctl.touch(); }} />}
         {ctl.noteEdit && <NotePopup ctl={ctl} />}
+        {ctl.overlay === 'read' && <ReadingView ctl={ctl} onClose={closeOverlay} />}
+        {ctl.overlay && ctl.overlay !== 'read' && sheetRef.current && (
+          <PageGrid
+            ctl={ctl}
+            sheet={sheetRef.current}
+            columns={ctl.overlay.columns}
+            onClose={closeOverlay}
+            onPick={(top) => {
+              closeOverlay();
+              setTimeout(() => scrollRef.current?.scrollTo({ top: top * z }), 0);
+            }}
+          />
+        )}
         {!ctl.contentEnabled && ctl.macros.length > 0 && (
           <div className="nw-secbar" role="alert">
             <span>{t('ADVERTENCIA DE SEGURIDAD: se ha deshabilitado el contenido activo (macros) de este documento.')}</span>

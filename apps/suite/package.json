@@ -58,6 +58,7 @@
     "katex": "0.16.11",
     "lucide-react": "^1.59.0",
     "nspell": "^2.1.5",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "prosemirror-commands": "^1.7.0",
     "prosemirror-history": "^1.4.0",

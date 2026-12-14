@@ -1,7 +1,8 @@
-import { FORMAT_MARKS, markTypes, nodeTypes, type CommentData } from '@suitenova/writer-core';
+import { FORMAT_MARKS, markTypes, nodeTypes, type CommentData, type RowChange } from '@suitenova/writer-core';
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model';
 import { Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import { AddMarkStep, RemoveMarkStep, ReplaceStep } from 'prosemirror-transform';
+import { TableMap, removeRow } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 
 // ------------------------------------------------------------------------------------------------ the user
@@ -76,8 +77,8 @@ export function removeCommentMarks(view: EditorView, ids: string[]): void {
 // ------------------------------------------------------------------------------------------------ tracked changes
 
 export interface Change {
-  /** `ins` / `del` of text and objects; `pins` / `pdel` of a paragraph mark; `fmt` of the formatting of text. */
-  kind: 'ins' | 'del' | 'pins' | 'pdel' | 'fmt';
+  /** `ins` / `del` of text and objects; `pins` / `pdel` of a paragraph mark; `fmt` of the formatting of text; `rins` / `rdel` of table rows. */
+  kind: 'ins' | 'del' | 'pins' | 'pdel' | 'fmt' | 'rins' | 'rdel';
   id: string;
   author: string;
   date: string;
@@ -103,16 +104,27 @@ export function listChanges(doc: PMNode): Change[] {
     else c.ranges.push({ from, to });
     c.text += text;
   };
+  // what a tracked row holds is part of the change of the row
+  const rows: { from: number; to: number; kind: string; author: string }[] = [];
+  const inRow = (pos: number, kind: 'ins' | 'del', author: string) => rows.some((r) => r.kind === kind && r.author === author && pos > r.from && pos < r.to);
   doc.descendants((node, pos) => {
+    if (node.type.name === 'table_row' && node.attrs.change) {
+      const c = node.attrs.change as RowChange;
+      rows.push({ from: pos, to: pos + node.nodeSize, kind: c.kind, author: c.author });
+      const cells: string[] = [];
+      node.forEach((cell) => cell.textContent && cells.push(cell.textContent));
+      add(c.kind === 'ins' ? 'rins' : 'rdel', c, pos, pos + node.nodeSize, cells.join(' · ') || '—');
+    }
     if (node.isInline) {
       for (const m of node.marks) {
+        if ((m.type.name === 'ins' || m.type.name === 'del') && inRow(pos, m.type.name, m.attrs.author)) continue;
         if (m.type.name === 'ins') add('ins', m.attrs as never, pos, pos + node.nodeSize, node.isText ? node.text! : '¤');
         else if (m.type.name === 'del') add('del', m.attrs as never, pos, pos + node.nodeSize, node.isText ? node.text! : '¤');
         else if (m.type.name === 'fmt') add('fmt', m.attrs as never, pos, pos + node.nodeSize, node.isText ? node.text! : '¤');
       }
     } else if (node.type.name === 'paragraph') {
-      if (node.attrs.ins) add('pins', node.attrs.ins, pos + node.nodeSize - 1, pos + node.nodeSize, '¶');
-      if (node.attrs.del) add('pdel', node.attrs.del, pos + node.nodeSize - 1, pos + node.nodeSize, '¶');
+      if (node.attrs.ins && !inRow(pos, 'ins', node.attrs.ins.author)) add('pins', node.attrs.ins, pos + node.nodeSize - 1, pos + node.nodeSize, '¶');
+      if (node.attrs.del && !inRow(pos, 'del', node.attrs.del.author)) add('pdel', node.attrs.del, pos + node.nodeSize - 1, pos + node.nodeSize, '¶');
     }
     return true;
   });
@@ -128,6 +140,16 @@ function markFragment(f: Fragment, mark: Mark): Fragment {
   f.forEach((n) => {
     if (n.isInline) out.push(n.mark(mark.addToSet(n.marks.filter((m) => m.type !== mark.type))));
     else out.push(n.copy(markFragment(n.content, mark)));
+  });
+  return Fragment.fromArray(out);
+}
+
+function markRows(f: Fragment, change: RowChange): Fragment {
+  const out: PMNode[] = [];
+  f.forEach((n) => {
+    if (n.isInline || n.isTextblock) out.push(n);
+    else if (n.type.name === 'table_row') out.push(n.type.create({ ...n.attrs, change }, markRows(n.content, change), n.marks));
+    else out.push(n.copy(markRows(n.content, change)));
   });
   return Fragment.fromArray(out);
 }
@@ -188,7 +210,17 @@ export function trackTransaction(tr: Transaction, state: EditorState, user: User
     if (to > from) {
       const removable: { from: number; to: number }[] = [];
       const paragraphs: number[] = [];
+      const rows: number[] = [];
       doc.nodesBetween(from, to, (node, pos) => {
+        if (node.type.name === 'table_row' && pos >= from && pos + node.nodeSize <= to) {
+          const change = node.attrs.change as RowChange | null;
+          // a row this author had inserted goes away for good
+          if (change?.kind === 'ins' && change.author === user.name) {
+            removable.push({ from: pos, to: pos + node.nodeSize });
+            return false;
+          }
+          if (!change) rows.push(pos);
+        }
         if (node.isInline) {
           const a = Math.max(from, pos);
           const b = Math.min(to, pos + node.nodeSize);
@@ -204,6 +236,7 @@ export function trackTransaction(tr: Transaction, state: EditorState, user: User
         const para = nt.doc.nodeAt(p);
         if (para && !para.attrs.del && !para.attrs.ins) nt.setNodeMarkup(p, undefined, { ...para.attrs, del: rev });
       }
+      for (const p of rows) nt.setNodeMarkup(p, undefined, { ...nt.doc.nodeAt(p)!.attrs, change: { kind: 'del', ...rev } });
       for (const r of removable.reverse()) {
         nt.delete(r.from, r.to);
         insertAt -= r.to - r.from;
@@ -212,7 +245,9 @@ export function trackTransaction(tr: Transaction, state: EditorState, user: User
     // 2) the inserted part gets the insertion mark
     if (s.slice.size > 0) {
       const mark = insMark(insertAt, nt.doc);
-      const slice = new Slice(markFragment(s.slice.content, mark), s.slice.openStart, s.slice.openEnd);
+      const marked = markFragment(s.slice.content, mark);
+      // whole rows that are inserted (a new row, a new table) are recorded on the rows too
+      const slice = new Slice(s.slice.openStart || s.slice.openEnd ? marked : markRows(marked, { kind: 'ins', ...rev }), s.slice.openStart, s.slice.openEnd);
       const before = nt.doc.content.size;
       nt.step(new ReplaceStep(insertAt, insertAt, slice));
       const added = nt.doc.content.size - before;
@@ -249,7 +284,11 @@ function applyOne(tr: Transaction, c: Change, accept: boolean): void {
   for (const r of ranges) {
     const from = tr.mapping.map(r.from);
     const to = tr.mapping.map(r.to);
-    if (c.kind === 'fmt') {
+    // what was inside something already taken out is gone
+    if (from >= to) continue;
+    if (c.kind === 'rins' || c.kind === 'rdel') {
+      applyRows(tr, from, to, c, accept);
+    } else if (c.kind === 'fmt') {
       if (!accept) {
         // go back to the formatting the text had: take off what is formatting now and put the old one back
         const nodes: { a: number; b: number; before: { type: string; attrs: Record<string, unknown> }[] }[] = [];
@@ -299,12 +338,60 @@ function applyOne(tr: Transaction, c: Change, accept: boolean): void {
   }
 }
 
+/** Accept or reject the rows of one change between two positions: the row goes away, or stays as a plain one. */
+function applyRows(tr: Transaction, from: number, to: number, c: Change, accept: boolean): void {
+  const found: number[] = [];
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.type.name !== 'table_row') return true;
+    const change = node.attrs.change as RowChange | null;
+    if (pos >= from && change && change.id === c.id && change.author === c.author) found.push(pos);
+    return true;
+  });
+  const remove = (c.kind === 'rins') !== accept;
+  const mark = c.kind === 'rins' ? markTypes.ins! : markTypes.del!;
+  for (const pos of found.reverse()) {
+    const row = tr.doc.nodeAt(pos)!;
+    const $row = tr.doc.resolve(pos);
+    const table = $row.parent;
+    if (remove) {
+      if (table.childCount === 1) tr.delete($row.before(), $row.after());
+      else removeRow(tr, { map: TableMap.get(table), tableStart: $row.start(), table, left: 0, top: $row.index(), right: TableMap.get(table).width, bottom: $row.index() + 1 }, $row.index());
+      continue;
+    }
+    tr.setNodeMarkup(pos, undefined, { ...row.attrs, change: null });
+    const inside: { pos: number; node: PMNode }[] = [];
+    row.descendants((n, p) => {
+      if (n.type.name === 'paragraph') inside.push({ pos: pos + 1 + p, node: n });
+      return true;
+    });
+    for (const p of inside) {
+      for (const m of p.node.content.content.flatMap((n) => n.marks.filter((x) => x.type === mark && x.attrs.author === c.author))) tr.removeMark(p.pos + 1, p.pos + p.node.nodeSize - 1, m);
+      const key = c.kind === 'rins' ? 'ins' : 'del';
+      if ((p.node.attrs[key] as { author?: string } | null)?.author === c.author) tr.setNodeMarkup(p.pos, undefined, { ...p.node.attrs, [key]: null });
+    }
+  }
+}
+
 export function applyChanges(view: EditorView, changes: Change[], accept: boolean): void {
   if (!changes.length) return;
   const tr = view.state.tr;
   // later changes first so that positions stay valid
   for (const c of [...changes].sort((a, b) => b.ranges[0]!.from - a.ranges[0]!.from)) applyOne(tr, c, accept);
   view.dispatch(tr.setMeta('nw-no-track', true).scrollIntoView());
+}
+
+/** Style rules that hide the marks of the reviewers that are not being shown: their text looks as if it were accepted. */
+export function reviewerCss(hidden: Set<string>, commentIds: string[]): string {
+  const out: string[] = [];
+  for (const author of hidden) {
+    const a = `[data-author="${author.replace(/["\\\n]/g, '\\$&')}"]`;
+    out.push(`.nw-sheet ins.nw-ins${a}{color:inherit !important;text-decoration:none !important;background:none !important}`);
+    out.push(`.nw-sheet del.nw-del${a},.nw-sheet tr.nw-row-del${a}{display:none !important}`);
+    out.push(`.nw-sheet span.nw-fmt${a}{border:0 !important;background:none !important}`);
+    out.push(`.nw-sheet tr.nw-row-ins${a}>*{background:none !important}`);
+  }
+  for (const id of commentIds) out.push(`.nw-sheet .nw-comment[data-id="${id.replace(/["\\\n]/g, '\\$&')}"]{background:none !important;border:0 !important}`);
+  return out.join('\n');
 }
 
 export function changesIn(doc: PMNode, from: number, to: number): Change[] {

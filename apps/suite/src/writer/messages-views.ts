@@ -1,0 +1,32 @@
+import { registerMessages } from '@suitenova/core-ui';
+
+// English text for the views of Nova Writer: reading mode, several pages, split view, second window and side by side.
+registerMessages('en', {
+  'Modo de lectura': 'Read Mode',
+  'Lee el documento a pantalla completa, por pantallas, sin las herramientas de edición.': 'Reads the document full screen, one screen at a time, without the editing tools.',
+  'Varias páginas': 'Multiple Pages',
+  'Muestra las páginas una al lado de otra; se pulsa una para ir a ella.': 'Shows the pages side by side; click one to go to it.',
+  'Una página': 'One Page',
+  'Muestra una página entera en la ventana.': 'Shows a whole page in the window.',
+  'Dividir': 'Split',
+  'Abre un segundo panel del mismo documento, con su propio desplazamiento, para ver y editar dos partes a la vez.': 'Opens a second pane of the same document, with its own scrolling, to see and edit two parts at once.',
+  'Nueva ventana': 'New Window',
+  'Abre otra ventana que muestra este documento y sigue sus cambios. Es de consulta.': 'Opens another window that shows this document and follows its changes. It is for reference only.',
+  'Ver en paralelo…': 'View Side by Side…',
+  'Muestra otro documento a la derecha, como texto continuo y sin editar, para compararlos a la vista.': 'Shows another document on the right, as running text and read only, to compare them by eye.',
+  'Ventana': 'Window',
+  'Texto más pequeño': 'Smaller text',
+  'Texto más grande': 'Larger text',
+  'Salir del modo de lectura': 'Leave Read Mode',
+  'Pantalla anterior': 'Previous screen',
+  'Pantalla siguiente': 'Next screen',
+  'Pantalla {n} de {total}': 'Screen {n} of {total}',
+  'Ir a la página {n}': 'Go to page {n}',
+  'Vista de las páginas: pulse una para seguir editando en ella.': 'View of the pages: click one to keep editing on it.',
+  'Documento en paralelo': 'Document side by side',
+  'Desplazamiento sincrónico': 'Synchronous scrolling',
+  'Segundo panel del documento': 'Second pane of the document',
+  'La ventana del documento se cerró: esto es lo último que mostraba.': 'The window of the document was closed: this is the last it showed.',
+  'Ventana de consulta: sigue los cambios de la ventana donde se edita.': 'Reference window: it follows the changes of the window where you edit.',
+  'Esperando el documento…': 'Waiting for the document…',
+});

@@ -203,3 +203,19 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   plantillas de Word; más campos calculados, variables del documento y números con letras (comprobados contra Word 16); y
   corregido un fallo de la fase: una fórmula fuera de una tabla daba «!Error de sintaxis» al actualizar. 11 comprobaciones
   en el e2e; Word ve las secciones repetidas creadas en Nova con sus 2 elementos.
+
+### Fase 7 — vistas y revisión (2026-12-14)
+
+- **Impresión desplazada:** no era la impresión, sino que el HTML se volvía a interpretar: un párrafo con un cuadro de
+  texto tiene bloques dentro de un `<p>`, el navegador lo cerraba antes y todo bajaba 8 pt. Ahora esos párrafos se
+  escriben como `div` al imprimir y exportar (`serializable.ts`). El e2e de flotantes mide desde la hoja.
+- **Revisión:** filas de tabla con `w:ins`/`w:del` (leer, escribir, registrar, aceptar y rechazar); «Revisores» para
+  ocultar las marcas de quien se quiera; «Combinar» (`writer-core/src/combine.ts`).
+- **PDF directo:** la copia de impresión se monta en la propia ventana, el comando de Rust `print_to_pdf` llama a
+  `Page.printToPDF` de WebView2 y `pdf-lib` (MIT) añade propiedades y marcadores.
+- **Vistas:** modo de lectura, una o varias páginas, vista dividida, nueva ventana y ver en paralelo.
+- **Comprobado:** `scripts/e2e-writer-views.mjs` (10 comprobaciones); en Word 16, un documento con una fila insertada y
+  otra eliminada conserva las dos (solo cambia el recuento por las marcas de formato de celda, que no se guardan); el
+  comando de PDF, ejecutado en la aplicación de escritorio de desarrollo (3 páginas como en Nova, A4, título y marcador).
+- **Sin comprobar:** «Nueva ventana» y el diálogo de guardar del PDF en la aplicación de escritorio (la ventana nueva se
+  probó en el navegador).

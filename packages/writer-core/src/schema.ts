@@ -966,23 +966,36 @@ export interface RowRepeat {
   tag: string;
   item: number;
 }
+/** A tracked insertion or deletion of a whole table row (Word's `w:ins` and `w:del` in `w:trPr`). */
+export interface RowChange {
+  kind: 'ins' | 'del';
+  id: string;
+  author: string;
+  date: string;
+}
 {
   const row = tNodes.table_row as NodeSpec;
   const dom = row.toDOM!;
-  row.attrs = { ...row.attrs, repeat: { default: null } };
-  row.toDOM = (node) => (node.attrs.repeat ? ['tr', { class: 'nw-row-repeat', 'data-repeat': JSON.stringify(node.attrs.repeat) }, 0] : dom(node));
-  row.parseDOM = [
-    {
-      tag: 'tr',
-      getAttrs: (el) => {
-        try {
-          return { repeat: JSON.parse((el as HTMLElement).dataset.repeat ?? 'null') };
-        } catch {
-          return { repeat: null };
-        }
-      },
-    },
-  ];
+  row.attrs = { ...row.attrs, repeat: { default: null }, change: { default: null } };
+  row.toDOM = (node) => {
+    const { repeat, change } = node.attrs as { repeat: RowRepeat | null; change: RowChange | null };
+    if (!repeat && !change) return dom(node);
+    const attrs: Record<string, string> = { class: [repeat ? 'nw-row-repeat' : '', change ? `nw-row-${change.kind}` : ''].filter(Boolean).join(' ') };
+    if (repeat) attrs['data-repeat'] = JSON.stringify(repeat);
+    if (change) {
+      attrs['data-change'] = JSON.stringify(change);
+      attrs['data-author'] = change.author;
+    }
+    return ['tr', attrs, 0];
+  };
+  const json = (s: string | undefined): unknown => {
+    try {
+      return JSON.parse(s ?? 'null');
+    } catch {
+      return null;
+    }
+  };
+  row.parseDOM = [{ tag: 'tr', getAttrs: (el) => ({ repeat: json((el as HTMLElement).dataset.repeat), change: json((el as HTMLElement).dataset.change) }) }];
 }
 // tables carry a flag for visible borders ("Table Grid" in Word)
 (tNodes.table as NodeSpec).attrs = {

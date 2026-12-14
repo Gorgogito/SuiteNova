@@ -72,7 +72,8 @@ export function reviewCommands(ui: WriterUI): CommandDef[] {
   const act = (accept: boolean, all: boolean, andNext = false) => () => {
     const v = c.mainView;
     if (!v) return;
-    const changes = all ? listChanges(v.state.doc) : here();
+    // «all» means all that is shown: the reviewers that are hidden keep their changes
+    const changes = (all ? listChanges(v.state.doc) : here()).filter((x) => !c.hiddenReviewers.has(x.author));
     if (!changes.length) {
       // nothing selected: act on the next change
       const n = nextChange(v.state, 1);

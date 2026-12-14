@@ -22,7 +22,7 @@ import { ImageTextDialog } from './dlg-ocr';
 import { FormatPictureDialog } from '../images/FormatPictureDialog';
 import { RemoveBackgroundDialog } from '../images/RemoveBackgroundDialog';
 import { writerPictureHost } from './pichost';
-import { AccessibilityDialog, CompareDialog, DocPropsDialog, WordCountDialog } from './dlg-docreview';
+import { AccessibilityDialog, CombineDialog, CompareDialog, DocPropsDialog, WordCountDialog } from './dlg-docreview';
 import { TableConvertDialog, TablePropsDialog, TableFormulaDialog, TableSortDialog } from './dlg-table';
 import { StyleEditDialog, StylesDialog } from './dlg-styles';
 import { TemplatesDialog } from './dlg-templates';
@@ -296,6 +296,8 @@ export function DialogHost({ ui, kind, arg, onClose }: { ui: WriterUI; kind: Wri
       return <AccessibilityDialog ui={ui} onClose={onClose} />;
     case 'compare':
       return <CompareDialog ui={ui} onClose={onClose} />;
+    case 'combine':
+      return <CombineDialog ui={ui} onClose={onClose} />;
     case 'pageBorders':
       return <PageBordersDialog ui={ui} onClose={onClose} />;
     case 'lineNumbers':

@@ -14,6 +14,7 @@ import { helpTab, viewTab } from '../common';
 import { ShapeGallery } from '../shapes/ShapeGallery';
 import { WarpGallery, WordArtStyleGallery } from '../wordart/WordArtUi';
 import { QuickPartsMenu } from './dlg-fields';
+import { ReviewersMenu } from './ReviewersMenu';
 import { COLORS_CATALOG, LAYOUT_CATALOG, STYLE_CATALOG } from '@suitenova/smartart-core';
 import { chartFormatRibbon } from '../chart/commands';
 import { STRUCTURES, STRUCTURE_GROUPS, SYMBOL_GROUPS } from '@suitenova/math-core';
@@ -712,6 +713,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
     label: 'Vistas',
     icon: 'file',
     items: [
+      { kind: 'button', command: 'writer.view.read', size: 'large', keytip: 'YL' },
       { kind: 'button', command: 'writer.view.print', size: 'large', keytip: 'YP' },
       { kind: 'button', command: 'writer.view.web', size: 'large', keytip: 'YW' },
       { kind: 'button', command: 'writer.view.outline', size: 'large', keytip: 'YO' },
@@ -727,6 +729,18 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
       { kind: 'button', command: 'writer.view.ruler', size: 'large', keytip: 'YR' },
       { kind: 'button', command: 'writer.view.nav', size: 'large', keytip: 'YN' },
       { kind: 'button', command: 'writer.zoomFit', size: 'large', keytip: 'A' },
+      { kind: 'button', command: 'writer.view.onePage', size: 'small', keytip: 'Y1' },
+      { kind: 'button', command: 'writer.view.pages', size: 'small', keytip: 'YV' },
+    ],
+  });
+  view.groups.push({
+    id: 'window',
+    label: 'Ventana',
+    icon: 'copy',
+    items: [
+      { kind: 'button', command: 'writer.view.newWindow', size: 'small', keytip: 'YI' },
+      { kind: 'button', command: 'writer.view.split', size: 'small', keytip: 'YS' },
+      { kind: 'button', command: 'writer.view.sideBySide', size: 'small', keytip: 'YB' },
     ],
   });
   if (flags.darkTheme) {
@@ -875,7 +889,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
         items: [
           { kind: 'button', command: 'writer.review.wordCount', size: 'large', keytip: 'WC' },
           { kind: 'button', command: 'writer.review.accessibility', size: 'large', keytip: 'AY' },
-          { kind: 'button', command: 'writer.review.compare', size: 'large', keytip: 'CM' },
+          { kind: 'dropdown', id: 'compareMenu', label: 'Comparar', icon: 'trackChanges', size: 'large', keytip: 'CM', entries: ['compare', 'combine'].map((k) => ({ kind: 'command' as const, command: `writer.review.${k}` })) },
           { kind: 'button', command: 'writer.doc.properties', size: 'large', keytip: 'DQ' },
         ],
       },
@@ -916,6 +930,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
             keytip: 'TM',
             entries: ['all', 'simple', 'none', 'original'].map((k) => ({ kind: 'command' as const, command: `writer.track.markup.${k}` })),
           },
+          { kind: 'custom', id: 'reviewers', label: 'Revisores', keytip: 'TR', render: () => <ReviewersMenu ui={ui} /> },
           { kind: 'button', command: 'writer.track.pane', size: 'large', keytip: 'TP' },
         ],
       },

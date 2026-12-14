@@ -20,7 +20,7 @@ import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape
 import { fromWordDate, parseFieldInstr } from './shared';
 import { FIELD_CLOSE, FIELD_OPEN, FIELD_SEP } from '../fields';
 import type { BuildingBlock } from './model';
-import type { RowRepeat } from '../schema';
+import type { RowChange, RowRepeat } from '../schema';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
 
 // ---------- property bags ----------
@@ -1701,10 +1701,19 @@ class Converter {
           content.length ? content : [nodeTypes.paragraph!.create()],
         );
       });
-      return nodeTypes.table_row!.create({ repeat: trs[at]!.repeat }, cells.length ? cells : [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])]);
+      return nodeTypes.table_row!.create({ repeat: trs[at]!.repeat, change: rowChange(trs[at]!.tr) }, cells.length ? cells : [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])]);
     });
     return nodeTypes.table!.create({ borders, ...tblProps }, trNodes.length ? trNodes : [nodeTypes.table_row!.create(null, [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])])]);
   }
+}
+
+/** A row that was inserted or deleted with tracking on. */
+function rowChange(tr: XNode): RowChange | null {
+  const pr = findKid(tr, 'trPr');
+  const ins = findKid(pr, 'ins');
+  const node = ins ?? findKid(pr, 'del');
+  if (!node) return null;
+  return { kind: ins ? 'ins' : 'del', id: attrOf(node, 'id') ?? '0', author: attrOf(node, 'author') ?? '', date: attrOf(node, 'date') ?? '' };
 }
 
 /** The children of one kind, also the ones inside content controls or custom XML wrapped around them. */

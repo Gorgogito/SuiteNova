@@ -8,9 +8,9 @@ import { baseKeymap, chainCommands } from 'prosemirror-commands';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { DOMParser as PMDOMParser, DOMSerializer, type Node as PMNode } from 'prosemirror-model';
-import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
+import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state';
 import { columnResizing, TableView, tableEditing } from 'prosemirror-tables';
-import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
+import { Decoration, DecorationSet, EditorView, type EditorProps } from 'prosemirror-view';
 import { floatRules } from './float-layout';
 import { lineStrutPlugin } from './line-strut';
 import { listLabelsPlugin } from './list-labels';
@@ -89,6 +89,7 @@ import { findRanges, replaceRange } from '../find/pm-text';
 import { WriterReader, readPlugin } from './read-aloud';
 import { wordArtEditingPlugin } from './wordart-editing';
 import { commentRanges, getUser, protectionPlugin, trackTransaction } from './review';
+import { makeSerializable } from './serializable';
 import { outlinePlugin, setOutlineActive } from './outline';
 import { joinSectionBackward, joinSectionForward } from './sections-edit';
 import { NOTE_SEP, PAGE_GAP, paginationKey, paginationPlugin, repaginate, sectionFixup, setPaginationOff, trailingParagraph, type PageSpec } from './paginate';
@@ -238,6 +239,8 @@ export class WriterCtl {
   showReview = false;
   reviewTab: 'comments' | 'changes' = 'comments';
   markup: 'all' | 'simple' | 'none' | 'original' = 'all';
+  /** Reviewers whose marks are not shown (Review > Show markup). */
+  hiddenReviewers = new Set<string>();
   activeComment: string | null = null;
   editingComment: string | null = null;
   /** Dónde estaba la selección al copiar el formato: no cuenta como destino. */
@@ -574,6 +577,100 @@ export class WriterCtl {
     });
   }
 
+  /** What is on top of the page: reading mode, the grid of pages or nothing. */
+  overlay: 'read' | { columns: number } | null = null;
+  split = false;
+  /** «View side by side»: the other document, ready to be shown. */
+  side: { name: string; html: string } | null = null;
+  syncScroll = true;
+  private splitView: EditorView | null = null;
+
+  private nodeViews(): NonNullable<EditorProps['nodeViews']> {
+    return {
+      math: (n, v, g) => new MathView(n, v, g as () => number | undefined, this.nodeHost),
+      shape: (n, v, g) => new ShapeView(n, v, g as () => number | undefined, this.nodeHost),
+      shape_group: (n, v, g) => new GroupView(n, v, g as () => number | undefined, this.nodeHost),
+      content_control: (n, v, g) => new ControlView(n, v, g as () => number | undefined, this.nodeHost),
+      field: (n, _v, _g, d) => new FieldView(n, d),
+      chart: (n, v, g) => new ObjectView(n, v, g as () => number | undefined),
+      smartart: (n, v, g) => new ObjectView(n, v, g as () => number | undefined),
+    };
+  }
+
+  /** The state of the second pane: the same document, with only what typing in it needs. */
+  private splitState(doc: PMNode, selection: unknown): EditorState {
+    const run = (cmd: Command): Command => (state, dispatch, view) => cmd(state, dispatch, view);
+    let sel: Selection | undefined;
+    try {
+      sel = Selection.fromJSON(doc, selection as never);
+    } catch {
+      sel = undefined;
+    }
+    const main = () => this.mainView!;
+    return EditorState.create({
+      doc,
+      selection: sel,
+      plugins: [
+        listLabelsPlugin(),
+        lineStrutPlugin(),
+        keymap({
+          Enter: run(enterCommand),
+          Tab: run(tabCommand),
+          'Shift-Tab': run(shiftTabCommand),
+          Backspace: chainCommands(joinSectionBackward, backspaceCommand),
+          Delete: chainCommands(joinSectionForward, deleteCommand),
+          // one history for both panes
+          'Mod-z': () => undo(main().state, main().dispatch),
+          'Mod-y': () => redo(main().state, main().dispatch),
+        }),
+        keymap(baseKeymap),
+        tableStylePlugin(),
+        protectionPlugin(() => this.protection?.mode ?? null),
+      ],
+    });
+  }
+
+  attachSplit(mount: HTMLElement): void {
+    const main = this.mainView;
+    if (!main) return;
+    this.splitView = new EditorView(mount, {
+      state: this.splitState(main.state.doc, main.state.selection.toJSON()),
+      editable: () => !this.readOnly || this.protection?.mode === 'forms',
+      nodeViews: this.nodeViews(),
+      attributes: () => ({ class: 'nw-doc nw-split-doc', lang: this.hyphenLang(), spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('Segundo panel del documento') }),
+      dispatchTransaction: (tr: Transaction) => {
+        const split = this.splitView!;
+        const v = this.mainView!;
+        if (!tr.docChanged) {
+          split.updateState(split.state.apply(tr));
+          // the commands of the ribbon act on the main view: its selection follows the one of this pane
+          if (tr.selectionSet) v.dispatch(v.state.tr.setSelection(Selection.fromJSON(v.state.doc, split.state.selection.toJSON())));
+          return;
+        }
+        const own = split.state.apply(tr);
+        const mtr = v.state.tr;
+        for (const step of tr.steps) mtr.step(step);
+        mtr.setSelection(Selection.fromJSON(mtr.doc, own.selection.toJSON()));
+        split.updateState(own);
+        v.dispatch(mtr);
+      },
+    });
+  }
+
+  detachSplit(): void {
+    this.splitView?.destroy();
+    this.splitView = null;
+  }
+
+  /** Bring the second pane up to the document of the main one (tracked changes may have altered what was typed). */
+  private syncSplit(): void {
+    const split = this.splitView;
+    const main = this.mainView;
+    if (!split || !main || split.state.doc === main.state.doc) return;
+    const keep = split.state.doc.eq(main.state.doc) ? split.state.selection.toJSON() : main.state.selection.toJSON();
+    split.updateState(this.splitState(main.state.doc, keep));
+  }
+
   /** Create the ProseMirror view inside `mount`. `host` is the element whose class toggles during measurement. */
   attach(mount: HTMLElement, host: HTMLElement): void {
     this.host = host;
@@ -587,15 +684,7 @@ export class WriterCtl {
       state,
       ...mathClipboardProps,
       editable: () => !this.readOnly || this.protection?.mode === 'forms',
-      nodeViews: {
-        math: (n, v, g) => new MathView(n, v, g as () => number | undefined, this.nodeHost),
-        shape: (n, v, g) => new ShapeView(n, v, g as () => number | undefined, this.nodeHost),
-        shape_group: (n, v, g) => new GroupView(n, v, g as () => number | undefined, this.nodeHost),
-        content_control: (n, v, g) => new ControlView(n, v, g as () => number | undefined, this.nodeHost),
-        field: (n, _v, _g, d) => new FieldView(n, d),
-        chart: (n, v, g) => new ObjectView(n, v, g as () => number | undefined),
-        smartart: (n, v, g) => new ObjectView(n, v, g as () => number | undefined),
-      },
+      nodeViews: this.nodeViews(),
       attributes: () => ({ class: `nw-doc${this.autoHyphenate ? ' nw-hyphens' : ''}`, lang: this.hyphenLang(), spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Documento' }),
       dispatchTransaction: (tr: Transaction) => {
         const v = this.mainView!;
@@ -605,6 +694,7 @@ export class WriterCtl {
         const next = prev.apply(tr);
         if (this.recorder && !this.macroRt.running) this.recorder.observe(tr, prev, next);
         v.updateState(next);
+        this.syncSplit();
         if (prev.doc.attrs.theme !== next.doc.attrs.theme) this.themeChanged(next.doc.attrs.theme as DocTheme | null);
         if (tr.docChanged && !tr.getMeta('nw-load')) this.dirty = true;
         this.touch();
@@ -666,6 +756,7 @@ export class WriterCtl {
   detach(): void {
     this.offReview?.();
     this.offReview = null;
+    this.detachSplit();
     this.mainView?.destroy();
     this.mainView = null;
   }
@@ -846,6 +937,7 @@ export class WriterCtl {
     const frag = DOMSerializer.fromSchema(writerSchema).serializeFragment(this.body.content);
     const div = document.createElement('div');
     div.appendChild(frag);
+    makeSerializable(div);
     return div.innerHTML;
   }
 

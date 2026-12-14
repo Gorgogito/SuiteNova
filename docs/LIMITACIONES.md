@@ -804,6 +804,17 @@ Todo lo que pidió el usuario para Writer: comentarios (con respuestas y resolve
 - **Sección repetida:** repite párrafos, listas, tablas o filas de una tabla (no filas unidas en vertical con otras de fuera). No hay botón «+» sobre el documento: se usa el menú «Sección repetida».
 - **Controles de fecha, lista o casilla que envolvían un párrafo entero** se guardan como control dentro del párrafo (Word ve el mismo tipo y texto). Se pierde el texto de marcador de posición del glosario.
 
+### Vistas, revisión y PDF (ronda 3, fase 7)
+- **Qué hay:** modo de lectura, «Una página» y «Varias páginas», vista dividida, nueva ventana, ver en paralelo, combinar documentos, filtro de revisores, filas de tabla con control de cambios y «Exportar a PDF».
+- **Varias páginas y una página:** son una vista para mirar y saltar; no se edita sobre ellas (Word sí deja). La miniatura no se actualiza mientras está abierta.
+- **Modo de lectura:** texto en columnas y por pantallas. No respeta las columnas de la sección ni muestra encabezados, pies ni notas al pie, y los objetos flotantes pueden quedar en otro sitio.
+- **Vista dividida:** el segundo panel es texto continuo, sin páginas, encabezados ni regla. Lo que se escribe en él se registra igual (también con control de cambios) y comparte el deshacer.
+- **Nueva ventana:** es de consulta, no se escribe en ella, y se actualiza mientras la ventana original sigue abierta.
+- **Ver en paralelo:** el otro documento se ve como texto continuo, sin paginar y sin poder editarlo; el desplazamiento sincrónico es proporcional, no párrafo a párrafo.
+- **Combinar:** junta el texto de los párrafos y los comentarios, reconociendo cada párrafo por su texto original. Las tablas, secciones, estilos y formato son los del documento actual; las filas añadidas solo en la otra copia no se crean, y los párrafos cuyo original no coincide se dejan como están y se avisa de cuántos.
+- **Control de cambios en tablas:** se registran filas insertadas y eliminadas. No las columnas ni el formato de tabla o celda; las marcas de ese formato que trae Word (`tblPrExChange`, `tcPrChange`) se pierden.
+- **Exportar a PDF:** solo en la aplicación de Windows (usa WebView2). Lleva título, autor, asunto, palabras clave y un marcador por título; no lleva enlaces internos propios ni es PDF/A, y todas las páginas salen con el tamaño de papel de la primera sección, como al imprimir. En el navegador y en otros sistemas se usa Imprimir.
+
 ### Comportamientos distintos de Word
 - Sobre los saltos de página automáticos: los párrafos de menos de 4 líneas no se parten entre páginas y en los demás quedan al menos 2 líneas a cada lado; los títulos se mantienen con el párrafo siguiente; una fila de tabla nunca se divide entre dos páginas.
 - Las líneas justificadas inmediatamente antes de un salto de página dentro de un párrafo se ven alineadas a la izquierda.

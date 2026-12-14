@@ -36,6 +36,8 @@ httparse = "1"
 # contraseñas en el almacén seguro del sistema
 [target.'cfg(windows)'.dependencies]
 # recorte de pantalla nativo (solo Windows por ahora: en los demás sistemas se usa el selector del navegador)
+# exportar a PDF: llamar al protocolo de DevTools de WebView2 (la misma versión que usa Tauri)
+webview2-com = "0.39"
 xcap = "0.9.10"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 keyring = { version = "3", features = ["windows-native"] }

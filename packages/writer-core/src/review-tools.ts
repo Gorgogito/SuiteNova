@@ -282,7 +282,7 @@ const MIN_SIM = 0.4;
  * Empareja los párrafos del original con los del revisado. Devuelve, para cada párrafo revisado, el índice del original
  * con el que se corresponde (o -1), y por cada hueco los originales sin pareja que quedaron antes del siguiente revisado.
  */
-function align(A: string[], B: string[]): { match: number[]; deleted: Map<number, number[]> } {
+export function align(A: string[], B: string[]): { match: number[]; deleted: Map<number, number[]> } {
   const match: number[] = new Array(B.length).fill(-1);
   const anchors: [number, number][] = [];
   let pre = 0;

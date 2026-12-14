@@ -34,7 +34,7 @@ export function ReviewPane({ ctl }: { ctl: WriterCtl }) {
 }
 
 function Comments({ ctl }: { ctl: WriterCtl }) {
-  const threads = ctl.threadList();
+  const threads = ctl.threadList().filter((th) => !ctl.hiddenReviewers.has(ctl.comments.find((c) => c.id === th.id)?.author ?? ''));
   const find = (messageId: string) => ctl.comments.find((c) => c.id === messageId);
   const handlers: CommentsHandlers = {
     select: (id) => ctl.goToComment(id),
@@ -82,14 +82,14 @@ function Comments({ ctl }: { ctl: WriterCtl }) {
 }
 
 function Changes({ ctl }: { ctl: WriterCtl }) {
-  const all = ctl.mainView ? listChanges(ctl.body) : [];
+  const all = ctl.mainView ? listChanges(ctl.body).filter((c) => !ctl.hiddenReviewers.has(c.author)) : [];
   const [who, setWho] = useState('');
   if (!all.length) return <p className="nw-review-empty">{t('No hay cambios controlados.')}</p>;
   const reviewers = [...new Set(all.map((c) => c.author))];
   // a reviewer who has no changes left is no longer a filter
   const sel = reviewers.includes(who) ? who : '';
   const changes = sel ? all.filter((c) => c.author === sel) : all;
-  const label = (c: Change) => (c.kind === 'ins' ? t('Insertado') : c.kind === 'del' ? t('Eliminado') : c.kind === 'fmt' ? t('Formato') : c.kind === 'pins' ? t('Párrafo insertado') : t('Párrafo eliminado'));
+  const label = (c: Change) => (c.kind === 'ins' ? t('Insertado') : c.kind === 'del' ? t('Eliminado') : c.kind === 'fmt' ? t('Formato') : c.kind === 'pins' ? t('Párrafo insertado') : c.kind === 'rins' ? t('Fila insertada') : c.kind === 'rdel' ? t('Fila eliminada') : t('Párrafo eliminado'));
   return (
     <>
     {reviewers.length > 0 && (

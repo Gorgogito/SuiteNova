@@ -180,7 +180,12 @@ await check('comparar: el resultado marca lo borrado y lo añadido con el usuari
     v.dispatch(v.state.tr.delete(from, to));
   });
   await tab('Revisar');
-  await cmd('Comparar…');
+  // «Comparar…» is in the «Comparar» menu, inside the group «Documento» when it is folded
+  const compare = page.getByRole('button', { name: 'Comparar', exact: true }).first();
+  if (!(await compare.isVisible().catch(() => false))) await page.getByRole('button', { name: 'Documento', exact: true }).first().click();
+  await compare.click();
+  await page.getByRole('menuitem', { name: 'Comparar…' }).click();
+  await page.waitForTimeout(500);
   const chooser = page.waitForEvent('filechooser');
   await dialog().getByRole('button', { name: 'Elegir archivo…' }).first().click();
   (await chooser).setFiles(file);

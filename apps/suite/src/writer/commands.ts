@@ -2,6 +2,7 @@ import type { CommandDef } from '@suitenova/core-ui';
 import '../images/messages';
 import { MARGIN_PRESETS, PAGE_SIZES, contentBox, docFromText, isLandscape, nodeTypes, markTypes, rotatePage, type WriterDoc } from '@suitenova/writer-core';
 import type { Command } from 'prosemirror-state';
+import { viewCommands } from './commands-views';
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, deleteColumn, deleteRow, deleteTable, isInTable, mergeCells, setCellAttr, splitCell } from 'prosemirror-tables';
 import { redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
 import type { WriterCtl } from './doc';
@@ -50,7 +51,7 @@ import {
   updateParagraphs,
 } from './editing';
 
-export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap' | 'field' | 'dateTime' | 'saveBlock' | 'blocks';
+export type WriterDialog = 'link' | 'pageSetup' | 'about' | 'shortcuts' | 'tableSize' | 'columns' | 'watermark' | 'protect' | 'unprotect' | 'user' | 'toc' | 'tof' | 'caption' | 'xref' | 'bookmark' | 'indexMark' | 'cite' | 'sources' | 'noteOptions' | 'equation' | 'shape' | 'control' | 'envelope' | 'labels' | 'recipients' | 'mergeField' | 'mergeBlock' | 'mergeRule' | 'finishMerge' | 'templates' | 'spell' | 'userDict' | 'reviewOptions' | 'encrypt' | 'sign' | 'signInfo' | 'macros' | 'macroEditor' | 'macroSecurity' | 'recordMacro' | 'font' | 'paragraph' | 'symbol' | 'autocorrect' | 'styles' | 'styleEdit' | 'tableProps' | 'tableSort' | 'tableFormula' | 'tableToText' | 'textToTable' | 'pageBorders' | 'lineNumbers' | 'wordCount' | 'docProps' | 'accessibility' | 'compare' | 'combine' | 'imageFormat' | 'imageText' | 'pictureCorrections' | 'pictureColor' | 'pictureArtistic' | 'removeBg' | 'wordart' | 'smartart' | 'list' | 'objectLayout' | 'chart' | 'borders' | 'tabs' | 'dropCap' | 'field' | 'dateTime' | 'saveBlock' | 'blocks';
 
 export interface WriterUI {
   ctl: WriterCtl;
@@ -66,6 +67,9 @@ export interface WriterUI {
   exportRtf(): Promise<void>;
   exportOdt(): Promise<void>;
   exportHtml(): Promise<void>;
+  exportPdf(): Promise<void>;
+  mirrorWindow(): void;
+  sideBySide(): Promise<void>;
   print(): void;
   saveTemplate(): Promise<void>;
   applyTemplate(doc: WriterDoc): void;
@@ -113,6 +117,8 @@ export function writerCommands(ui: WriterUI): CommandDef[] {
   add({ id: 'writer.exportTxt', label: 'Exportar como texto (.txt)…', icon: 'exportFile', run: () => void ui.exportTxt() });
   add({ id: 'writer.exportHtml', label: 'Exportar como página web (.html)…', icon: 'exportFile', run: () => void ui.exportHtml() });
   add({ id: 'writer.print', label: 'Imprimir / guardar como PDF…', icon: 'print', shortcut: 'Ctrl+P', run: () => ui.print() });
+  for (const d of viewCommands(ui)) add(d);
+  add({ id: 'writer.exportPdf', label: 'Exportar a PDF…', icon: 'document', description: 'Guarda el documento como PDF con sus propiedades y un marcador por cada título.', run: () => void ui.exportPdf() });
   add({ id: 'writer.about', label: 'Acerca de Nova Writer', icon: 'info', run: () => ui.openDialog('about') });
   add({ id: 'help.shortcuts', label: 'Atajos de teclado', icon: 'keyboard', run: () => ui.openDialog('shortcuts') });
 

@@ -3,6 +3,7 @@ mod fonts;
 mod forms_server;
 mod mail;
 mod notify;
+mod pdf;
 
 use tauri::{webview::PageLoadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -108,6 +109,7 @@ pub fn run() {
             clip::clip_release,
             clip::clip_overlay_ready,
             clip::clip_pick_done,
+            pdf::print_to_pdf,
             fonts::system_fonts,
             fonts::system_font_bytes,
             mail::commands::mail_accounts,

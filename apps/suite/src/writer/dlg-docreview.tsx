@@ -1,6 +1,6 @@
 import { Button, Input, Textarea } from '@fluentui/react-components';
 import { t } from '@suitenova/core-ui';
-import { checkAccessibility, compareDocs, docStats, readDocx, type A11yIssue, type DocStats, type WriterDoc } from '@suitenova/writer-core';
+import { checkAccessibility, combineDocs, compareDocs, docStats, readDocx, type A11yIssue, type DocStats, type WriterDoc } from '@suitenova/writer-core';
 import { TextSelection } from 'prosemirror-state';
 import { useMemo, useState } from 'react';
 import { pickAndRead, type OpenedFile } from '../fileio';
@@ -213,6 +213,76 @@ export function AccessibilityDialog({ ui, onClose }: { ui: WriterUI; onClose: ()
 
 // ------------------------------------------------------------------------------------------------ comparar
 const DOCX_FILTERS = [{ name: 'Documento de Word', extensions: ['docx', 'dotx'] }];
+
+export function CombineDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
+  const c = ui.ctl;
+  const [other, setOther] = useState<OpenedFile | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    try {
+      const f = await pickAndRead(DOCX_FILTERS);
+      if (f) {
+        setOther(f);
+        setErr('');
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const go = async () => {
+    if (!other) return;
+    setBusy(true);
+    try {
+      const theirs = (await readDocx(other.data)).doc;
+      const mine = c.toWriterDoc();
+      const author = theirs.lastModifiedBy || theirs.author || other.name.replace(/\.[^.]+$/, '');
+      const r = combineDocs(mine.body, theirs.body, { author, date: new Date().toISOString(), makeId: () => newId('cmb'), currentComments: mine.comments, otherComments: theirs.comments });
+      onClose();
+      if (!r.changes && !r.comments.length) {
+        window.alert(t(r.conflicts ? 'No se pudo combinar ningún cambio: el texto original de los dos documentos no coincide.' : 'La otra copia no tiene cambios que añadir.'));
+        return;
+      }
+      const v = c.mainView!;
+      // one step of the undo, and the marks of the combination are not tracked again
+      v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, r.doc.content).setMeta('nw-no-track', true).setMeta('nw-allow', true));
+      if (r.comments.length) c.comments = [...c.comments, ...r.comments];
+      c.showReview = true;
+      c.reviewTab = 'changes';
+      c.dirty = true;
+      c.touch();
+      window.alert(t('Se combinaron {n} cambios y {com} comentarios.', { n: r.changes, com: r.comments.length }) + (r.conflicts ? ' ' + t('{n} párrafos no coinciden y se dejaron como estaban.', { n: r.conflicts }) : ''));
+    } catch (e) {
+      setErr(t('No se pudo combinar: {error}', { error: (e as Error).message }));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={t('Combinar documentos')}
+      onClose={onClose}
+      width={520}
+      actions={
+        <>
+          <Button onClick={onClose}>{t('Cancelar')}</Button>
+          <Button appearance="primary" disabled={!other || busy || !c.mainView} onClick={go}>
+            {t('Combinar')}
+          </Button>
+        </>
+      }
+    >
+      <div style={field}>
+        <span>{t('Otra copia del documento')}</span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Button onClick={pick}>{t('Elegir archivo…')}</Button>
+          <span data-testid="cmb-other">{other?.name ?? t('(ninguno)')}</span>
+        </div>
+      </div>
+      <p style={{ opacity: 0.75, fontSize: 12 }}>{t('Las revisiones de la otra copia se añaden a este documento, con su autor. Si la otra copia se editó sin control de cambios, sus diferencias se marcan antes. Solo se combina el texto de los párrafos y los comentarios; las tablas y secciones son las de este documento.')}</p>
+      {err && <p role="alert" style={{ color: '#b00020' }}>{err}</p>}
+    </Modal>
+  );
+}
 
 export function CompareDialog({ ui, onClose }: { ui: WriterUI; onClose: () => void }) {
   const c = ui.ctl;
