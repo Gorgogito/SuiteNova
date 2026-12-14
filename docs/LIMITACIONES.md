@@ -805,15 +805,15 @@ Todo lo que pidió el usuario para Writer: comentarios (con respuestas y resolve
 - **Controles de fecha, lista o casilla que envolvían un párrafo entero** se guardan como control dentro del párrafo (Word ve el mismo tipo y texto). Se pierde el texto de marcador de posición del glosario.
 
 ### Vistas, revisión y PDF (ronda 3, fase 7)
-- **Qué hay:** modo de lectura, «Una página» y «Varias páginas», vista dividida, nueva ventana, ver en paralelo, combinar documentos, filtro de revisores, filas de tabla con control de cambios y «Exportar a PDF».
-- **Varias páginas y una página:** son una vista para mirar y saltar; no se edita sobre ellas (Word sí deja). La miniatura no se actualiza mientras está abierta.
+- **Qué hay:** modo de lectura, «Una página» y «Varias páginas» (se escribe en la página que se pulsa), vista dividida, nueva ventana editable, ver en paralelo, combinar documentos, filtro de revisores, control de cambios de filas y de formato, y «Exportar a PDF».
+- **Varias páginas:** se escribe en una página a la vez; las demás son copias que se ponen al día al dejar de escribir un instante. Para seleccionar de una página a otra hay que usar el teclado o la vista normal.
 - **Modo de lectura:** texto en columnas y por pantallas. No respeta las columnas de la sección ni muestra encabezados, pies ni notas al pie, y los objetos flotantes pueden quedar en otro sitio.
-- **Vista dividida:** el segundo panel es texto continuo, sin páginas, encabezados ni regla. Lo que se escribe en él se registra igual (también con control de cambios) y comparte el deshacer.
-- **Nueva ventana:** es de consulta, no se escribe en ella, y se actualiza mientras la ventana original sigue abierta.
-- **Ver en paralelo:** el otro documento se ve como texto continuo, sin paginar y sin poder editarlo; el desplazamiento sincrónico es proporcional, no párrafo a párrafo.
+- **Vista dividida:** el segundo panel es texto continuo, sin páginas, encabezados ni regla. Para dos vistas paginadas está «Nueva ventana».
+- **Nueva ventana:** cada ventana tiene su propio deshacer (deshace lo escrito en ella). La primera es la que guarda; si se cierra, la segunda se queda con el documento. Si las dos cambian a la vez (algo automático mientras se escribe en la otra), la segunda vuelve a tomar el documento de la primera y puede perder las últimas pulsaciones. Lo que se escribe dentro de un encabezado o una nota llega a la otra al terminar de editarlo.
+- **Ver en paralelo:** el desplazamiento sincrónico es proporcional, no párrafo a párrafo. Las ventanas se colocan solas en la aplicación de escritorio; en el navegador las coloca el usuario.
 - **Combinar:** junta el texto de los párrafos y los comentarios, reconociendo cada párrafo por su texto original. Las tablas, secciones, estilos y formato son los del documento actual; las filas añadidas solo en la otra copia no se crean, y los párrafos cuyo original no coincide se dejan como están y se avisa de cuántos.
-- **Control de cambios en tablas:** se registran filas insertadas y eliminadas. No las columnas ni el formato de tabla o celda; las marcas de ese formato que trae Word (`tblPrExChange`, `tcPrChange`) se pierden.
-- **Exportar a PDF:** solo en la aplicación de Windows (usa WebView2). Lleva título, autor, asunto, palabras clave y un marcador por título; no lleva enlaces internos propios ni es PDF/A, y todas las páginas salen con el tamaño de papel de la primera sección, como al imprimir. En el navegador y en otros sistemas se usa Imprimir.
+- **Control de cambios de formato:** se leen, guardan, registran, aceptan y rechazan los de párrafo, tabla y celda. No los de fila (`trPrChange`, `tblPrExChange`), de sección, ni los de columnas insertadas o eliminadas; rechazar un cambio de formato de párrafo no deshace un cambio de numeración de lista.
+- **Exportar a PDF:** solo en la aplicación de Windows (usa WebView2). Lleva título, autor, asunto, palabras clave y un marcador por título; no lleva enlaces internos propios ni es PDF/A. Con secciones de distinto papel, cada una sale con su tamaño y orientación. En el navegador y en otros sistemas se usa Imprimir.
 
 ### Comportamientos distintos de Word
 - Sobre los saltos de página automáticos: los párrafos de menos de 4 líneas no se parten entre páginas y en los demás quedan al menos 2 líneas a cada lado; los títulos se mantienen con el párrafo siguiente; una fila de tabla nunca se divide entre dos páginas.

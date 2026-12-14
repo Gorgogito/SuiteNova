@@ -22,6 +22,8 @@ registerMessages('en', {
   'Se combinaron {n} cambios y {com} comentarios.': '{n} changes and {com} comments were combined.',
   '{n} párrafos no coinciden y se dejaron como estaban.': '{n} paragraphs do not agree and were left as they were.',
   'No se pudo combinar: {error}': 'Could not combine: {error}',
+  'Formato de párrafo': 'Paragraph formatting',
+  'Formato de tabla': 'Table formatting',
   'Fila insertada': 'Inserted row',
   'Fila eliminada': 'Deleted row',
   'Revisores': 'Reviewers',

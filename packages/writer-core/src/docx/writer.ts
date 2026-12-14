@@ -20,7 +20,7 @@ import { inheritedDef, isList, type ListDef, type ListLevel } from '../lists';
 import { anchorXml, keptAnchor } from './anchor';
 import { shapeStyleXml, type ShapeStyle } from './shape-style';
 import { splitInstr } from '../fields';
-import type { RowChange, RowRepeat } from '../schema';
+import { nodeTypes, type PrChange, type RowChange, type RowRepeat } from '../schema';
 import { REL, W_NS, XML_HEAD, fieldInstr, hex, hex8, relsXml, toWordDate } from './shared';
 import { commentsExtendedXml, commentsXml, customXmlParts, footnotesXml, settingsXml, watermarkParagraph, type NoteOut } from './writer-parts';
 
@@ -752,12 +752,8 @@ function dropCapXml(p: PMNode, cap: DropCap, ctx: Ctx, part: PartCtx, rels: RelS
   return paragraphXml(frame, ctx, part, rels, undefined, framePr) + paragraphXml(p.type.create({ ...p.attrs, dropCap: null, indentFirst: 0 }, p.content.cut(end)), ctx, part, rels);
 }
 
-export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, list?: ListRef, framePr = ''): string {
-  const a = p.attrs;
-  if (a.dropCap && !list) {
-    const split = dropCapXml(p, a.dropCap as DropCap, ctx, part, rels);
-    if (split) return split;
-  }
+/** The properties of a paragraph, without the marks of its end nor the tracked change. */
+function paraPr(a: Record<string, any>, ctx: Ctx, list: ListRef | undefined, framePr: string): string {
   let ppr = '';
   if (a.style && a.style !== 'Normal') ppr += `<w:pStyle w:val="${esc(a.style)}"/>`;
   if (a.keepNext) ppr += '<w:keepNext/>';
@@ -790,12 +786,25 @@ export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, 
   if (a.align) ppr += `<w:jc w:val="${a.align === 'justify' ? 'both' : a.align}"/>`;
   if (framePr) ppr += '<w:textAlignment w:val="baseline"/>';
   if (typeof a.outlineLevel === 'number') ppr += `<w:outlineLvl w:val="${a.outlineLevel}"/>`;
+  return ppr;
+}
+
+export function paragraphXml(p: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink, list?: ListRef, framePr = ''): string {
+  const a = p.attrs;
+  if (a.dropCap && !list) {
+    const split = dropCapXml(p, a.dropCap as DropCap, ctx, part, rels);
+    if (split) return split;
+  }
+  let ppr = paraPr(a, ctx, list, framePr);
   if (a.ins || a.del) {
     ppr += '<w:rPr>';
     if (a.ins) ppr += `<w:ins ${ctx.rev(a.ins.author, a.ins.date)}/>`;
     if (a.del) ppr += `<w:del ${ctx.rev(a.del.author, a.del.date)}/>`;
     ppr += '</w:rPr>';
   }
+  const change = a.prChange as PrChange | null;
+  // the old properties go last
+  if (change) ppr += `<w:pPrChange ${ctx.rev(change.author, change.date)}><w:pPr>${paraPr({ ...nodeTypes.paragraph!.create().attrs, ...change.before }, ctx, undefined, '')}</w:pPr></w:pPrChange>`;
   return `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${a.columnBreakBefore ? '<w:r><w:br w:type="column"/></w:r>' : ''}${inlineXml(p, ctx, part, rels)}</w:p>`;
 }
 
@@ -818,6 +827,32 @@ function listXml(list: PMNode, depth: number, ctx: Ctx, part: PartCtx, rels: Rel
   return out;
 }
 
+function tblPr(a: Record<string, any>, ctx: Ctx): string {
+  const bw = Math.max(2, Math.round((a.borderWidth ?? 0.5) * 8)); // en octavos de punto
+  const bc = a.borderColor ? hex(a.borderColor) : 'auto';
+  const borders = a.borders
+    ? '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="${bw}" w:space="0" w:color="${bc}"/>`).join('') + '</w:tblBorders>'
+    : '';
+  const jc = a.align === 'center' || a.align === 'right' ? `<w:jc w:val="${a.align}"/>` : '';
+  const pad = a.padding as { x?: number; y?: number } | null;
+  const mar = pad ? `<w:tblCellMar><w:top w:w="${ptToTwips(pad.y ?? 0)}" w:type="dxa"/><w:left w:w="${ptToTwips(pad.x ?? 5.4)}" w:type="dxa"/><w:bottom w:w="${ptToTwips(pad.y ?? 0)}" w:type="dxa"/><w:right w:w="${ptToTwips(pad.x ?? 5.4)}" w:type="dxa"/></w:tblCellMar>` : '';
+  const nova = a.tstyle ? styleById(String(a.tstyle), paletteOf(writing)) : undefined;
+  if (nova) ctx.tableStyles.set(nova.id, nova);
+  const look = nova ? tblLookXml({ ...DEFAULT_OPTIONS, ...(a.topts ?? {}) }) : '<w:tblLook w:val="04A0"/>';
+  return `${nova ? `<w:tblStyle w:val="${novaStyleId(nova)}"/>` : a.borders && !a.plain ? '<w:tblStyle w:val="TableGrid"/>' : ''}<w:tblW w:w="0" w:type="auto"/>${jc}${nova ? '' : borders}<w:tblLayout w:type="fixed"/>${mar}${look}${a.caption ? `<w:tblCaption w:val="${esc(String(a.caption))}"/>` : ''}${a.descr ? `<w:tblDescription w:val="${esc(String(a.descr))}"/>` : ''}`;
+}
+
+/** The part of the properties of a cell that a tracked change can bring back. */
+function cellLook(a: Record<string, any>): string {
+  let pr = '';
+  const cb = a.borders as Record<string, Border | null> | null;
+  if (cb) pr += `<w:tcBorders>${(['t', 'l', 'b', 'r'] as const).map((k, i) => (k in cb ? borderXml(['top', 'left', 'bottom', 'right'][i]!, cb[k]) : '')).join('')}</w:tcBorders>`;
+  if (a.background === 'transparent') pr += '<w:shd w:val="clear" w:color="auto" w:fill="auto"/>';
+  else if (a.background) pr += `<w:shd w:val="clear" w:color="auto" w:fill="${hex(a.background)}"/>`;
+  if (a.vAlign) pr += `<w:vAlign w:val="${a.vAlign === 'middle' ? 'center' : a.vAlign}"/>`;
+  return pr;
+}
+
 function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
   // column widths (twips) from the first row's colwidth attributes
   const first = t.firstChild;
@@ -831,18 +866,9 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
   const known = cols.filter(Boolean);
   const fallback = known.length ? Math.round(known.reduce((s, n) => s + n, 0) / known.length) : 2000;
   const grid = cols.map((w) => w || fallback);
-  const bw = Math.max(2, Math.round((t.attrs.borderWidth ?? 0.5) * 8)); // en octavos de punto
-  const bc = t.attrs.borderColor ? hex(t.attrs.borderColor) : 'auto';
-  const borders = t.attrs.borders
-    ? '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="${bw}" w:space="0" w:color="${bc}"/>`).join('') + '</w:tblBorders>'
-    : '';
-  const jc = t.attrs.align === 'center' || t.attrs.align === 'right' ? `<w:jc w:val="${t.attrs.align}"/>` : '';
-  const pad = t.attrs.padding as { x?: number; y?: number } | null;
-  const mar = pad ? `<w:tblCellMar><w:top w:w="${ptToTwips(pad.y ?? 0)}" w:type="dxa"/><w:left w:w="${ptToTwips(pad.x ?? 5.4)}" w:type="dxa"/><w:bottom w:w="${ptToTwips(pad.y ?? 0)}" w:type="dxa"/><w:right w:w="${ptToTwips(pad.x ?? 5.4)}" w:type="dxa"/></w:tblCellMar>` : '';
-  const nova = t.attrs.tstyle ? styleById(String(t.attrs.tstyle), paletteOf(writing)) : undefined;
-  if (nova) ctx.tableStyles.set(nova.id, nova);
-  const look = nova ? tblLookXml({ ...DEFAULT_OPTIONS, ...(t.attrs.topts ?? {}) }) : '<w:tblLook w:val="04A0"/>';
-  let out = `<w:tbl><w:tblPr>${nova ? `<w:tblStyle w:val="${novaStyleId(nova)}"/>` : t.attrs.borders && !t.attrs.plain ? '<w:tblStyle w:val="TableGrid"/>' : ''}<w:tblW w:w="0" w:type="auto"/>${jc}${nova ? '' : borders}<w:tblLayout w:type="fixed"/>${mar}${look}${t.attrs.caption ? `<w:tblCaption w:val="${esc(String(t.attrs.caption))}"/>` : ''}${t.attrs.descr ? `<w:tblDescription w:val="${esc(String(t.attrs.descr))}"/>` : ''}</w:tblPr>`;
+  const change = t.attrs.prChange as PrChange | null;
+  const tblChange = change ? `<w:tblPrChange ${ctx.rev(change.author, change.date)}><w:tblPr>${tblPr({ ...nodeTypes.table!.create().attrs, ...change.before }, ctx)}</w:tblPr></w:tblPrChange>` : '';
+  let out = `<w:tbl><w:tblPr>${tblPr(t.attrs, ctx)}${tblChange}</w:tblPr>`;
   out += `<w:tblGrid>${grid.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
   const occ: { left: number; span: number }[] = [];
   let rowIndex = 0;
@@ -898,11 +924,13 @@ function tableXml(t: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): string {
       let pr = `<w:tcW w:w="${sum(grid, col, span)}" w:type="dxa"/>`;
       if (span > 1) pr += `<w:gridSpan w:val="${span}"/>`;
       if (rspan > 1) pr += '<w:vMerge w:val="restart"/>';
-      const cb = cell.attrs.borders as Record<string, Border | null> | null;
-      if (cb) pr += `<w:tcBorders>${(['t', 'l', 'b', 'r'] as const).map((k, i) => (k in cb ? borderXml(['top', 'left', 'bottom', 'right'][i]!, cb[k]) : '')).join('')}</w:tcBorders>`;
-      if (cell.attrs.background === 'transparent') pr += '<w:shd w:val="clear" w:color="auto" w:fill="auto"/>';
-      else if (cell.attrs.background) pr += `<w:shd w:val="clear" w:color="auto" w:fill="${hex(cell.attrs.background)}"/>`;
-      if (cell.attrs.vAlign) pr += `<w:vAlign w:val="${cell.attrs.vAlign === 'middle' ? 'center' : cell.attrs.vAlign}"/>`;
+      pr += cellLook(cell.attrs);
+      const was = cell.attrs.prChange as PrChange | null;
+      if (was) {
+        const width = (was.before.colwidth as number[] | undefined)?.[0];
+        const old = `<w:tcW w:w="${span === 1 && width ? Math.round(width * 15) : sum(grid, col, span)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${cellLook(was.before)}`;
+        pr += `<w:tcPrChange ${ctx.rev(was.author, was.date)}><w:tcPr>${old}</w:tcPr></w:tcPrChange>`;
+      }
       let content = '';
       cell.forEach((b) => (content += blockXml(b, 0, ctx, part, rels)));
       if (!content.endsWith('</w:p>')) content += '<w:p/>';
@@ -934,7 +962,7 @@ function generatedXml(node: PMNode, ctx: Ctx, part: PartCtx, rels: RelSink): str
     if (firstIdx === 0 && i === 0 && c.attrs.style === 'TOCHeading' && node.childCount > 1) firstIdx = 1;
   });
   if (firstIdx < 0) return `<w:p>${begin}${end}</w:p>`;
-  paras[firstIdx] = paras[firstIdx]!.replace(/^<w:p>(<w:pPr>.*?<\/w:pPr>)?/s, (m) => m + begin);
+  paras[firstIdx] = paras[firstIdx]!.replace(/^<w:p>(<w:pPr>(?:<w:pPrChange .*?<\/w:pPrChange>|(?!<w:pPrChange ).)*?<\/w:pPr>)?/s, (m) => m + begin);
   const last = paras.length - 1;
   paras[last] = paras[last]!.replace(/<\/w:p>$/, `${end}</w:p>`);
   const body = paras.join('');
@@ -1184,7 +1212,7 @@ function bodyXml(doc: WriterDoc, secProps: SectionProps[], ctx: Ctx, part: PartC
     // the last paragraph must be a plain paragraph of the section (not the end of a field or a table cell)
     const tail = at >= 0 ? xml.slice(at) : '';
     if (lastIsPara && at >= 0 && !tail.includes('</w:tc>') && !tail.includes('<w:tbl>') && (tail.match(/<w:p[ >]/g) ?? []).length === 1) {
-      const withPr = tail.startsWith('<w:p><w:pPr>') ? tail.replace('</w:pPr>', `${sp}</w:pPr>`) : tail.replace('<w:p>', `<w:p><w:pPr>${sp}</w:pPr>`);
+      const withPr = tail.startsWith('<w:p><w:pPr>') ? tail.replace(tail.includes('<w:pPrChange ') ? '<w:pPrChange ' : '</w:pPr>', (m) => sp + m) : tail.replace('<w:p>', `<w:p><w:pPr>${sp}</w:pPr>`);
       xml = xml.slice(0, at) + withPr;
     } else xml += `<w:p><w:pPr>${sp}</w:pPr></w:p>`;
     out += xml;

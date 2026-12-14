@@ -957,6 +957,18 @@
 .nw-mk-original tr.nw-row-ins {
   display: none;
 }
+/* a tracked change of the properties of a paragraph or a cell: a bar at its left */
+.nw-doc :is(p, div.nw-p).nw-prchg,
+.nw-doc :is(td, th)[data-pr-change],
+.nw-doc table[data-pr-change] {
+  box-shadow: inset 2px 0 0 var(--colorPaletteRedForeground1, #c50f1f);
+}
+.nw-mk-simple :is(p, div.nw-p).nw-prchg,
+.nw-mk-none :is(p, div.nw-p).nw-prchg,
+.nw-mk-original :is(p, div.nw-p).nw-prchg,
+:is(.nw-mk-simple, .nw-mk-none, .nw-mk-original) .nw-doc :is(td, th, table)[data-pr-change] {
+  box-shadow: none;
+}
 .nw-mk-none .nw-comment,
 .nw-mk-original .nw-comment {
   background: transparent;
@@ -1396,6 +1408,7 @@ tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
 
 /* ---- views: split, side by side, reading and several pages ---- */
 .nw-panes {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1422,26 +1435,6 @@ tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
   box-sizing: border-box;
   outline: none;
 }
-.nw-side {
-  flex: 0 0 44%;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--colorNeutralStroke2, #ccc);
-  min-width: 0;
-}
-.nw-side header {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  font-size: 12px;
-}
-.nw-side iframe {
-  flex: 1;
-  border: 0;
-  background: #fff;
-}
 .nw-reading,
 .nw-grid {
   position: fixed;
@@ -1450,6 +1443,19 @@ tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
   display: flex;
   flex-direction: column;
   outline: none;
+}
+/* the grid covers the document only: the ribbon stays, to format what is being written */
+.nw-grid {
+  position: absolute;
+  z-index: 30;
+}
+.nw-grid header span {
+  display: flex;
+  gap: 6px;
+}
+.nw-grid-live {
+  outline: 3px solid var(--colorBrandStroke1, #2b579a);
+  cursor: text;
 }
 .nw-reading {
   background: #fbfaf7;
@@ -1544,8 +1550,7 @@ tr.nw-row-repeat { outline: 1px dashed #8a8a8a; outline-offset: 2px; }
   text-align: left;
 }
 @media print {
-  .nw-split,
-  .nw-side {
+  .nw-split {
     display: none;
   }
 }

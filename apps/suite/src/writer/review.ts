@@ -1,7 +1,7 @@
-import { FORMAT_MARKS, markTypes, nodeTypes, type CommentData, type RowChange } from '@suitenova/writer-core';
+import { FORMAT_MARKS, PR_KEYS, markTypes, nodeTypes, type CommentData, type PrChange, type RowChange } from '@suitenova/writer-core';
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model';
 import { Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
-import { AddMarkStep, RemoveMarkStep, ReplaceStep } from 'prosemirror-transform';
+import { AddMarkStep, AttrStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep, type Step } from 'prosemirror-transform';
 import { TableMap, removeRow } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 
@@ -77,8 +77,8 @@ export function removeCommentMarks(view: EditorView, ids: string[]): void {
 // ------------------------------------------------------------------------------------------------ tracked changes
 
 export interface Change {
-  /** `ins` / `del` of text and objects; `pins` / `pdel` of a paragraph mark; `fmt` of the formatting of text; `rins` / `rdel` of table rows. */
-  kind: 'ins' | 'del' | 'pins' | 'pdel' | 'fmt' | 'rins' | 'rdel';
+  /** `ins` / `del` of text and objects; `pins` / `pdel` of a paragraph mark; `fmt` of the formatting of text; `rins` / `rdel` of table rows; `ppr` / `tpr` of the properties of a paragraph or of a table and its cells. */
+  kind: 'ins' | 'del' | 'pins' | 'pdel' | 'fmt' | 'rins' | 'rdel' | 'ppr' | 'tpr';
   id: string;
   author: string;
   date: string;
@@ -107,7 +107,22 @@ export function listChanges(doc: PMNode): Change[] {
   // what a tracked row holds is part of the change of the row
   const rows: { from: number; to: number; kind: string; author: string }[] = [];
   const inRow = (pos: number, kind: 'ins' | 'del', author: string) => rows.some((r) => r.kind === kind && r.author === author && pos > r.from && pos < r.to);
+  // one change for the properties of a table and its cells, by author
+  const tableChanges = (table: PMNode, pos: number) => {
+    const found = new Map<string, PrChange>();
+    const note = (c: PrChange | null) => c && !found.has(c.author) && found.set(c.author, c);
+    note(table.attrs.prChange as PrChange | null);
+    table.forEach((row) => row.forEach((cell) => note(cell.attrs.prChange as PrChange | null)));
+    for (const c of found.values()) {
+      const key = `tpr:${pos}:${c.author}`;
+      const change: Change = { kind: 'tpr', id: c.id, author: c.author, date: c.date, ranges: [{ from: pos, to: pos + table.nodeSize }], text: table.textContent.slice(0, 80) || '—' };
+      byKey.set(key, change);
+      order.push(change);
+    }
+  };
   doc.descendants((node, pos) => {
+    if (node.type.name === 'table') tableChanges(node, pos);
+    if (node.type.name === 'paragraph' && node.attrs.prChange) add('ppr', node.attrs.prChange as PrChange, pos, pos + node.nodeSize, node.textContent || '¶');
     if (node.type.name === 'table_row' && node.attrs.change) {
       const c = node.attrs.change as RowChange;
       rows.push({ from: pos, to: pos + node.nodeSize, kind: c.kind, author: c.author });
@@ -164,8 +179,10 @@ export function trackTransaction(tr: Transaction, state: EditorState, user: User
   const steps = tr.steps;
   // only plain replacements, with positions going from the end of the document to its start (typing, deleting, replace all)
   let prevFrom = Infinity;
+  // changes of properties are recorded when the edit is only formatting (alignment, indents, shading of cells…)
+  const formatOnly = tr.getMeta('addToHistory') !== false && steps.every((s) => s instanceof AddMarkStep || s instanceof RemoveMarkStep || propsTarget(s) !== null);
   for (const s of steps) {
-    if (s instanceof AddMarkStep || s instanceof RemoveMarkStep) continue;
+    if (s instanceof AddMarkStep || s instanceof RemoveMarkStep || (formatOnly && propsTarget(s) !== null)) continue;
     if (!(s instanceof ReplaceStep)) return tr;
     if (s.from > prevFrom) return tr;
     prevFrom = s.from;
@@ -183,6 +200,11 @@ export function trackTransaction(tr: Transaction, state: EditorState, user: User
   let caret: number | null = null;
   const oldHead = state.selection.head;
   for (const step of steps) {
+    const props = formatOnly ? propsTarget(step) : null;
+    if (props !== null) {
+      trackProps(nt, step, props, rev);
+      continue;
+    }
     if (step instanceof AddMarkStep || step instanceof RemoveMarkStep) {
       // a change of formatting is recorded with the formatting the text had, once (the first one is the one to go back to)
       const formatting = FORMAT_MARKS.includes(step.mark.type.name);
@@ -286,7 +308,9 @@ function applyOne(tr: Transaction, c: Change, accept: boolean): void {
     const to = tr.mapping.map(r.to);
     // what was inside something already taken out is gone
     if (from >= to) continue;
-    if (c.kind === 'rins' || c.kind === 'rdel') {
+    if (c.kind === 'ppr' || c.kind === 'tpr') {
+      applyProps(tr, from, c, accept);
+    } else if (c.kind === 'rins' || c.kind === 'rdel') {
       applyRows(tr, from, to, c, accept);
     } else if (c.kind === 'fmt') {
       if (!accept) {
@@ -336,6 +360,56 @@ function applyOne(tr: Transaction, c: Change, accept: boolean): void {
       else accept ? join() : clear('del');
     }
   }
+}
+
+/** The attributes a node had before a tracked change of its properties. */
+function oldAttrs(node: PMNode, change: PrChange): Record<string, unknown> {
+  const spec = node.type.spec.attrs ?? {};
+  // the width of a cell only goes back if the change says which it was
+  const keys = PR_KEYS[node.type.name]!.filter((k) => k !== 'colwidth' || 'colwidth' in change.before);
+  return { ...node.attrs, ...Object.fromEntries(keys.map((k) => [k, k in change.before ? change.before[k] : spec[k]?.default])) };
+}
+
+/** Accept or reject a change of properties: of one paragraph, or of a table and its cells. */
+function applyProps(tr: Transaction, at: number, c: Change, accept: boolean): void {
+  const node = tr.doc.nodeAt(at);
+  if (!node) return;
+  const targets: number[] = [at];
+  if (c.kind === 'tpr') {
+    node.forEach((row, rowAt) => row.forEach((_cell, cellAt) => targets.push(at + 1 + rowAt + 1 + cellAt)));
+  }
+  for (const pos of targets) {
+    const n = tr.doc.nodeAt(pos)!;
+    const change = n.attrs.prChange as PrChange | null;
+    if (!change || change.author !== c.author) continue;
+    tr.setNodeMarkup(pos, undefined, { ...(accept ? n.attrs : oldAttrs(n, change)), prChange: null });
+  }
+}
+
+/** The position of the node whose attributes a step changes, when that is all it does. */
+function propsTarget(s: Step): number | null {
+  if (s instanceof AttrStep) return s.pos;
+  if (s instanceof ReplaceAroundStep && (s as unknown as { structure: boolean }).structure && s.gapFrom === s.from + 1 && s.gapTo === s.to - 1 && s.insert === 1 && s.slice.content.childCount === 1) return s.from;
+  return null;
+}
+
+/** Apply a step that changes attributes and record what the node had, once: the first one is the one to go back to. */
+function trackProps(nt: Transaction, step: Step, at: number, rev: { id: string; author: string; date: string }): void {
+  const old = nt.doc.nodeAt(at);
+  nt.step(step);
+  const now = nt.doc.nodeAt(at);
+  if (!old || !now || old.type !== now.type) return;
+  const keys = PR_KEYS[now.type.name];
+  if (!keys || (now.attrs.ins as { author?: string } | null)?.author === rev.author) return;
+  const spec = now.type.spec.attrs ?? {};
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (keys.every((k) => same(old.attrs[k], now.attrs[k]))) return;
+  const known = old.attrs.prChange as PrChange | null;
+  const before = known ? known.before : Object.fromEntries(keys.filter((k) => !same(old.attrs[k], spec[k]?.default)).map((k) => [k, old.attrs[k]]));
+  const change: PrChange = known ?? { ...rev, before };
+  // put back as it was: there is no change left
+  const back = keys.every((k) => k === 'colwidth' || same(now.attrs[k], k in change.before ? change.before[k] : spec[k]?.default));
+  nt.setNodeMarkup(at, undefined, { ...now.attrs, prChange: back ? null : change });
 }
 
 /** Accept or reject the rows of one change between two positions: the row goes away, or stays as a plain one. */
@@ -412,7 +486,7 @@ export function selectChange(view: EditorView, c: Change): void {
   const doc = view.state.doc;
   const from = Math.min(r.from, doc.content.size);
   const to = Math.min(r.to, doc.content.size);
-  const sel = c.kind === 'pins' || c.kind === 'pdel' ? TextSelection.near(doc.resolve(Math.max(1, from - 1)), -1) : TextSelection.create(doc, from, Math.max(from, to));
+  const sel = c.kind === 'ppr' || c.kind === 'tpr' ? TextSelection.near(doc.resolve(from + 1), 1) : c.kind === 'pins' || c.kind === 'pdel' ? TextSelection.near(doc.resolve(Math.max(1, from - 1)), -1) : TextSelection.create(doc, from, Math.max(from, to));
   view.dispatch(view.state.tr.setSelection(sel).scrollIntoView());
   view.focus();
 }

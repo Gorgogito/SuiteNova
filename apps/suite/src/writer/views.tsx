@@ -1,4 +1,5 @@
 // Vistas de la pestaña Vista: «Modo de lectura», «Varias páginas» y «Ver en paralelo».
+import { TextSelection } from 'prosemirror-state';
 import { t } from '@suitenova/core-ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WriterCtl } from './doc';
@@ -89,102 +90,178 @@ export function ReadingView({ ctl, onClose }: { ctl: WriterCtl; onClose: () => v
   );
 }
 
-/** One page of the grid: a window onto a copy of the sheet, made when it comes into view. */
-function GridPage({ sheet, rect, scale, number, onPick }: { sheet: HTMLElement; rect: { top: number; left: number; width: number; height: number }; scale: number; number: number; onPick: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
+/** One page of the grid: a copy of that slice of the sheet, or the sheet itself in the page being written in. */
+function GridPage({ sheet, rect, scale, number, live, version, onPick }: { sheet: HTMLElement; rect: PageRect; scale: number; number: number; live: boolean; version: number; onPick: (x: number, y: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const seen = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting) || !inner.current || inner.current.firstChild) return;
-        const clone = sheet.cloneNode(true) as HTMLElement;
-        clone.style.transform = 'none';
-        clone.style.position = 'absolute';
-        clone.style.margin = '0';
-        clone.style.top = `${-rect.top}px`;
-        clone.style.left = `${-rect.left}px`;
-        clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
-        inner.current.appendChild(clone);
-      },
-      { rootMargin: '400px' },
-    );
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [sheet, rect.top, rect.left]);
+    const watch = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: '400px' });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  // the copy, made again when the document changes
+  useLayoutEffect(() => {
+    const box = inner.current;
+    if (!box || live || !seen) return;
+    const clone = sheet.cloneNode(true) as HTMLElement;
+    place(clone, rect);
+    clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+    clone.setAttribute('inert', '');
+    box.replaceChildren(clone);
+  }, [sheet, rect.top, rect.left, live, seen, version]);
+  // the real sheet, lent to this page and given back to its place
+  useLayoutEffect(() => {
+    const box = inner.current;
+    const home = sheet.parentElement;
+    if (!box || !live || !home) return;
+    const before = sheet.getAttribute('style') ?? '';
+    box.replaceChildren(sheet);
+    place(sheet, rect);
+    return () => {
+      sheet.setAttribute('style', before);
+      home.appendChild(sheet);
+    };
+  }, [sheet, live]);
+  // React writes the style of the sheet again on each change: the place inside this page is put back
+  useLayoutEffect(() => {
+    if (live && inner.current?.firstChild === sheet) place(sheet, rect);
+  });
   return (
-    <button type="button" ref={ref} className="nw-grid-page" style={{ width: rect.width * scale, height: rect.height * scale }} onClick={onPick} aria-label={t('Ir a la página {n}', { n: number })}>
-      <div ref={inner} inert style={{ position: 'relative', width: rect.width, height: rect.height, overflow: 'hidden', transform: `scale(${scale})`, transformOrigin: 'top left' }} />
-    </button>
+    <div
+      ref={ref}
+      className={`nw-grid-page${live ? ' nw-grid-live' : ''}`}
+      style={{ width: rect.width * scale, height: rect.height * scale }}
+      data-page={number}
+      {...(live
+        ? {}
+        : {
+            role: 'button',
+            tabIndex: 0,
+            'aria-label': t('Escribir en la página {n}', { n: number }),
+            onClick: (e: React.MouseEvent) => onPick(e.clientX, e.clientY),
+            onKeyDown: (e: React.KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(0, 0)),
+          })}
+    >
+      <div ref={inner} style={{ position: 'relative', width: rect.width, height: rect.height, overflow: 'hidden', transform: `scale(${scale})`, transformOrigin: 'top left' }} />
+    </div>
   );
 }
 
+function place(el: HTMLElement, rect: PageRect): void {
+  el.style.transform = 'none';
+  el.style.position = 'absolute';
+  el.style.margin = '0';
+  el.style.top = `${-rect.top}px`;
+  el.style.left = `${-rect.left}px`;
+}
+
+/** Several pages side by side. Pressing one writes in it: the sheet moves there, and follows the cursor from page to page. */
 export function PageGrid({ ctl, sheet, columns, onPick, onClose }: { ctl: WriterCtl; sheet: HTMLElement; columns: number; onPick: (top: number) => void; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [live, setLive] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
+  const point = useRef<{ x: number; y: number } | null>(null);
   const rects = ctl.pageRects();
+  const state = useRef({ rects, live, onClose });
+  state.current = { rects, live, onClose };
   useLayoutEffect(() => {
     setWidth(root.current?.clientWidth ?? 0);
     root.current?.focus();
   }, []);
+  // the keys come from the editor too, which is not a child of this component for React
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const key = (e: KeyboardEvent) => {
+      // before the editor, which uses Esc to select the block
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.current.live === null) return state.current.onClose();
+      setLive(null);
+      el.focus();
+    };
+    el.addEventListener('keydown', key, true);
+    return () => el.removeEventListener('keydown', key, true);
+  }, []);
+  // after a change: the copies are made again, and the page being written in is the one with the cursor
+  useEffect(() => {
+    let copies = 0;
+    let follow = 0;
+    const off = ctl.subscribe(() => {
+      window.clearTimeout(copies);
+      copies = window.setTimeout(() => setVersion((n) => n + 1), 400);
+      window.clearTimeout(follow);
+      follow = window.setTimeout(() => {
+        const view = ctl.mainView;
+        const { rects: pages, live: at } = state.current;
+        if (!view || at === null || !view.hasFocus()) return;
+        const box = sheet.getBoundingClientRect();
+        const scaleNow = box.width / sheet.offsetWidth || 1;
+        const y = (view.coordsAtPos(view.state.selection.head).top - box.top) / scaleNow;
+        const found = pages.findIndex((r) => y >= r.top - 2 && y < r.top + r.height);
+        if (found >= 0 && found !== at) setLive(found);
+      }, 120);
+    });
+    return () => {
+      off();
+      window.clearTimeout(copies);
+      window.clearTimeout(follow);
+    };
+  }, [ctl, sheet]);
+  // once the sheet is in its page, the cursor goes where the click was
+  useEffect(() => {
+    const view = ctl.mainView;
+    if (live === null || !view) return;
+    const at = point.current && (point.current.x || point.current.y) ? view.posAtCoords({ left: point.current.x, top: point.current.y }) : null;
+    point.current = null;
+    if (at) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))));
+    view.focus();
+    root.current?.querySelector('.nw-grid-live')?.scrollIntoView({ block: 'nearest' });
+  }, [ctl, live]);
   const page = Math.max(...rects.map((r) => r.width), 1);
   const tall = Math.max(...rects.map((r) => r.height), 1);
   // one page is shown whole; several share the width
   const scale = !width ? 0 : columns === 1 ? Math.min(1, (width - 48) / page, ((root.current?.clientHeight ?? tall) - 80) / tall) : Math.min(1, (width - 24 * (columns + 1)) / columns / page);
   return (
-    <div ref={root} className="nw-grid" role="dialog" aria-label={t('Varias páginas')} tabIndex={-1} onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), onClose())}>
+    <div ref={root} className="nw-grid" role="region" aria-label={t('Varias páginas')} tabIndex={-1}>
       <header>
-        <span>{t('Vista de las páginas: pulse una para seguir editando en ella.')}</span>
-        <button type="button" className="nv-btn nv-btn--small" onClick={onClose}>
-          {t('Cerrar')}
-        </button>
+        <span>{live === null ? t('Pulse una página para escribir en ella. Esc cierra la vista.') : t('Escribiendo en la página {n}. Esc deja de escribir.', { n: live + 1 })}</span>
+        <span>
+          {live !== null && (
+            <button type="button" className="nv-btn nv-btn--small" onClick={() => onPick(rects[live]?.top ?? 0)}>
+              {t('Abrir en la vista normal')}
+            </button>
+          )}
+          <button type="button" className="nv-btn nv-btn--small" onClick={onClose}>
+            {t('Cerrar')}
+          </button>
+        </span>
       </header>
       <div className="nw-grid-pages">
-        {scale > 0 && rects.map((r, i) => <GridPage key={i} sheet={sheet} rect={r} scale={scale} number={i + 1} onPick={() => onPick(r.top)} />)}
+        {scale > 0 &&
+          rects.map((r, i) => (
+            <GridPage
+              key={i}
+              sheet={sheet}
+              rect={r}
+              scale={scale}
+              number={i + 1}
+              live={live === i}
+              version={version}
+              onPick={(x, y) => {
+                point.current = { x, y };
+                setLive(i);
+              }}
+            />
+          ))}
       </div>
     </div>
   );
 }
 
-/** The other document of «View side by side», as running text with its own styles, and the scrolling of both tied. */
-export function SidePane({ name, html, other, sync, onSync, onClose }: { name: string; html: string; other: HTMLElement | null; sync: boolean; onSync: (v: boolean) => void; onClose: () => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [ready, setReady] = useState(0);
-  useEffect(() => {
-    const win = frame.current?.contentWindow;
-    const el = win?.document.scrollingElement;
-    if (!sync || !win || !el || !other) return;
-    // the two move by the same fraction of their length; the one that is being followed does not answer back
-    let busy = false;
-    const follow = (from: Element, to: Element) => () => {
-      if (busy) return;
-      busy = true;
-      const room = from.scrollHeight - from.clientHeight;
-      to.scrollTop = room > 0 ? (from.scrollTop / room) * (to.scrollHeight - to.clientHeight) : 0;
-      requestAnimationFrame(() => (busy = false));
-    };
-    const a = follow(other, el);
-    const b = follow(el, other);
-    other.addEventListener('scroll', a);
-    win.addEventListener('scroll', b);
-    return () => {
-      other.removeEventListener('scroll', a);
-      win.removeEventListener('scroll', b);
-    };
-  }, [sync, other, ready]);
-  return (
-    <aside className="nw-side" aria-label={t('Documento en paralelo')}>
-      <header>
-        <strong>{name}</strong>
-        <label>
-          <input type="checkbox" checked={sync} onChange={(e) => onSync(e.target.checked)} /> {t('Desplazamiento sincrónico')}
-        </label>
-        <button type="button" className="nv-btn nv-btn--small" onClick={onClose}>
-          {t('Cerrar')}
-        </button>
-      </header>
-      <iframe ref={frame} title={name} srcDoc={html} sandbox="allow-same-origin" onLoad={() => setReady((n) => n + 1)} />
-    </aside>
-  );
-}
+type PageRect = { top: number; left: number; width: number; height: number };

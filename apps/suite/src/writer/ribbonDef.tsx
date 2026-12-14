@@ -741,6 +741,7 @@ export function writerTabs(ui: WriterUI, flagsIn: boolean | Partial<RibbonFlags>
       { kind: 'button', command: 'writer.view.newWindow', size: 'small', keytip: 'YI' },
       { kind: 'button', command: 'writer.view.split', size: 'small', keytip: 'YS' },
       { kind: 'button', command: 'writer.view.sideBySide', size: 'small', keytip: 'YB' },
+      { kind: 'button', command: 'writer.view.syncScroll', size: 'small', keytip: 'YC' },
     ],
   });
   if (flags.darkTheme) {

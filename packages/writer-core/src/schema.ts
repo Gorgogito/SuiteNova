@@ -190,6 +190,11 @@ function paragraphDOM(node: PMNode): DOMOutputSpec {
   if (a.keepLines) attrs['data-keep-lines'] = '1';
   if (a.columnBreakBefore) attrs['data-col-break'] = '1';
   if (a.noLineNumbers) attrs['data-no-ln'] = '1';
+  if (a.prChange) {
+    attrs.class += ' nw-prchg';
+    attrs['data-pr-change'] = JSON.stringify(a.prChange);
+    attrs['data-author'] = (a.prChange as PrChange).author;
+  }
   return ['p', attrs, 0];
 }
 
@@ -344,6 +349,8 @@ const nodes: Record<string, NodeSpec> = {
       pattern: { default: null },
       /** A dropped capital (`DropCap`) made of the first letters. */
       dropCap: { default: null },
+      /** Tracked change of the formatting of the paragraph. */
+      prChange: { default: null },
     },
     parseDOM: [
       { tag: 'p', getAttrs: (dom) => paraFromDom(dom as HTMLElement, null) },
@@ -762,6 +769,7 @@ function paraFromDom(dom: HTMLElement, style: string | null) {
   return {
     ...(fmt ? { border: fmt.border ?? null, shade: fmt.shade ?? null, pattern: fmt.pattern ?? null, dropCap: fmt.dropCap ?? null } : {}),
     style,
+    prChange: safeJson(dom.dataset?.prChange) as PrChange | null,
     tag: dom.getAttribute('data-tag'),
     align: (['left', 'center', 'right', 'justify'].includes(s.textAlign) ? s.textAlign : null) as Align | null,
     indentLeft: s.marginLeft ? pt(s.marginLeft) : 0,
@@ -929,6 +937,16 @@ const tNodes = tableNodes({
   tableGroup: 'block',
   cellContent: 'block+',
   cellAttributes: {
+    prChange: {
+      default: null,
+      getFromDOM: (dom) => safeJson((dom as HTMLElement).dataset.prChange),
+      setDOMAttr: (value, attrs) => {
+        if (value) {
+          attrs['data-pr-change'] = JSON.stringify(value);
+          attrs['data-author'] = (value as PrChange).author;
+        }
+      },
+    },
     background: {
       default: null,
       getFromDOM: (dom) => (dom as HTMLElement).style.backgroundColor || null,
@@ -959,6 +977,24 @@ const tNodes = tableNodes({
     },
   },
 });
+/**
+ * A tracked change of the properties of a paragraph, a table or a cell (Word's `w:pPrChange`, `w:tblPrChange`,
+ * `w:tcPrChange`): the node keeps the properties it has now, and `before` the ones it had that were not the default.
+ */
+export interface PrChange {
+  id: string;
+  author: string;
+  date: string;
+  before: Record<string, unknown>;
+}
+
+/** The properties a tracked change records, of each kind of node. */
+export const PR_KEYS: Record<string, readonly string[]> = {
+  paragraph: ['style', 'align', 'indentLeft', 'indentRight', 'indentFirst', 'spaceBefore', 'spaceAfter', 'lineHeight', 'lineRule', 'contextual', 'keepNext', 'keepLines', 'outlineLevel', 'pageBreakBefore', 'noLineNumbers', 'tabs', 'shade', 'shadeRef', 'border', 'pattern'],
+  table: ['borders', 'align', 'borderColor', 'borderWidth', 'padding', 'tstyle', 'plain', 'topts'],
+  table_cell: ['background', 'borders', 'vAlign', 'colwidth'],
+};
+
 /** A row of a repeating section: the section it belongs to and which of its items it is. */
 export interface RowRepeat {
   id: string;
@@ -1017,6 +1053,7 @@ export interface RowChange {
   /** Alternative text of the table: a title and a description (read by screen readers; Word's `w:tblCaption` and `w:tblDescription`). */
   caption: { default: null },
   descr: { default: null },
+  prChange: { default: null },
 };
 
 /** Propiedades CSS de una tabla (alineación, borde y márgenes de celda) como pares [nombre, valor]. */
@@ -1035,7 +1072,8 @@ export function tableCssVars(attrs: Record<string, unknown>): [string, string][]
 }
 (tNodes.table as NodeSpec).toDOM = (node) => {
   const css = tableCssVars(node.attrs).map(([k, v]) => `${k}:${v}`).join(';');
-  return ['table', { class: `nw-table${node.attrs.borders && !node.attrs.tstyle ? ' nw-borders' : ''}`, ...(node.attrs.tstyle ? { 'data-tstyle': String(node.attrs.tstyle) } : {}), ...(css ? { style: css } : {}), ...(node.attrs.caption ? { 'aria-label': String(node.attrs.caption) } : {}), ...(node.attrs.descr ? { 'aria-description': String(node.attrs.descr), title: String(node.attrs.descr) } : {}) }, ['tbody', 0]];
+  const change = node.attrs.prChange as PrChange | null;
+  return ['table', { ...(change ? { 'data-pr-change': JSON.stringify(change), 'data-author': change.author } : {}), class: `nw-table${node.attrs.borders && !node.attrs.tstyle ? ' nw-borders' : ''}`, ...(node.attrs.tstyle ? { 'data-tstyle': String(node.attrs.tstyle) } : {}), ...(css ? { style: css } : {}), ...(node.attrs.caption ? { 'aria-label': String(node.attrs.caption) } : {}), ...(node.attrs.descr ? { 'aria-description': String(node.attrs.descr), title: String(node.attrs.descr) } : {}) }, ['tbody', 0]];
 };
 
 export const writerSchema = new Schema({ nodes: { ...nodes, ...tNodes }, marks });

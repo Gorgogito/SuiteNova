@@ -18,7 +18,6 @@ import { FormsApp } from './forms/FormsApp';
 import { DiagramApp } from './diagram/DiagramApp';
 import { ModuleShell } from './shell/ModuleShell';
 import './app.css';
-import { MirrorView } from './writer/mirror';
 import { guardFileDrops } from './file-drop';
 
 function Root() {
@@ -27,8 +26,7 @@ function Root() {
   if (import.meta.env.DEV && app === 'playground') return <Playground />;
   const module = findModule(app);
   if (module?.id === 'calc') return <CalcApp module={module} />;
-  const mirror = new URLSearchParams(location.search).get('mirror');
-  if (module?.id === 'writer') return mirror ? <MirrorView id={mirror} /> : <WriterApp module={module} />;
+  if (module?.id === 'writer') return <WriterApp module={module} />;
   if (module?.id === 'slides') return <SlidesApp module={module} />;
   if (module?.id === 'notes') return <NotesApp module={module} />;
   if (module?.id === 'base') return <BaseApp module={module} />;

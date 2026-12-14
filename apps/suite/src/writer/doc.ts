@@ -92,6 +92,7 @@ import { commentRanges, getUser, protectionPlugin, trackTransaction } from './re
 import { makeSerializable } from './serializable';
 import { outlinePlugin, setOutlineActive } from './outline';
 import { joinSectionBackward, joinSectionForward } from './sections-edit';
+import type { SideLink } from './side';
 import { NOTE_SEP, PAGE_GAP, paginationKey, paginationPlugin, repaginate, sectionFixup, setPaginationOff, trailingParagraph, type PageSpec } from './paginate';
 import { MacroRecorder } from '../macros/recorder';
 import { WriterRecorder } from './recorder';
@@ -580,9 +581,10 @@ export class WriterCtl {
   /** What is on top of the page: reading mode, the grid of pages or nothing. */
   overlay: 'read' | { columns: number } | null = null;
   split = false;
-  /** «View side by side»: the other document, ready to be shown. */
-  side: { name: string; html: string } | null = null;
-  syncScroll = true;
+  /** «View side by side»: the tie with the window of the other document. */
+  side: SideLink | null = null;
+  /** «New window»: hears every change of the document, to pass it to the other window. */
+  twinTap: ((trs: readonly Transaction[]) => void) | null = null;
   private splitView: EditorView | null = null;
 
   private nodeViews(): NonNullable<EditorProps['nodeViews']> {
@@ -691,9 +693,11 @@ export class WriterCtl {
         const tracking = !this.readOnly && (this.trackChanges || this.protection?.mode === 'trackedChanges');
         if (tracking) tr = trackTransaction(tr, v.state, getUser());
         const prev = v.state;
-        const next = prev.apply(tr);
+        const applied = prev.applyTransaction(tr);
+        const next = applied.state;
         if (this.recorder && !this.macroRt.running) this.recorder.observe(tr, prev, next);
         v.updateState(next);
+        this.twinTap?.(applied.transactions);
         this.syncSplit();
         if (prev.doc.attrs.theme !== next.doc.attrs.theme) this.themeChanged(next.doc.attrs.theme as DocTheme | null);
         if (tr.docChanged && !tr.getMeta('nw-load')) this.dirty = true;
@@ -763,8 +767,8 @@ export class WriterCtl {
 
   // ---------- documents ----------
 
-  load(doc: WriterDoc, fileName: string | null, filePath: string | null): void {
-    this.imageOcr.stop();
+  /** What the document carries besides its body. */
+  private assignShared(doc: WriterDoc): void {
     this.parts = new Map(Object.entries(doc.parts));
     this.evenAndOdd = doc.evenAndOdd;
     this.defaults = doc.defaults;
@@ -796,15 +800,39 @@ export class WriterCtl {
     this.citeStyle = doc.citeStyle;
     this.notesOptions = doc.notes;
     this.macros = doc.macros;
-    applyOpenPolicy(this, doc.macros, filePath);
-    this.runtime?.load(true);
     this.mailMerge = doc.mailMerge;
     this.signature = doc.signature;
     this.signatureStatus = null;
-    this.password = null;
     this.isTemplate = doc.isTemplate;
-    this.hfEdit = null;
     this.noteCache.clear();
+  }
+
+  /** The same document with other styles, comments, headers…: what a second window changed, without touching the text. */
+  applyShared(doc: WriterDoc): void {
+    this.assignShared(doc);
+    if (this.mainView) repaginate(this.mainView);
+    this.touch();
+  }
+
+  /** The document of the first window, in a second one: nothing that opening a file does (macros, security) happens again. */
+  adopt(doc: WriterDoc, fileName: string | null, filePath: string | null): void {
+    this.assignShared(doc);
+    this.hfEdit = null;
+    this.fileName = fileName;
+    this.filePath = filePath;
+    const sections = ensureSections(doc.body);
+    this.setBody(sections.type.create({ ...sections.attrs, theme: doc.theme ?? officeTheme() }, sections.content, sections.marks));
+    this.dirty = false;
+    this.touch();
+  }
+
+  load(doc: WriterDoc, fileName: string | null, filePath: string | null): void {
+    this.imageOcr.stop();
+    this.assignShared(doc);
+    applyOpenPolicy(this, doc.macros, filePath);
+    this.runtime?.load(true);
+    this.password = null;
+    this.hfEdit = null;
     this.fileName = fileName;
     this.filePath = filePath;
     const sections = ensureSections(doc.body);

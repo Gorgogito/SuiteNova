@@ -2,6 +2,15 @@ import { registerMessages } from '@suitenova/core-ui';
 
 // English text for the views of Nova Writer: reading mode, several pages, split view, second window and side by side.
 registerMessages('en', {
+  'Segunda ventana del documento': 'Second window of the document',
+  'Desplazamiento sincrónico': 'Synchronous scrolling',
+  'En «Ver en paralelo», las dos ventanas se desplazan a la vez.': 'In «View side by side», both windows scroll together.',
+  'Abre otra ventana sobre este mismo documento: lo que se escribe en una aparece en la otra.': 'Opens another window on this same document: what is written in one appears in the other.',
+  'Abre otro documento en su ventana y coloca las dos una junto a otra, para compararlos.': 'Opens another document in its own window and places both next to each other, to compare them.',
+  'Escribir en la página {n}': 'Write on page {n}',
+  'Pulse una página para escribir en ella. Esc cierra la vista.': 'Click a page to write on it. Esc closes the view.',
+  'Escribiendo en la página {n}. Esc deja de escribir.': 'Writing on page {n}. Esc stops writing.',
+  'Abrir en la vista normal': 'Open in normal view',
   'Modo de lectura': 'Read Mode',
   'Lee el documento a pantalla completa, por pantallas, sin las herramientas de edición.': 'Reads the document full screen, one screen at a time, without the editing tools.',
   'Varias páginas': 'Multiple Pages',
@@ -21,10 +30,7 @@ registerMessages('en', {
   'Pantalla anterior': 'Previous screen',
   'Pantalla siguiente': 'Next screen',
   'Pantalla {n} de {total}': 'Screen {n} of {total}',
-  'Ir a la página {n}': 'Go to page {n}',
-  'Vista de las páginas: pulse una para seguir editando en ella.': 'View of the pages: click one to keep editing on it.',
   'Documento en paralelo': 'Document side by side',
-  'Desplazamiento sincrónico': 'Synchronous scrolling',
   'Segundo panel del documento': 'Second pane of the document',
   'La ventana del documento se cerró: esto es lo último que mostraba.': 'The window of the document was closed: this is the last it showed.',
   'Ventana de consulta: sigue los cambios de la ventana donde se edita.': 'Reference window: it follows the changes of the window where you edit.',

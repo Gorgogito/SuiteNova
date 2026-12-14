@@ -219,3 +219,19 @@ Cada fase se cierra como en Calc: pruebas unitarias, comprobación en **Word rea
   comando de PDF, ejecutado en la aplicación de escritorio de desarrollo (3 páginas como en Nova, A4, título y marcador).
 - **Sin comprobar:** «Nueva ventana» y el diálogo de guardar del PDF en la aplicación de escritorio (la ventana nueva se
   probó en el navegador).
+
+### Fase 7 — límites principales cerrados (2026-12-14)
+
+- **Varias páginas editable:** la hoja real se presta a la casilla pulsada (`views.tsx`), la cinta sigue disponible y el
+  cursor arrastra el editor de una página a otra. Esc deja de escribir; otro Esc cierra.
+- **Nueva ventana editable:** `twin.ts`. La segunda ventana es el editor completo; los cambios del texto viajan como
+  pasos de ProseMirror con un número de versión que lleva la primera, y el resto del documento entero cuando cambia.
+- **Ver en paralelo:** `side.ts`. El otro documento se abre en su ventana, paginado y editable; en el escritorio las dos
+  se reparten la pantalla. Sustituye al panel de texto continuo.
+- **Cambios de formato:** `prChange` en párrafo, tabla y celda (`w:pPrChange`, `w:tblPrChange`, `w:tcPrChange`); Nova
+  no conservaba ninguno. También los registra.
+- **Papel por sección:** al imprimir y exportar, cada tramo de páginas iguales va en una página CSS con nombre.
+- **Comprobado:** `e2e-writer-views.mjs` (13); en Word 16, un documento suyo con 4 revisiones de formato vuelve con 0
+  diferencias, y uno de Nova muestra sus 3 revisiones y al rechazarlas queda como estaba; en la aplicación de
+  escritorio, nueva ventana y ver en paralelo (cada una en media pantalla) y PDF con una hoja vertical y otra apaisada.
+- **Sin comprobar:** el cuadro de guardar del PDF y el de abrir de «Ver en paralelo» en la aplicación de escritorio.

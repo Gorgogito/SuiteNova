@@ -14,7 +14,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !/Keyborg/.test(m.text()) && errors.push(m.text()));
 page.on('dialog', (d) => {
-  errors.push(`dialog: ${d.message()}`);
+  errors.push(d.type() === "beforeunload" ? `dialog beforeunload tras «${results.at(-1)?.[1]}»` : `dialog: ${d.message()}`);
   d.dismiss().catch(() => {});
 });
 let step = 0;
@@ -196,6 +196,118 @@ const view = async (id) => {
   await page.waitForTimeout(600);
 };
 
+await check('imprimir y PDF: cada sección con su tamaño y orientación de papel', async () => {
+  const html = await page.evaluate(async () => {
+    const c = window.__novaWriter.ctl;
+    const v = c.mainView;
+    const s = v.state.schema;
+    window.__savedDoc = v.state.doc.content;
+    const first = v.state.doc.firstChild;
+    const pg = first.attrs.page;
+    const p = (x) => s.nodes.paragraph.create(null, s.text(x));
+    const a = first.type.create(first.attrs, [p('Hoja vertical uno')]);
+    const b = first.type.create({ ...first.attrs, id: 'apaisada', start: 'nextPage', page: { ...pg, width: pg.height, height: pg.width } }, [p('Hoja apaisada')]);
+    const d = first.type.create({ ...first.attrs, id: 'vertical2', start: 'nextPage' }, [p('Hoja vertical dos')]);
+    v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, [a, b, d]));
+    await new Promise((r) => setTimeout(r, 1500));
+    return window.__novaWriter.printHtml();
+  });
+  const printer = await browser.newPage();
+  await printer.setContent(html, { waitUntil: 'networkidle' });
+  const pdf = await printer.pdf({ preferCSSPageSize: true, printBackground: true });
+  if (shotsDir) (await import('node:fs')).writeFileSync(`${shotsDir}/secciones.pdf`, pdf);
+  await printer.close();
+  const lib = await import('../apps/suite/node_modules/pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await lib.getDocument({ data: new Uint8Array(pdf) }).promise;
+  const pages = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const pg = await doc.getPage(n);
+    const [, , w, h] = pg.view;
+    pages.push([w > h ? 'apaisada' : 'vertical', (await pg.getTextContent()).items.map((i) => i.str).join('').trim()]);
+  }
+  await page.evaluate(() => {
+    const v = window.__novaWriter.ctl.mainView;
+    v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, window.__savedDoc));
+  });
+  await page.waitForTimeout(800);
+  assert.deepEqual(pages, [['vertical', 'Hoja vertical uno'], ['apaisada', 'Hoja apaisada'], ['vertical', 'Hoja vertical dos']]);
+});
+
+await check('control de cambios de formato: alineación, estilo y sombreado de celda se registran, se ven y se rechazan', async () => {
+  await page.evaluate(() => {
+    const c = window.__novaWriter.ctl;
+    c.trackChanges = false;
+    const v = c.mainView;
+    const s = v.state.schema;
+    window.__saved = v.state.doc.firstChild.content;
+    const cell = (x) => s.nodes.table_cell.create({ colwidth: [200] }, s.nodes.paragraph.create(null, s.text(x)));
+    const blocks = [s.nodes.paragraph.create(null, s.text('Primero')), s.nodes.paragraph.create(null, s.text('Segundo')), s.nodes.table.create(null, s.nodes.table_row.create(null, [cell('a'), cell('b')])), s.nodes.paragraph.create()];
+    const section = v.state.doc.firstChild;
+    v.dispatch(v.state.tr.replaceWith(1, section.nodeSize - 1, blocks));
+    c.trackChanges = true;
+    c.showReview = true;
+    c.reviewTab = 'changes';
+    c.touch();
+  });
+  await page.waitForTimeout(500);
+  const put = async (text) => {
+    await page.locator('.nw-scroll .ProseMirror p', { hasText: text }).first().click();
+    await page.waitForTimeout(400);
+  };
+  await put('Primero');
+  await run('writer.alignCenter');
+  await put('Segundo');
+  await page.evaluate(() => {
+    const v = window.__novaWriter.ctl.mainView;
+    const $p = v.state.selection.$head;
+    // as the style gallery does
+    v.dispatch(v.state.tr.setBlockType($p.start(), $p.end(), v.state.schema.nodes.paragraph, { ...$p.parent.attrs, style: 'Heading1' }));
+  });
+  await page.locator('.nw-scroll td').first().click();
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const v = window.__novaWriter.ctl.mainView;
+    const $p = v.state.selection.$head;
+    for (let d = $p.depth; d > 0; d--)
+      if ($p.node(d).type.name === 'table_cell') v.dispatch(v.state.tr.setNodeMarkup($p.before(d), undefined, { ...$p.node(d).attrs, background: '#ffff00' }));
+  });
+  await page.waitForTimeout(500);
+  const pane = page.locator('aside').last();
+  const text = await pane.innerText();
+  assert.equal((text.match(/Formato de párrafo/g) ?? []).length, 2, text);
+  assert.ok(text.includes('Formato de tabla'), text);
+  await shot('formato');
+  if (shotsDir) {
+    const b64 = await page.evaluate(async () => {
+      const w = window.__novaWriter;
+      const { data } = await w.docx.writeDocx(w.ctl.toWriterDoc());
+      let out = '';
+      for (const b of data) out += String.fromCharCode(b);
+      return btoa(out);
+    });
+    (await import('node:fs')).writeFileSync(`${shotsDir}/formato-nova.docx`, Buffer.from(b64, 'base64'));
+  }
+  await run('writer.change.rejectAll');
+  await page.waitForTimeout(500);
+  const after = await page.evaluate(() => {
+    const out = [];
+    window.__novaWriter.ctl.state.doc.descendants((n) => {
+      if (n.type.name === 'paragraph') out.push([n.textContent, n.attrs.align, n.attrs.style, n.attrs.prChange]);
+      if (n.type.name === 'table_cell') out.push(['celda', n.attrs.background, n.attrs.prChange]);
+    });
+    return out;
+  });
+  assert.deepEqual(after.filter((x) => x[0] !== '').slice(0, 4), [['Primero', null, null, null], ['Segundo', null, null, null], ['celda', null, null], ['a', null, null, null]]);
+  await page.evaluate(() => {
+    const c = window.__novaWriter.ctl;
+    c.trackChanges = false;
+    const v = c.mainView;
+    v.dispatch(v.state.tr.replaceWith(1, v.state.doc.firstChild.nodeSize - 1, window.__saved));
+    c.showReview = false;
+    c.touch();
+  });
+});
+
 await check('modo de lectura: pantallas, tamaño del texto y salida con Esc', async () => {
   await view('writer.view.read');
   const reading = page.getByRole('dialog', { name: 'Modo de lectura' });
@@ -219,17 +331,36 @@ await check('modo de lectura: pantallas, tamaño del texto y salida con Esc', as
   await reading.waitFor({ state: 'detached' });
 });
 
-await check('varias páginas: se ven todas y al pulsar una se va a ella', async () => {
+await check('varias páginas: se escribe en la página que se pulsa y el cursor la sigue', async () => {
   await view('writer.view.pages');
-  const grid = page.getByRole('dialog', { name: 'Varias páginas' });
+  const grid = page.getByRole('region', { name: 'Varias páginas' });
   const pages = await page.evaluate(() => window.__novaWriter.ctl.pages);
   assert.equal(await grid.locator('.nw-grid-page').count(), pages);
-  assert.ok((await grid.locator('.nw-grid-page').first().innerText()).includes('Capítulo uno'));
+  const second = grid.locator('.nw-grid-page').nth(1);
+  const line = second.locator('p', { hasText: 'relleno número 40' });
+  const box = await line.boundingBox();
+  await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+  await page.waitForTimeout(400);
+  assert.equal(await grid.locator('.nw-grid-live').getAttribute('data-page'), '2');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' escrito aquí');
+  await page.waitForTimeout(700);
+  const text = () => page.evaluate(() => window.__novaWriter.ctl.state.doc.textContent);
+  assert.ok((await text()).includes('relleno número 40 escrito aquí'), 'lo escrito llega al documento');
   await shot('paginas');
-  await grid.locator('.nw-grid-page').nth(1).click();
+  // moving past the end of the page takes the editor to the next one
+  for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(700);
+  assert.equal(await grid.locator('.nw-grid-live').getAttribute('data-page'), '3');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  assert.equal(await grid.locator('.nw-grid-live').count(), 0);
+  assert.ok((await second.innerText()).includes('escrito aquí'), 'la copia se rehace');
+  await page.keyboard.press('Escape');
   await grid.waitFor({ state: 'detached' });
-  await page.waitForTimeout(300);
-  assert.ok((await page.locator('.nw-scroll').evaluate((e) => e.scrollTop)) > 500);
+  // the sheet is back in its place and can be written in as before
+  assert.equal(await page.locator('.nw-scroll .nw-slot > .nw-sheet .ProseMirror').count(), 1);
+  await run('edit.undo').catch(() => {});
 });
 
 await check('vista dividida: lo escrito en un panel llega al otro y cada uno se desplaza solo', async () => {
@@ -251,44 +382,92 @@ await check('vista dividida: lo escrito en un panel llega al otro y cada uno se 
   assert.equal(await page.locator('.nw-split').count(), 0);
 });
 
-await check('ver en paralelo: otro documento al lado, con desplazamiento sincrónico', async () => {
-  const b64 = await page.evaluate(async () => {
+const bytes = () =>
+  page.evaluate(async () => {
     const w = window.__novaWriter;
     const { data } = await w.docx.writeDocx(w.ctl.toWriterDoc());
     let out = '';
     for (const b of data) out += String.fromCharCode(b);
     return btoa(out);
   });
+/** Another window opened by the app, with the same dialog handling. */
+const openedBy = async (action) => {
+  const popup = page.context().waitForEvent('page');
+  await action();
+  const other = await popup;
+  other.on('dialog', (d) => void d.dismiss().catch(() => {}));
+  other.on('pageerror', (e) => errors.push(e.message));
+  await other.waitForFunction(() => window.__novaWriter?.ctl.mainView, null, { timeout: 90000 });
+  return other;
+};
+const textOf = (p) => p.evaluate(() => window.__novaWriter.ctl.state.doc.textContent);
+const has = async (p, what) => {
+  await p.waitForFunction((w) => window.__novaWriter.ctl.state.doc.textContent.includes(w), what, { timeout: 15000 });
+};
+
+await check('ver en paralelo: el otro documento en su ventana, completo y editable, con desplazamiento sincrónico', async () => {
+  const b64 = await bytes();
   const chooser = page.waitForEvent('filechooser');
-  await run('writer.view.sideBySide');
-  await (await chooser).setFiles({ name: 'otro.docx', mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64') });
-  const side = page.locator('.nw-side');
-  await side.waitFor();
-  const frame = page.frameLocator('.nw-side iframe');
-  await frame.locator('text=Capítulo dos').waitFor({ state: 'attached' });
-  await page.waitForTimeout(500);
+  const other = await openedBy(async () => {
+    await run('writer.view.sideBySide');
+    await (await chooser).setFiles({ name: 'otro.docx', mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64') });
+  });
+  await has(other, 'Capítulo dos');
+  await other.waitForFunction(() => window.__novaWriter.ctl.pages >= 3);
+  assert.equal(await other.evaluate(() => window.__novaWriter.ctl.fileName), 'otro.docx');
+  await other.setViewportSize({ width: 1400, height: 900 });
   await page.locator('.nw-scroll').evaluate((e) => (e.scrollTop = e.scrollHeight));
-  await page.waitForTimeout(400);
-  assert.ok(await page.locator('.nw-scroll').evaluate((e) => e.scrollWidth <= e.clientWidth + 2), 'la página debe caber a lo ancho');
-  assert.ok((await frame.locator('body').evaluate((b) => b.ownerDocument.scrollingElement.scrollTop)) > 200);
-  await shot('paralelo');
-  await side.getByRole('button', { name: 'Cerrar' }).click();
-  assert.equal(await page.locator('.nw-side').count(), 0);
+  await page.waitForTimeout(600);
+  assert.ok((await other.locator('.nw-scroll').evaluate((e) => e.scrollTop)) > 500, 'la otra baja a la vez');
+  await other.locator('.nw-scroll').evaluate((e) => (e.scrollTop = 0));
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('.nw-scroll').evaluate((e) => e.scrollTop), 0);
+  // each one has its own document
+  await other.evaluate(() => {
+    const v = window.__novaWriter.ctl.mainView;
+    v.dispatch(v.state.tr.insertText('Solo en el otro. ', 2));
+  });
+  await page.waitForTimeout(500);
+  assert.ok(!(await textOf(page)).includes('Solo en el otro'));
+  await run('writer.view.syncScroll');
+  await page.locator('.nw-scroll').evaluate((e) => (e.scrollTop = 900));
+  await page.waitForTimeout(600);
+  assert.equal(await other.locator('.nw-scroll').evaluate((e) => e.scrollTop), 0);
+  if (shotsDir) await other.screenshot({ path: `${shotsDir}/paralelo-otro.png` });
+  await other.close({ runBeforeUnload: false });
 });
 
-await check('nueva ventana: muestra el documento y sigue sus cambios', async () => {
-  const popup = page.context().waitForEvent('page');
-  await run('writer.view.newWindow');
-  const other = await popup;
-  const frame = other.frameLocator('iframe');
-  await frame.locator('text=Capítulo uno').waitFor({ state: 'attached', timeout: 60000 });
+await check('nueva ventana: lo escrito en cualquiera de las dos aparece en la otra', async () => {
+  if (await page.evaluate(() => !!window.__novaWriter.ctl.side)) await run('writer.view.sideBySide');
+  const other = await openedBy(() => run('writer.view.newWindow'));
+  await has(other, 'Capítulo uno');
   await page.evaluate(() => {
     const v = window.__novaWriter.ctl.mainView;
-    v.dispatch(v.state.tr.insertText('Añadido en la primera ventana. ', 2));
+    v.dispatch(v.state.tr.insertText('Desde la primera. ', 2));
   });
-  await frame.locator('text=Añadido en la primera ventana').waitFor({ state: 'attached', timeout: 15000 });
+  await has(other, 'Desde la primera');
+  await other.locator('.nw-scroll p', { hasText: 'relleno número 1' }).first().click();
+  await other.keyboard.press('End');
+  await other.keyboard.type(' y desde la segunda', { delay: 15 });
+  await has(page, 'y desde la segunda');
+  await page.waitForTimeout(800);
+  assert.equal(await textOf(page), await textOf(other));
+  // something that is not text: a comment list and a document property travel too
+  await other.evaluate(() => {
+    const c = window.__novaWriter.ctl;
+    c.title = 'Título puesto en la segunda';
+    c.touch();
+  });
+  await page.waitForFunction(() => window.__novaWriter.ctl.title === 'Título puesto en la segunda', null, { timeout: 10000 });
+  // saving from the second window saves in the first
+  const download = page.waitForEvent('download', { timeout: 15000 });
+  await other.keyboard.press('Control+s');
+  await download;
   if (shotsDir) await other.screenshot({ path: `${shotsDir}/ventana.png` });
-  await other.close();
+  // when the first one closes, the second keeps the document
+  await page.close({ runBeforeUnload: false });
+  await other.getByText('Segunda ventana del documento').waitFor({ state: 'detached', timeout: 10000 });
+  assert.ok((await textOf(other)).includes('y desde la segunda'));
 });
 
 console.log(results.map((r) => r.join('  ')).join('\n'));

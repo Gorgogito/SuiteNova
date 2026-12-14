@@ -20,7 +20,7 @@ import { dmlColor, readShapeStyle, resolveColor, type ShapeStyle } from './shape
 import { fromWordDate, parseFieldInstr } from './shared';
 import { FIELD_CLOSE, FIELD_OPEN, FIELD_SEP } from '../fields';
 import type { BuildingBlock } from './model';
-import type { RowChange, RowRepeat } from '../schema';
+import { PR_KEYS, type PrChange, type RowChange, type RowRepeat } from '../schema';
 import { attrOf, findKid, findKids, kidsOf, parseXml, rootOf, tagOf, textOfNode, toggle, type XNode } from './xml';
 
 // ---------- property bags ----------
@@ -871,9 +871,8 @@ class Converter {
 
   // -- paragraphs --
 
-  private paragraph(p: XNode): { pieces: PMNode[]; list?: { numId: number; ilvl: number } } {
+  private paraProps(pPrNode: XNode | undefined) {
     const sh = this.sh;
-    const pPrNode = findKid(p, 'pPr');
     const direct = parsePPr(pPrNode);
     const styleId = attrOf(findKid(pPrNode, 'pStyle') ?? {}, 'val');
     let builtin = builtinOf(sh, styleId);
@@ -916,18 +915,62 @@ class Converter {
     if (pp.outline !== undefined && !(builtin && /^Heading\d$/.test(builtin))) attrs.outlineLevel = pp.outline;
     if (pp.pageBreakBefore) attrs.pageBreakBefore = true;
     if (pp.noLn) attrs.noLineNumbers = true;
-    const firstRun = kidsOf(p).find((k) => tagOf(k) === 'r');
-    const firstInner = firstRun && kidsOf(firstRun).find((k) => tagOf(k) !== 'rPr');
-    if (firstInner && tagOf(firstInner) === 'br' && attrOf(firstInner, 'type') === 'column') {
-      attrs.columnBreakBefore = true;
-      this.dropColBreak = true;
-    }
     const tabs = direct.tabs ?? (builtin ? undefined : chain.pp.tabs);
     if (tabs) attrs.tabs = tabs;
     if (pp.shade) attrs.shade = pp.shade;
     if (pp.shadeRef) attrs.shadeRef = pp.shadeRef;
     if (pp.border) attrs.border = pp.border;
     if (pp.pattern) attrs.pattern = pp.pattern;
+    return { attrs, direct, chain, builtin, list };
+  }
+
+  private tableProps(tblPr: XNode | undefined) {
+    const sh = this.sh;
+    const styleId = attrOf(findKid(tblPr, 'tblStyle') ?? {}, 'val');
+    const bordersNode = findKid(tblPr, 'tblBorders');
+    let borders = resolveChain(sh, styleId).borders;
+    if (bordersNode) borders = kidsOf(bordersNode).some((e) => !['nil', 'none'].includes(attrOf(e, 'val') ?? 'nil'));
+    // one of our own table styles: the table keeps the style and its options, and the style draws the lines
+    const nova = styleOfNovaId(styleId);
+    // propiedades de la tabla: alineación, color y grosor del borde, márgenes de celda y fila de encabezado
+    const tblProps: Record<string, unknown> = {};
+    const jcv = attrOf(findKid(tblPr, 'jc') ?? {}, 'val');
+    if (jcv === 'center') tblProps.align = 'center';
+    else if (jcv === 'right' || jcv === 'end') tblProps.align = 'right';
+    if (bordersNode) {
+      const edge = kidsOf(bordersNode).find((e) => !['nil', 'none'].includes(attrOf(e, 'val') ?? 'nil'));
+      const col = edge && attrOf(edge, 'color');
+      if (col && col !== 'auto' && /^[0-9a-f]{6}$/i.test(col)) tblProps.borderColor = '#' + col.toLowerCase();
+      const sz = edge && num(attrOf(edge, 'sz'));
+      if (sz && sz !== 4) tblProps.borderWidth = sz / 8;
+    }
+    const mar = findKid(tblPr, 'tblCellMar');
+    if (mar) {
+      const side = (n: string) => num(attrOf(findKid(mar, n) ?? {}, 'w'));
+      const x = side('left') ?? side('right');
+      const y = side('top') ?? side('bottom');
+      if ((x !== undefined && x !== 108) || (y !== undefined && y !== 0)) tblProps.padding = { x: twipsToPt(x ?? 108), y: twipsToPt(y ?? 0) };
+    }
+    if (!styleId || styleId === 'TableNormal') tblProps.plain = true;
+    if (nova) {
+      tblProps.tstyle = nova.id;
+      tblProps.topts = optionsOfTblLook(findKid(tblPr, 'tblLook'));
+      borders = false;
+    }
+    return { tblProps, borders, nova };
+  }
+
+  private paragraph(p: XNode): { pieces: PMNode[]; list?: { numId: number; ilvl: number } } {
+    const pPrNode = findKid(p, 'pPr');
+    const { attrs, direct, chain, builtin, list } = this.paraProps(pPrNode);
+    const change = findKid(pPrNode, 'pPrChange');
+    if (change) attrs.prChange = prChangeOf(change, 'paragraph', this.paraProps(findKid(change, 'pPr')).attrs);
+    const firstRun = kidsOf(p).find((k) => tagOf(k) === 'r');
+    const firstInner = firstRun && kidsOf(firstRun).find((k) => tagOf(k) !== 'rPr');
+    if (firstInner && tagOf(firstInner) === 'br' && attrOf(firstInner, 'type') === 'column') {
+      attrs.columnBreakBefore = true;
+      this.dropColBreak = true;
+    }
     if (direct.insMark) attrs.ins = { id: direct.insMark.id, author: direct.insMark.author, date: direct.insMark.date };
     if (direct.delMark) attrs.del = { id: direct.delMark.id, author: direct.delMark.author, date: direct.delMark.date };
 
@@ -1621,33 +1664,14 @@ class Converter {
   // -- tables --
 
   private table(t: XNode): PMNode {
-    const sh = this.sh;
     const tblPr = findKid(t, 'tblPr');
-    const styleId = attrOf(findKid(tblPr, 'tblStyle') ?? {}, 'val');
-    const bordersNode = findKid(tblPr, 'tblBorders');
-    let borders = resolveChain(sh, styleId).borders;
-    if (bordersNode) borders = kidsOf(bordersNode).some((e) => !['nil', 'none'].includes(attrOf(e, 'val') ?? 'nil'));
-    // one of our own table styles: the table keeps the style and its options, and the style draws the lines
-    const nova = styleOfNovaId(styleId);
     const grid = findKids(findKid(t, 'tblGrid'), 'gridCol').map((g) => Math.round((num(attrOf(g, 'w')) ?? 0) / 15));
-    // propiedades de la tabla: alineación, color y grosor del borde, márgenes de celda y fila de encabezado
-    const tblProps: Record<string, unknown> = {};
-    const jcv = attrOf(findKid(tblPr, 'jc') ?? {}, 'val');
-    if (jcv === 'center') tblProps.align = 'center';
-    else if (jcv === 'right' || jcv === 'end') tblProps.align = 'right';
-    if (bordersNode) {
-      const edge = kidsOf(bordersNode).find((e) => !['nil', 'none'].includes(attrOf(e, 'val') ?? 'nil'));
-      const col = edge && attrOf(edge, 'color');
-      if (col && col !== 'auto' && /^[0-9a-f]{6}$/i.test(col)) tblProps.borderColor = '#' + col.toLowerCase();
-      const sz = edge && num(attrOf(edge, 'sz'));
-      if (sz && sz !== 4) tblProps.borderWidth = sz / 8;
-    }
-    const mar = findKid(tblPr, 'tblCellMar');
-    if (mar) {
-      const side = (n: string) => num(attrOf(findKid(mar, n) ?? {}, 'w'));
-      const x = side('left') ?? side('right');
-      const y = side('top') ?? side('bottom');
-      if ((x !== undefined && x !== 108) || (y !== undefined && y !== 0)) tblProps.padding = { x: twipsToPt(x ?? 108), y: twipsToPt(y ?? 0) };
+    const { tblProps, borders: drawn, nova } = this.tableProps(tblPr);
+    let borders = drawn;
+    const tblChange = findKid(tblPr, 'tblPrChange');
+    if (tblChange) {
+      const old = this.tableProps(findKid(tblChange, 'tblPr'));
+      tblProps.prChange = prChangeOf(tblChange, 'table', { ...old.tblProps, borders: old.borders });
     }
     const trs = tableRows(t);
     const firstTr = trs[0]?.tr;
@@ -1656,12 +1680,6 @@ class Converter {
     const dsc = attrOf(findKid(tblPr, 'tblDescription') ?? {}, 'val');
     if (cap) tblProps.caption = cap;
     if (dsc) tblProps.descr = dsc;
-    if (!styleId || styleId === 'TableNormal') tblProps.plain = true;
-    if (nova) {
-      tblProps.tstyle = nova.id;
-      tblProps.topts = optionsOfTblLook(findKid(tblPr, 'tblLook'));
-      borders = false;
-    }
 
     interface Cell { col: number; span: number; rowspan: number; node: XNode }
     const rows: Cell[][] = [];
@@ -1690,14 +1708,15 @@ class Converter {
     const trNodes = rows.map((row, at) => {
       const cells = row.map((c) => {
         const tcPr = findKid(c.node, 'tcPr');
-        const shd = attrOf(findKid(tcPr, 'shd') ?? {}, 'fill');
-        const tcb = findKid(tcPr, 'tcBorders');
-        const cellBorders = tcb ? cellBordersOf(tcb) : null;
-        const va = attrOf(findKid(tcPr, 'vAlign') ?? {}, 'val');
+        const own = cellProps(tcPr, !!nova);
+        const tcChange = findKid(tcPr, 'tcPrChange');
+        const oldPr = tcChange && findKid(tcChange, 'tcPr');
+        const oldWidth = num(attrOf(findKid(oldPr, 'tcW') ?? {}, 'w'));
+        const prChange = tcChange ? prChangeOf(tcChange, 'table_cell', { ...cellProps(oldPr, !!nova), colwidth: c.span === 1 && oldWidth ? [Math.round(oldWidth / 15)] : null }) : null;
         const widths = Array.from({ length: c.span }, (_, i) => grid[c.col + i] || 0);
         const content = this.blocks(kidsOf(c.node).filter((k) => tagOf(k) !== 'tcPr'));
         return nodeTypes.table_cell!.create(
-          { colspan: c.span, rowspan: c.rowspan, colwidth: widths.every((w) => w > 0) ? widths : null, background: shd && shd !== 'auto' ? '#' + shd.toLowerCase() : shd === 'auto' && nova ? 'transparent' : null, borders: cellBorders, vAlign: va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : va === 'top' ? 'top' : null },
+          { colspan: c.span, rowspan: c.rowspan, colwidth: widths.every((w) => w > 0) ? widths : null, ...own, prChange },
           content.length ? content : [nodeTypes.paragraph!.create()],
         );
       });
@@ -1705,6 +1724,24 @@ class Converter {
     });
     return nodeTypes.table!.create({ borders, ...tblProps }, trNodes.length ? trNodes : [nodeTypes.table_row!.create(null, [nodeTypes.table_cell!.create(null, [nodeTypes.paragraph!.create()])])]);
   }
+}
+
+function cellProps(tcPr: XNode | undefined, styled: boolean) {
+  const shd = attrOf(findKid(tcPr, 'shd') ?? {}, 'fill');
+  const tcb = findKid(tcPr, 'tcBorders');
+  const va = attrOf(findKid(tcPr, 'vAlign') ?? {}, 'val');
+  return {
+    background: shd && shd !== 'auto' ? '#' + shd.toLowerCase() : shd === 'auto' && styled ? 'transparent' : null,
+    borders: tcb ? cellBordersOf(tcb) : null,
+    vAlign: va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : va === 'top' ? 'top' : null,
+  };
+}
+
+/** A tracked change of properties, with the old ones that differ from the default of the node. */
+function prChangeOf(node: XNode, type: 'paragraph' | 'table' | 'table_cell', old: Record<string, unknown>): PrChange {
+  const spec = nodeTypes[type]!.spec.attrs ?? {};
+  const before = Object.fromEntries(PR_KEYS[type]!.filter((k) => old[k] !== undefined && old[k] !== null && JSON.stringify(old[k]) !== JSON.stringify(spec[k]?.default)).map((k) => [k, old[k]]));
+  return { id: attrOf(node, 'id') ?? '0', author: attrOf(node, 'author') ?? '', date: attrOf(node, 'date') ?? '', before };
 }
 
 /** A row that was inserted or deleted with tracking on. */
