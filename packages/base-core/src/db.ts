@@ -712,23 +712,56 @@ export class BaseDb {
     return out;
   }
 
-  /** Create or change the relationship of a column (single-column keys). The table is rebuilt, keeping its data. */
+  /**
+   * Create or change a relationship. One field on each side is stored in the field itself; several fields (a composite key) are kept as a
+   * table constraint. The parent fields must be its primary key or a unique index over exactly those fields. The table is rebuilt, keeping its data.
+   */
   setRelation(rel: Relation, opts: AlterOptions = {}): AlterReport {
-    if (rel.childCols.length !== 1 || rel.parentCols.length !== 1) throw new Error('Solo se pueden crear relaciones de un campo; las de varios campos se conservan pero no se editan.');
+    if (rel.childCols.length < 1 || rel.childCols.length !== rel.parentCols.length) throw new Error('Cada campo de la tabla secundaria necesita su pareja en la tabla principal.');
+    if (new Set(rel.childCols.map((c) => c.toLowerCase())).size !== rel.childCols.length || new Set(rel.parentCols.map((c) => c.toLowerCase())).size !== rel.parentCols.length) throw new Error('Un campo no puede aparecer dos veces en la misma relación.');
     if (!this.tableNames().includes(rel.child)) throw new Error(`No existe la tabla "${rel.child}".`);
     if (!this.tableNames().includes(rel.parent)) throw new Error(`No existe la tabla "${rel.parent}".`);
     const pc = this.columns(rel.parent);
-    const parentCol = pc.find((c) => c.name === rel.parentCols[0]);
-    if (!parentCol) throw new Error(`No existe el campo "${rel.parentCols[0]}" en "${rel.parent}".`);
-    const pks = pc.filter((c) => c.primaryKey);
-    if (!((parentCol.primaryKey && pks.length === 1) || parentCol.unique)) throw new Error(`"${rel.parent}.${parentCol.name}" debe ser la clave principal o un campo único para poder relacionarse.`);
+    for (const n of rel.parentCols) if (!pc.some((c) => c.name === n)) throw new Error(`No existe el campo "${n}" en "${rel.parent}".`);
     const cols = this.columns(rel.child);
-    if (!cols.some((c) => c.name === rel.childCols[0])) throw new Error(`No existe el campo "${rel.childCols[0]}" en "${rel.child}".`);
+    for (const n of rel.childCols) if (!cols.some((c) => c.name === n)) throw new Error(`No existe el campo "${n}" en "${rel.child}".`);
+    if (!this.isKeyOf(rel.parent, rel.parentCols)) {
+      const what = rel.parentCols.length === 1 ? `"${rel.parent}.${rel.parentCols[0]}" debe ser la clave principal o un campo único` : `Los campos ${rel.parentCols.map((c) => `"${c}"`).join(', ')} de "${rel.parent}" deben ser la clave principal o tener un índice único`;
+      throw new Error(`${what} para poder relacionarse.`);
+    }
+    // Access refuses a relationship over records that already break it: the same here, saying how many
+    const orphans = this.orphanCount(rel);
+    if (orphans > 0) throw new Error(`No se puede crear la relación: ${orphans} ${orphans === 1 ? 'registro' : 'registros'} de "${rel.child}" ${orphans === 1 ? 'no tiene' : 'no tienen'} correspondencia en "${rel.parent}". Corrija o elimine ${orphans === 1 ? 'ese registro' : 'esos registros'} y vuelva a intentarlo.`);
+    if (rel.childCols.length === 1) {
+      return this.alterTable(
+        rel.child,
+        cols.map((c) => ({ ...c, orig: c.name, references: c.name === rel.childCols[0] ? { table: rel.parent, column: rel.parentCols[0]!, onDelete: rel.onDelete, onUpdate: rel.onUpdate } : c.references })),
+        opts,
+      );
+    }
+    const key = rel.childCols.join('\u0000');
     return this.alterTable(
       rel.child,
-      cols.map((c) => ({ ...c, orig: c.name, references: c.name === rel.childCols[0] ? { table: rel.parent, column: rel.parentCols[0]!, onDelete: rel.onDelete, onUpdate: rel.onUpdate } : c.references })),
-      opts,
+      cols.map((c) => ({ ...c, orig: c.name })),
+      { ...opts, fks: [...this.compositeFks(rel.child).filter((fk) => fk.childCols.join('\u0000') !== key), rel] },
     );
+  }
+
+  /** Records of the child table that point at nothing: some of the link fields is filled and the parent has no record with those values. */
+  orphanCount(rel: Pick<Relation, 'child' | 'childCols' | 'parent' | 'parentCols'>): number {
+    const c = (n: string) => `c.${q(n)}`;
+    const filled = rel.childCols.map((n) => `${c(n)} IS NOT NULL`).join(' OR ');
+    const match = rel.childCols.map((n, i) => `p.${q(rel.parentCols[i]!)} = ${c(n)}`).join(' AND ');
+    return Number(this.db.exec(`SELECT count(*) FROM ${q(rel.child)} c WHERE (${filled}) AND NOT EXISTS (SELECT 1 FROM ${q(rel.parent)} p WHERE ${match})`)[0]?.values[0]?.[0] ?? 0);
+  }
+
+  /** Are these fields the whole primary key of the table, or the fields of a unique index (in any order)? */
+  isKeyOf(table: string, fields: string[]): boolean {
+    const want = fields.map((f) => f.toLowerCase()).sort().join('\u0000');
+    const pk = this.columns(table).filter((c) => c.primaryKey).map((c) => c.name.toLowerCase()).sort();
+    if (pk.length && pk.join('\u0000') === want) return true;
+    if (fields.length === 1 && this.columns(table).some((c) => c.unique && c.name.toLowerCase() === fields[0]!.toLowerCase())) return true;
+    return this.indexes(table).some((i) => i.unique && !i.partial && i.columns.every((c) => c !== null) && i.columns.map((c) => c!.toLowerCase()).sort().join('\u0000') === want);
   }
 
   removeRelation(child: string, childCols: string[], opts: AlterOptions = {}): AlterReport {

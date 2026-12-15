@@ -124,6 +124,7 @@ export function ColumnMenu({ ctl, tab, sheet, table, col, rect, search, filters,
       {item(t('Ocultar la columna'), () => patch({ hidden: [...sheet.hidden, col] }), colsVisible.length <= 1)}
       {item(t('Inmovilizar hasta esta columna'), () => patch({ frozen: pos + 1 }))}
       {item(t('Liberar las columnas'), () => patch({ frozen: 0 }), sheet.frozen === 0)}
+      {item(t('Seleccionar columna'), () => ctl.sheetApi?.selectColumn(col))}
       {item(t('Ancho de columna…'), () => ((ctl.sheetDialog = { kind: 'width', col }), ctl.touch()))}
     </div>
   );

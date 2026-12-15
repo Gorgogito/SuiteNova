@@ -39,7 +39,8 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
   const drag = useRef<{ name: string; dx: number; dy: number } | null>(null);
   const sel = rels.find((r) => label(r) === selKey) ?? null;
   const [draft, setDraft] = useState<{ onDelete: RefAction; onUpdate: RefAction } | null>(null);
-  const [nw, setNw] = useState({ child: '', childCol: '', parent: '', parentCol: '', onDelete: 'NO ACTION' as RefAction, onUpdate: 'NO ACTION' as RefAction });
+  const [nw, setNw] = useState({ child: '', parent: '', pairs: [{ c: '', p: '' }], onDelete: 'NO ACTION' as RefAction, onUpdate: 'NO ACTION' as RefAction });
+  const setPair = (i: number, patch: Partial<{ c: string; p: string }>) => setNw((n) => ({ ...n, pairs: n.pairs.map((x, k) => (k === i ? { ...x, ...patch } : x)) }));
 
   // automatic layout: columns of boxes
   const perRow = Math.max(1, Math.ceil(Math.sqrt(tables.length)));
@@ -58,12 +59,14 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
   const height = Math.max(200, ...[...boxes.values()].map((b) => b.y + b.h + 24));
 
   const rowY = (b: Box, col: string) => b.y + HEAD + Math.max(0, b.cols.indexOf(col)) * ROW + ROW / 2;
-  const path = (r: Relation): { d: string; x1: number; y1: number; x2: number; y2: number } | null => {
+  /** One line for each pair of fields of the relationship. */
+  const paths = (r: Relation) => r.childCols.map((_x, i) => path(r, i)).filter((x): x is NonNullable<ReturnType<typeof path>> => x !== null);
+  const path = (r: Relation, k = 0): { d: string; x1: number; y1: number; x2: number; y2: number } | null => {
     const c = boxes.get(r.child);
     const p = boxes.get(r.parent);
     if (!c || !p) return null;
-    const y1 = rowY(c, r.childCols[0]!);
-    const y2 = rowY(p, r.parentCols[0]!);
+    const y1 = rowY(c, r.childCols[k]!);
+    const y2 = rowY(p, r.parentCols[k]!);
     const childLeft = c.x < p.x;
     const x1 = childLeft ? c.x + BOX_W : c.x;
     const x2 = childLeft ? p.x : p.x + BOX_W;
@@ -103,8 +106,8 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
     });
   const create = () =>
     attempt(() => {
-      const rel: Relation = { child: nw.child, childCols: [nw.childCol], parent: nw.parent, parentCols: [nw.parentCol], onDelete: nw.onDelete, onUpdate: nw.onUpdate };
-      if (!rel.child || !nw.childCol || !rel.parent || !nw.parentCol) throw new Error(t('Elija las dos tablas y los dos campos.'));
+      const rel: Relation = { child: nw.child, childCols: nw.pairs.map((x) => x.c), parent: nw.parent, parentCols: nw.pairs.map((x) => x.p), onDelete: nw.onDelete, onUpdate: nw.onUpdate };
+      if (!rel.child || !rel.parent || nw.pairs.some((x) => !x.c || !x.p)) throw new Error(t('Elija las dos tablas y los dos campos.'));
       const r = withLossConfirm((opts) => db.setRelation(rel, opts));
       if (r) {
         setSelKey(label(rel));
@@ -120,7 +123,7 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
   };
   const colsOf = (tb: string) => tables.find((x) => x.name === tb)?.columns.map((c) => c.name) ?? [];
   const cur = sel ? { onDelete: draft?.onDelete ?? sel.onDelete, onUpdate: draft?.onUpdate ?? sel.onUpdate } : null;
-  const composite = !!sel && (sel.childCols.length > 1 || sel.parentCols.length > 1);
+  const composite = !!sel && sel.childCols.length > 1;
 
   return (
     <div className="bs-relations">
@@ -140,19 +143,23 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
           onPointerLeave={() => (drag.current = null)}
         >
           {rels.map((r) => {
-            const p = path(r);
-            if (!p) return null;
             const on = label(r) === selKey;
+            const list = paths(r);
+            if (!list.length) return null;
             return (
               <g key={label(r)} className={`bs-rel${on ? ' is-sel' : ''}`}>
-                <path d={p.d} fill="none" stroke="transparent" strokeWidth={12} style={{ cursor: 'pointer' }} onClick={() => select(r)} data-testid="rel-hit" />
-                <path d={p.d} fill="none" strokeWidth={on ? 3 : 1.5} pointerEvents="none" />
-                <text x={p.x2 + (p.x2 > p.x1 ? -12 : 4)} y={p.y2 - 4} fontSize={11}>
-                  1
-                </text>
-                <text x={p.x1 + (p.x2 > p.x1 ? 4 : -14)} y={p.y1 - 4} fontSize={11}>
-                  ∞
-                </text>
+                {list.map((p, i) => (
+                  <g key={i}>
+                    <path d={p.d} fill="none" stroke="transparent" strokeWidth={12} style={{ cursor: 'pointer' }} onClick={() => select(r)} data-testid="rel-hit" />
+                    <path d={p.d} fill="none" strokeWidth={on ? 3 : 1.5} pointerEvents="none" />
+                    <text x={p.x2 + (p.x2 > p.x1 ? -12 : 4)} y={p.y2 - 4} fontSize={11}>
+                      1
+                    </text>
+                    <text x={p.x1 + (p.x2 > p.x1 ? 4 : -14)} y={p.y1 - 4} fontSize={11}>
+                      ∞
+                    </text>
+                  </g>
+                ))}
               </g>
             );
           })}
@@ -201,7 +208,7 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
             <legend>{label(sel)}</legend>
             <label>
               {t('Al eliminar el registro principal')}
-              <select aria-label={t('Al eliminar el registro principal')} value={cur.onDelete} disabled={composite} onChange={(e) => setDraft({ ...cur, onDelete: e.target.value as RefAction })}>
+              <select aria-label={t('Al eliminar el registro principal')} value={cur.onDelete} onChange={(e) => setDraft({ ...cur, onDelete: e.target.value as RefAction })}>
                 {REF_ACTIONS.map((a) => (
                   <option key={a} value={a}>
                     {t(ACTION_LABEL[a])}
@@ -211,7 +218,7 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
             </label>
             <label>
               {t('Al cambiar la clave principal')}
-              <select aria-label={t('Al cambiar la clave principal')} value={cur.onUpdate} disabled={composite} onChange={(e) => setDraft({ ...cur, onUpdate: e.target.value as RefAction })}>
+              <select aria-label={t('Al cambiar la clave principal')} value={cur.onUpdate} onChange={(e) => setDraft({ ...cur, onUpdate: e.target.value as RefAction })}>
                 {REF_ACTIONS.map((a) => (
                   <option key={a} value={a}>
                     {t(ACTION_LABEL[a])}
@@ -219,9 +226,9 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
                 ))}
               </select>
             </label>
-            {composite && <p className="bs-hint">{t('Las relaciones de varios campos se conservan, pero solo se pueden eliminar desde aquí.')}</p>}
+            {composite && <p className="bs-hint">{t('Esta relación une varios campos: el registro secundario debe coincidir en todos a la vez.')}</p>}
             <div className="bs-toolbar">
-              <button type="button" className="bs-btn bs-btn--primary" disabled={composite || !draft} onClick={apply}>
+              <button type="button" className="bs-btn bs-btn--primary" disabled={!draft} onClick={apply}>
                 {t('Aplicar cambios')}
               </button>
               <button type="button" className="bs-btn" onClick={remove}>
@@ -234,40 +241,52 @@ export function RelationsView({ ctl }: { ctl: BaseCtl }) {
           <legend>{t('Nueva relación')}</legend>
           <label>
             {t('Tabla secundaria (con la clave externa)')}
-            <select aria-label={t('Tabla secundaria')} value={nw.child} onChange={(e) => setNw({ ...nw, child: e.target.value, childCol: '' })}>
+            <select aria-label={t('Tabla secundaria')} value={nw.child} onChange={(e) => setNw({ ...nw, child: e.target.value, pairs: nw.pairs.map((x) => ({ ...x, c: '' })) })}>
               <option value="" />
               {tables.map((x) => (
                 <option key={x.name}>{x.name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('Campo')}
-            <select aria-label={t('Campo secundario')} value={nw.childCol} onChange={(e) => setNw({ ...nw, childCol: e.target.value })}>
-              <option value="" />
-              {colsOf(nw.child).map((c) => (
-                <option key={c}>{c}</option>
               ))}
             </select>
           </label>
           <label>
             {t('Tabla principal (con la clave)')}
-            <select aria-label={t('Tabla principal')} value={nw.parent} onChange={(e) => setNw({ ...nw, parent: e.target.value, parentCol: '' })}>
+            <select aria-label={t('Tabla principal')} value={nw.parent} onChange={(e) => setNw({ ...nw, parent: e.target.value, pairs: nw.pairs.map((x) => ({ ...x, p: '' })) })}>
               <option value="" />
               {tables.map((x) => (
                 <option key={x.name}>{x.name}</option>
               ))}
             </select>
           </label>
-          <label>
-            {t('Campo')}
-            <select aria-label={t('Campo principal')} value={nw.parentCol} onChange={(e) => setNw({ ...nw, parentCol: e.target.value })}>
-              <option value="" />
-              {colsOf(nw.parent).map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
+          {nw.pairs.map((pair, i) => (
+            <div key={i} className="bs-relpair" role="group" aria-label={`${t('Par de campos')} ${i + 1}`}>
+              <label>
+                {i === 0 ? t('Campo') : t('Campo (par {n})', { n: i + 1 })}
+                <select aria-label={i === 0 ? t('Campo secundario') : t('Par {n}: hijo', { n: i + 1 })} value={pair.c} onChange={(e) => setPair(i, { c: e.target.value })}>
+                  <option value="" />
+                  {colsOf(nw.child).map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {i === 0 ? t('Campo de la tabla principal') : t('Campo principal (par {n})', { n: i + 1 })}
+                <select aria-label={i === 0 ? t('Campo principal') : t('Par {n}: principal', { n: i + 1 })} value={pair.p} onChange={(e) => setPair(i, { p: e.target.value })}>
+                  <option value="" />
+                  {colsOf(nw.parent).map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              {i > 0 && (
+                <button type="button" className="bs-btn" aria-label={`${t('Quitar el par')} ${i + 1}`} onClick={() => setNw({ ...nw, pairs: nw.pairs.filter((_x, k) => k !== i) })}>
+                  ✕
+                </button>
+              )}
+            </div>
+          ))}
+          <button type="button" className="bs-btn" onClick={() => setNw({ ...nw, pairs: [...nw.pairs, { c: '', p: '' }] })}>
+            {t('Agregar otro par de campos')}
+          </button>
           <label>
             {t('Al eliminar')}
             <select aria-label={t('Nueva: al eliminar')} value={nw.onDelete} onChange={(e) => setNw({ ...nw, onDelete: e.target.value as RefAction })}>

@@ -76,6 +76,12 @@ export function sheetCommands(c: BaseCtl): CommandDef[] {
   add({ id: 'base.sheet.fontUp', label: 'Aumentar el tamaño del texto', icon: 'fontUp', enabled: () => on() && sheet().fontSize < 24, run: () => set({ fontSize: sheet().fontSize + 1, rowHeight: Math.max(sheet().rowHeight, sheet().fontSize + 14) }) });
   add({ id: 'base.sheet.fontDown', label: 'Reducir el tamaño del texto', icon: 'fontDown', enabled: () => on() && sheet().fontSize > 9, run: () => set({ fontSize: sheet().fontSize - 1 }) });
   add({ id: 'base.sheet.zebra', label: 'Filas alternas', icon: 'zebra', description: 'Colorea una de cada dos filas.', enabled: on, checked: () => on() && sheet().zebra, run: () => set({ zebra: !sheet().zebra }) });
+  add({ id: 'base.sheet.cond', label: 'Formato condicional…', icon: 'condfmt', description: 'Reglas que dan color y estilo a las celdas (o al registro) cuando se cumple una condición. Vale la primera regla que se cumple.', enabled: on, checked: () => on() && sheet().cond.some((r) => !r.off), run: () => dialog('cond', true) });
+  add({ id: 'base.sheet.sub', label: 'Subhoja de datos…', icon: 'subsheet', description: 'Elige qué tabla relacionada se ve bajo cada registro (con el signo + de la izquierda).', enabled: on, run: () => dialog('sub') });
+  add({ id: 'base.sheet.expandAll', label: 'Expandir todo', icon: 'expandAll', description: 'Abre la subhoja de datos de los primeros 200 registros.', enabled: () => on() && c.sheetApi!.canExpand, run: () => c.sheetApi!.expandAll() });
+  add({ id: 'base.sheet.collapseAll', label: 'Contraer todo', icon: 'collapseAll', description: 'Cierra todas las subhojas de datos abiertas.', enabled: () => on() && c.sheetApi!.canExpand, run: () => c.sheetApi!.collapseAll() });
+  add({ id: 'base.sheet.selectAll', label: 'Seleccionar todo', icon: 'selectAll', description: 'Selecciona todas las celdas de la hoja de datos (Ctrl+A con el foco en la hoja).', enabled: on, run: () => c.sheetApi!.selectAll() });
+  add({ id: 'base.sheet.selectColumn', label: 'Seleccionar columna', icon: 'columns', description: 'Selecciona todas las celdas de la columna de la celda activa (Ctrl+Espacio con el foco en la hoja).', enabled: hasCol, run: () => c.sheetApi!.selectColumn(col()!) });
   add({ id: 'base.sheet.gridlines', label: 'Líneas de cuadrícula', icon: 'gridlines', enabled: on, checked: () => on() && sheet().gridlines, run: () => set({ gridlines: !sheet().gridlines }) });
   return defs;
 }

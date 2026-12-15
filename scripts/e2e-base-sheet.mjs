@@ -1,5 +1,5 @@
-// End-to-end checks of the datasheet of Nova Base (Access-like): column menu, sort, filters, find and replace, totals, columns,
-// clipboard and saved layout. Needs `pnpm dev` on :1420.   Usage: node scripts/e2e-base-sheet.mjs [--shots dir]
+// End-to-end checks of Nova Base's datasheet (round 2, phase 4): blocks of cells, conditional formats, subdatasheets and relationships over
+// several fields. Needs `pnpm dev` running on :1420. Usage: node scripts/e2e-base-sheet.mjs [--shots dir]
 import { chromium } from '../apps/suite/node_modules/playwright-core/index.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,279 +7,310 @@ import fs from 'node:fs';
 const URL = process.env.NOVA_URL ?? 'http://localhost:1420/?app=base';
 const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
+
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--disable-gpu'] });
-const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
 const page = await ctx.newPage();
-page.setDefaultTimeout(12000);
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !/Keyborg/.test(m.text()) && errors.push(m.text()));
-page.on('dialog', (d) => void d.accept());
+const dialogs = [];
+page.on('dialog', (d) => {
+  dialogs.push(`${d.type()}: ${d.message()}`);
+  if (d.type() === 'confirm') return void d.accept();
+  d.dismiss();
+});
+
 let step = 0;
-const shot = async (n) => shotsDir && page.screenshot({ path: `${shotsDir}/sheet-${String(++step).padStart(2, '0')}-${n}.png` });
+const shot = async (name) => {
+  if (shotsDir) await page.screenshot({ path: `${shotsDir}/${String(++step).padStart(2, '0')}-${name}.png` });
+};
 const results = [];
 const check = async (name, fn) => {
   try {
     await fn();
     results.push(['ok', name]);
   } catch (e) {
-    results.push(['FAIL', name, e.message.split('\n').filter(Boolean).slice(0, 6).join(' | ')]);
-    await shot('FAIL-' + name.replace(/\W+/g, '-'));
-    for (let i = 0; i < 3 && (await page.locator('[role=dialog]').count()); i++) {
-      await page.keyboard.press('Escape').catch(() => {});
-      await page.waitForTimeout(250);
-    }
+    results.push(['FAIL', name, e.message.split('\n').filter(Boolean).slice(0, 7).join(' | ')]);
+    await shot(`FAIL-${name.replace(/\W+/g, '-')}`);
   }
 };
-const ev = (f, a) => page.evaluate(f, a);
-const settle = (ms = 300) => page.waitForTimeout(ms);
-const count = () => ev(() => window.__novaBase.ctl.sheetApi.rowCount);
-const home = () => page.getByRole('tab', { name: 'Inicio', exact: true }).click();
-const firstCol = (col) => page.locator(`.bs-row[aria-rowindex="2"] [data-col="${col}"]`).innerText();
-const colMenu = async (col) => {
-  await page.getByRole('button', { name: new RegExp(`Menú de la columna ${col}`) }).click();
-  await settle(250);
+const db = (fn, arg) => page.evaluate(fn, arg);
+const settle = () => page.waitForTimeout(250);
+const rows = (sql) => db((s) => window.__novaBase.ctl.db.execute(s).rows, sql);
+const cell = (r, c) => page.locator(`.bs-gridwrap > .bs-grid [role="row"][aria-rowindex="${r + 2}"] [role="gridcell"][aria-colindex="${c + 1}"]`).first();
+const cmd = async (name) => page.getByRole('button', { name, exact: true }).first().click();
+const viaMenu = async (menu, item) => {
+  await page.getByRole('button', { name: menu, exact: true }).first().click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
 };
-const tabState = () => ev(() => { const c = window.__novaBase.ctl; return c.sheetOf(c.tab); });
 
 await page.goto(URL, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => window.__novaBase?.ctl.loading === false);
-await ev(() => {
+
+await db(() => {
   const c = window.__novaBase.ctl;
-  const cities = ['Lima', 'Quito', 'Cusco', 'Bogotá', 'Lima'];
-  let sql = 'CREATE TABLE Clientes (Id INTEGER PRIMARY KEY AUTOINCREMENT, Nombre TEXT, Ciudad TEXT, Saldo REAL, Activo BOOLEAN, Alta TEXT, Nota TEXT);';
-  for (let i = 1; i <= 40; i++) sql += `INSERT INTO Clientes (Nombre, Ciudad, Saldo, Activo, Alta, Nota) VALUES ('Cliente ${String(i).padStart(2, '0')}', '${cities[i % 5]}', ${i * 10}, ${i % 2}, '2024-0${(i % 9) + 1}-1${i % 9}', ${i % 7 === 0 ? 'NULL' : `'nota ${i}'`});`;
-  c.db.execute(sql);
-  c.openTable('Clientes');
+  c.db.execute(`CREATE TABLE Clientes (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, zona TEXT, saldo REAL);
+    CREATE TABLE Pedidos (id INTEGER PRIMARY KEY AUTOINCREMENT, cliente INTEGER REFERENCES Clientes(id), detalle TEXT, total REAL);
+    CREATE TABLE Orden (anio INTEGER, num INTEGER, nota TEXT, PRIMARY KEY (anio, num));
+    CREATE TABLE Linea (id INTEGER PRIMARY KEY AUTOINCREMENT, anio INTEGER, num INTEGER, producto TEXT);
+    INSERT INTO Clientes (nombre, zona, saldo) VALUES ('Ana','Norte',120.5), ('Luis','Sur',-30), ('Eva','Norte',15), ('Óscar','Sur',-5), ('Marta','Este',900);
+    INSERT INTO Pedidos (cliente, detalle, total) VALUES (1,'Lápices',10), (1,'Cuadernos',25.5), (2,'Reglas',7), (4,'Gomas',3), (4,'Tijeras',9), (4,'Pegamento',4);
+    INSERT INTO Orden VALUES (2025, 1, 'a'), (2026, 1, 'b');
+    INSERT INTO Linea (anio, num, producto) VALUES (2025, 1, 'Lápiz'), (2026, 1, 'Goma'), (2026, 1, 'Cuaderno');`);
+  c.db.clearUndo();
+  c.touch();
 });
-await settle(500);
-await home();
-const TOTAL = 40;
+await settle();
+await db(() => window.__novaBase.ctl.openTable('Clientes'));
+await page.waitForSelector('.bs-grid');
+await settle();
+await page.screenshot();
 
-await check('the home ribbon offers the datasheet tools (labels as tooltips)', async () => {
-  for (const n of ['Ascendente', 'Descendente', 'Filtro…', 'Buscar…', 'Reemplazar…', 'Totales', 'Copiar', 'Cortar', 'Pegar', 'Ocultar columna', 'Filas alternas'])
-    assert.ok(await page.locator(`[aria-label="${n}"], button:has-text("${n}")`).count(), n);
-  await shot('ribbon');
-});
+// the block is reported to the sheet after the screen is drawn: wait for it instead of reading at once
+const rangeIs = (text) => page.waitForFunction((t) => document.querySelector('[data-testid="range-info"]')?.textContent === t, text, { timeout: 4000 }).catch(async () => { throw new Error(`expected "${text}", the sheet says "${(await page.locator('[data-testid="range-info"]').count()) ? await page.locator('[data-testid="range-info"]').innerText() : '(no block)'}"`); });
+const noRange = () => page.waitForFunction(() => !document.querySelector('[data-testid="range-info"]'), null, { timeout: 4000 }).catch(() => { throw new Error('a block is still selected'); });
 
-await check('column menu: sort A→Z / Z→A and clear; sort mark in the header', async () => {
-  assert.equal(await firstCol('Nombre'), 'Cliente 01');
-  await colMenu('Nombre');
-  await page.getByRole('menuitem', { name: 'Ordenar de Z a A' }).click();
-  await settle();
-  assert.equal(await firstCol('Nombre'), 'Cliente 40');
-  assert.equal(await page.getByRole('columnheader', { name: /Nombre/ }).first().getAttribute('aria-sort'), 'descending');
-  await colMenu('Nombre');
-  await page.getByRole('menuitem', { name: 'Quitar el orden' }).click();
-  await settle();
-  assert.equal(await firstCol('Nombre'), 'Cliente 01');
-});
-
-await check('several sort keys with Shift+click', async () => {
-  await page.getByRole('columnheader', { name: /^Ciudad/ }).click();
-  await page.getByRole('columnheader', { name: /^Saldo/ }).click({ modifiers: ['Shift'] });
-  await page.getByRole('columnheader', { name: /^Saldo/ }).click({ modifiers: ['Shift'] });
-  await settle();
-  const s = await tabState();
-  assert.deepEqual(s.sorts.map((k) => [k.col, k.desc]), [['Ciudad', false], ['Saldo', true]]);
-  const first = await ev(() => window.__novaBase.ctl.db.browse('Clientes', { sorts: window.__novaBase.ctl.sheetOf(window.__novaBase.ctl.tab).sorts, limit: 1 }).rows[0].slice(1));
-  assert.equal(first[2], 'Bogotá');
-  await ev(() => { const c = window.__novaBase.ctl; c.setSheet(c.tab, { sorts: [] }); });
+await check('a block of cells is drawn with the mouse and counted', async () => {
+  const a = await cell(0, 1).boundingBox();
+  const b = await cell(2, 2).boundingBox();
+  await page.mouse.move(a.x + 20, a.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 20, b.y + 8, { steps: 6 });
+  await page.mouse.up();
+  await rangeIs('3 × 2 celdas seleccionadas');
+  assert.equal(await page.locator('.bs-grid .bs-cell.is-inrange').count(), 6);
+  await shot('block');
 });
 
-await check('filter by the list of values, the filter mark, and removing the filter', async () => {
-  await colMenu('Ciudad');
-  const d = page.getByRole('menu', { name: /Ciudad/ });
-  await d.getByLabel('Seleccionar todo').uncheck();
-  await d.getByRole('group', { name: 'Valores' }).getByText('Quito', { exact: true }).click();
-  await d.getByRole('button', { name: 'Aplicar' }).click();
-  await settle();
-  assert.equal(await count(), 8);
-  assert.match(await page.locator('.bs-count').innerText(), /8 de 40/);
-  assert.ok(await page.locator('.bs-filtered').count(), 'the column shows it is filtered');
-  await shot('filtered');
-  await page.getByRole('button', { name: 'Filtrado' }).click();
-  await settle();
-  assert.equal(await count(), TOTAL, 'the filter can be switched off without losing it');
-  await page.getByRole('button', { name: 'Sin filtrar' }).click();
-  await page.getByRole('button', { name: 'Quitar filtro' }).click();
-  await settle();
-  assert.equal(await count(), TOTAL);
+await check('Shift+click and Shift+arrows grow the block from the active cell', async () => {
+  await cell(0, 1).click();
+  await noRange();
+  await cell(3, 3).click({ modifiers: ['Shift'] });
+  await rangeIs('4 × 3 celdas seleccionadas');
+  await cell(1, 1).click();
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowRight');
+  await rangeIs('3 × 2 celdas seleccionadas');
+  await page.keyboard.press('Shift+ArrowUp');
+  await rangeIs('2 × 2 celdas seleccionadas');
+  await page.keyboard.press('ArrowDown');
+  await noRange();
 });
 
-await check('filter by condition (greater than) and by selection (contains) from the ribbon', async () => {
-  await colMenu('Saldo');
-  await page.getByRole('menuitem', { name: 'Filtro por condición…' }).click();
-  await settle(300);
-  await page.getByRole('dialog').getByLabel('Condición').selectOption('gt');
-  await page.getByRole('dialog').getByLabel('Valor', { exact: true }).fill('300');
-  await page.getByRole('dialog').getByRole('button', { name: 'Aceptar' }).click();
-  await settle();
-  assert.equal(await count(), 10);
-  await ev(() => { const c = window.__novaBase.ctl; c.setSheet(c.tab, { filters: [] }); });
-  await settle();
-  await page.locator('[data-col="Ciudad"]').first().click();
-  await page.getByRole('button', { name: 'Filtrar por selección' }).click();
-  await settle(300);
-  await page.getByRole('menuitem', { name: /^Contiene/ }).click();
-  await settle();
-  const city = await ev(() => window.__novaBase.ctl.sheetApi.activeValue());
-  assert.ok(await count() < TOTAL, `filtered by ${city}`);
-  await page.getByRole('button', { name: 'Quitar todos los filtros' }).click();
-  await settle();
-  assert.equal(await count(), TOTAL);
+await check('Ctrl+Space selects the column, Ctrl+A everything, Escape lets go', async () => {
+  await cell(0, 3).click();
+  await page.keyboard.press('Control+Space');
+  await rangeIs('5 × 1 celdas seleccionadas');
+  await page.keyboard.press('Control+a');
+  await rangeIs('5 × 4 celdas seleccionadas');
+  await page.keyboard.press('Escape');
+  await noRange();
 });
 
-await check('find (Ctrl+F) moves through matches; replace all is one undo step', async () => {
-  await page.locator('[data-col="Nombre"]').first().click();
-  await page.keyboard.press('Control+f');
-  await settle(400);
-  const d = page.getByRole('dialog');
-  await d.getByLabel('Buscar', { exact: true }).fill('Cusco');
-  await settle(300);
-  assert.match(await d.locator('.nv-find-info').first().innerText(), /de 8/);
-  assert.equal(await ev(() => window.__novaBase.ctl.db.execute("SELECT Ciudad FROM Clientes WHERE rowid = (SELECT rowid FROM Clientes WHERE Ciudad='Cusco' LIMIT 1)").rows[0][0]), 'Cusco');
-  await d.getByRole('button', { name: 'Cerrar' }).first().click();
-  await page.locator('[data-col="Nombre"]').first().click();
-  await page.keyboard.press('Control+h');
-  await settle(400);
-  await d.getByLabel('Buscar', { exact: true }).fill('Cusco');
-  await d.getByLabel('Reemplazar con').fill('Arequipa');
-  await d.getByRole('button', { name: 'Reemplazar todo', exact: true }).click();
-  await settle(400);
-  assert.match(await d.locator('.nv-find-info').first().innerText(), /Se reemplazaron 8/);
-  await shot('replace');
-  assert.equal(await ev(() => window.__novaBase.ctl.db.execute("SELECT count(*) FROM Clientes WHERE Ciudad='Arequipa'").rows[0][0]), 8);
-  await d.getByRole('button', { name: 'Cerrar' }).first().click();
-  await settle();
-  await ev(() => window.__novaBase.ctl.undo());
-  await settle();
-  assert.equal(await ev(() => window.__novaBase.ctl.db.execute("SELECT count(*) FROM Clientes WHERE Ciudad='Cusco'").rows[0][0]), 8);
+await check('the column menu selects the column', async () => {
+  await page.getByRole('button', { name: /Menú de la columna zona/ }).click();
+  await page.getByRole('menuitem', { name: 'Seleccionar columna' }).click();
+  await rangeIs('5 × 1 celdas seleccionadas');
 });
 
-await check('totals row: sum of a column, and it follows a filter', async () => {
-  await page.getByRole('button', { name: 'Totales', exact: true }).click();
-  await settle();
-  await page.getByLabel('Total de Saldo', { exact: true }).selectOption('sum');
-  await settle(300);
-  const expected = await ev(() => window.__novaBase.ctl.db.aggregate('Clientes', 'Saldo', 'sum'));
-  assert.equal(expected, 8200);
-  assert.match((await page.getByLabel('Valor del total de Saldo').innerText()).replace(/\D/g, ''), /^8200$/);
-  await ev(() => { const c = window.__novaBase.ctl; c.setSheet(c.tab, { filters: [{ col: 'Saldo', op: 'gt', value: '300' }] }); });
-  await settle(300);
-  assert.match((await page.getByLabel('Valor del total de Saldo').innerText()).replace(/\D/g, ''), /^3550$/);
-  await page.getByLabel('Total de Nombre', { exact: true }).selectOption('countdistinct');
-  await settle();
-  assert.equal((await page.getByLabel('Valor del total de Nombre').innerText()).trim(), '10');
-  await shot('totals');
-  await ev(() => { const c = window.__novaBase.ctl; c.setSheet(c.tab, { filters: [], showTotals: false, totals: {} }); });
+await check('copy takes the whole block as tab-separated text', async () => {
+  await cell(0, 1).click();
+  await cell(1, 3).click({ modifiers: ['Shift'] });
+  await cmd('Copiar');
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(text.replace(/\r\n/g, '\n'), 'Ana\tNorte\t120.5\nLuis\tSur\t-30');
 });
 
-await check('hide, freeze and resize columns; the layout is saved in the file and comes back', async () => {
-  await colMenu('Nota');
-  await page.getByRole('menuitem', { name: 'Ocultar la columna' }).click();
+await check('paste of one value fills the block, and Delete empties it (keys stay)', async () => {
+  await page.evaluate(() => navigator.clipboard.writeText('Oeste'));
+  await cell(2, 2).click();
+  await cell(3, 2).click({ modifiers: ['Shift'] });
+  await cmd('Pegar');
   await settle();
-  assert.equal(await page.locator('.bs-head [role=columnheader]', { hasText: /^Nota/ }).count(), 0);
-  await colMenu('Nombre');
-  await page.getByRole('menuitem', { name: 'Inmovilizar hasta esta columna' }).click();
+  assert.deepEqual((await rows('SELECT zona FROM Clientes ORDER BY id')).map((r) => r[0]), ['Norte', 'Sur', 'Oeste', 'Oeste', 'Este']);
+  await cell(0, 0).click();
+  await cell(1, 2).click({ modifiers: ['Shift'] });
+  await page.keyboard.press('Delete');
   await settle();
-  await colMenu('Ciudad');
-  await page.getByRole('menuitem', { name: 'Ancho de columna…' }).click();
-  await settle(300);
-  await page.getByRole('dialog').getByRole('spinbutton').fill('300');
-  await page.getByRole('dialog').getByRole('button', { name: 'Aceptar' }).click();
+  const r = await rows('SELECT id, nombre, zona FROM Clientes ORDER BY id LIMIT 3');
+  assert.deepEqual(r.map((x) => x[0]), [1, 2, 3]); // the key was not touched
+  assert.deepEqual(r.slice(0, 2).map((x) => [x[1], x[2]]), [['', ''], ['', '']]);
+  await page.keyboard.press('Control+z');
   await settle();
-  const s = await tabState();
-  assert.deepEqual([s.hidden, s.frozen, s.widths.Ciudad], [['Nota'], 2, 300]);
-  // a frozen column stays while the sheet scrolls sideways
-  await page.setViewportSize({ width: 800, height: 900 });
-  await settle(300);
-  await ev(() => { document.querySelector('.bs-grid').scrollLeft = 200; });
-  await settle(300);
-  const tr = await page.locator('[data-col="Nombre"]').first().evaluate((el) => el.style.transform);
-  assert.match(tr, /translateX\(200px\)/);
-  await shot('frozen');
-  await page.setViewportSize({ width: 1600, height: 900 });
-  // save the file, open it again: the layout is read back
-  const b64 = await ev(() => { const b = window.__novaBase.ctl.db.export(); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); });
-  await ev(([b, n]) => window.__novaBase.load(b, n), [b64, 'prueba.sqlite']);
-  await settle(500);
-  await ev(() => window.__novaBase.ctl.openTable('Clientes'));
-  await settle(400);
-  const s2 = await tabState();
-  assert.deepEqual([s2.hidden, s2.frozen, s2.widths.Ciudad], [['Nota'], 2, 300]);
-  await ev(() => { const c = window.__novaBase.ctl; c.setSheet(c.tab, { hidden: [], frozen: 0, widths: {} }); });
+  await db(() => {
+    const c = window.__novaBase.ctl;
+    c.db.execute(`UPDATE Clientes SET nombre='Ana', zona='Norte' WHERE id=1; UPDATE Clientes SET nombre='Luis', zona='Sur' WHERE id=2; UPDATE Clientes SET zona='Norte' WHERE id=3; UPDATE Clientes SET zona='Sur' WHERE id=4;`);
+    c.touch();
+  });
   await settle();
-  assert.equal((await tabState()).hidden.length, 0);
 });
 
-await check('clipboard: copy a row and paste cells (and new records) from Excel-like text', async () => {
-  await page.locator('.bs-row[aria-rowindex="2"] .bs-rh').click();
-  await page.getByRole('button', { name: 'Copiar', exact: true }).click();
-  await settle(300);
-  const text = await ev(() => navigator.clipboard.readText());
-  assert.match(text, /^1\tCliente 01\t/);
-  // paste two columns of three rows starting at the 39th record: the last two rows are new records
-  await ev(() => navigator.clipboard.writeText('Pepe\tTrujillo\nAna\tIca\nLuz\tTacna'));
-  await ev(() => { document.querySelector('.bs-grid').scrollTop = 1e6; });
-  await settle(300);
-  await page.locator('.bs-row[aria-rowindex="40"] [data-col="Nombre"]').click();
-  await page.getByRole('button', { name: 'Pegar', exact: true }).click();
-  await settle(500);
-  assert.equal(await count(), TOTAL + 1);
-  const rows = await ev(() => window.__novaBase.ctl.db.execute("SELECT Nombre, Ciudad FROM Clientes WHERE Nombre IN ('Pepe','Ana','Luz') ORDER BY Id").rows);
-  assert.deepEqual(rows, [['Pepe', 'Trujillo'], ['Ana', 'Ica'], ['Luz', 'Tacna']].slice(0, rows.length));
-  assert.equal(rows.length, 3);
-  await ev(() => window.__novaBase.ctl.undo());
-  await settle(300);
-  assert.equal(await count(), TOTAL);
-  assert.equal(await ev(() => window.__novaBase.ctl.db.execute("SELECT Nombre FROM Clientes WHERE Id = 40").rows[0][0]), 'Cliente 40');
-});
-
-await check('text format: size, alternate rows, grid lines and row height', async () => {
-  for (const n of ['Aumentar el tamaño del texto', 'Filas alternas', 'Líneas de cuadrícula']) {
-    await page.getByRole('button', { name: n }).click();
-    await page.mouse.move(900, 600); // the tooltip of a button must not cover the next one
-    await settle(250);
-  }
+await check('Ctrl+\' copies the value of the cell above', async () => {
+  await cell(2, 1).click();
+  await page.keyboard.press("Control+'");
   await settle();
-  const s = await tabState();
-  assert.deepEqual([s.fontSize, s.zebra, s.gridlines], [14, true, false]);
-  assert.ok(await page.locator('.bs-gridwrap.has-zebra.no-grid').count());
-  assert.ok(await page.locator('.bs-row.is-alt').count());
-  await page.getByRole('button', { name: 'Altura de fila…' }).click();
-  await settle(300);
-  await page.getByRole('dialog').getByRole('spinbutton').fill('34');
-  await page.getByRole('dialog').getByRole('button', { name: 'Aceptar' }).click();
+  assert.equal((await rows('SELECT nombre FROM Clientes WHERE id = 3'))[0][0], 'Luis');
+  await db(() => window.__novaBase.ctl.db.execute(`UPDATE Clientes SET nombre='Eva' WHERE id=3`));
+  await db(() => window.__novaBase.ctl.touch());
   await settle();
-  assert.equal((await tabState()).rowHeight, 34);
-  const h = await page.locator('.bs-row').first().evaluate((el) => el.getBoundingClientRect().height);
-  assert.ok(Math.abs(h - 34) <= 2, `row height ${h}`);
-  await shot('format');
 });
 
-await check('go to first/last record and Delete key removes the selected records', async () => {
-  await page.locator('[data-col="Nombre"]').first().click();
-  await page.getByRole('button', { name: 'Ir a' }).click();
-  await settle(250);
-  await page.getByRole('menuitem', { name: 'Último' }).click();
-  await settle(300);
-  assert.equal(await ev(() => window.__novaBase.ctl.sheetApi.activeRow), TOTAL - 1);
-  await page.locator('.bs-row[aria-rowindex="41"] .bs-rh').click();
-  await page.getByRole('button', { name: 'Eliminar', exact: true }).first().click();
-  await settle(300);
-  assert.equal(await count(), TOTAL - 1);
-  await ev(() => window.__novaBase.ctl.undo());
-  await settle(300);
-  assert.equal(await count(), TOTAL);
+await check('conditional formatting: a value rule, an expression rule over the record, and the first that holds wins', async () => {
+  await cell(0, 3).click();
+  await cmd('Formato condicional…');
+  await page.getByLabel('Condición de la regla').selectOption('lt');
+  await page.getByLabel('Valor de la regla').fill('0');
+  await page.getByRole('button', { name: 'Agregar la regla' }).click();
+  // an expression over the record, applied to all of it
+  await page.getByRole('button', { name: 'Regla nueva' }).click();
+  await page.getByLabel('Tipo de regla').selectOption('expr');
+  await page.getByLabel('Expresión de la regla').fill('[zona] = "Sur"');
+  await page.getByLabel('Aplicar a todo el registro').check();
+  await page.getByLabel('Color de fondo', { exact: true }).fill('#cfe2ff');
+  await page.getByRole('button', { name: 'Agregar la regla' }).click();
+  await shot('conditional-dialog');
+  assert.equal(await page.locator('.bs-condlist li').count(), 2);
+  await page.getByRole('button', { name: 'Aceptar' }).click();
+  await settle();
+  const bg = (r, c) => cell(r, c).evaluate((el) => getComputedStyle(el).backgroundColor);
+  // Luis (id 2): saldo -30 → rule 1 (red); zona Sur but the first rule decides for the saldo cell
+  assert.equal(await bg(1, 3), 'rgb(248, 215, 218)');
+  // Luis: the other cells take rule 2 (blue)
+  assert.equal(await bg(1, 1), 'rgb(207, 226, 255)');
+  // Ana (Norte, saldo > 0): no look
+  assert.notEqual(await bg(0, 3), 'rgb(248, 215, 218)');
+  assert.notEqual(await bg(0, 1), 'rgb(207, 226, 255)');
+  // Óscar (Sur, -5): saldo red, rest blue
+  assert.equal(await bg(3, 3), 'rgb(248, 215, 218)');
+  assert.equal(await bg(3, 2), 'rgb(207, 226, 255)');
+  assert.equal(await db(() => window.__novaBase.ctl.db.getObject('sheet', 'Clientes').cond.length), 2);
+  await shot('conditional-applied');
 });
 
-await check('no console errors', async () => assert.deepEqual(errors, []));
+await check('changing the order of the rules changes the result; a rule can be switched off', async () => {
+  await cmd('Formato condicional…');
+  await page.getByLabel('Subir la regla 2').click();
+  await page.getByRole('button', { name: 'Aceptar' }).click();
+  await settle();
+  // now the record-wide rule is first: Luis's saldo cell is blue
+  assert.equal(await cell(1, 3).evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(207, 226, 255)');
+  await cmd('Formato condicional…');
+  await page.getByLabel('Regla activa 1').uncheck();
+  await page.getByRole('button', { name: 'Aceptar' }).click();
+  await settle();
+  assert.equal(await cell(1, 1).evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await cell(1, 3).evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(248, 215, 218)');
+});
+
+await check('a rule that cannot be read is refused with a message', async () => {
+  await cmd('Formato condicional…');
+  await page.getByLabel('Tipo de regla').selectOption('expr');
+  await page.getByLabel('Expresión de la regla').fill('[saldo] <');
+  await page.getByRole('button', { name: 'Agregar la regla' }).click();
+  assert.match(await page.locator('.bs-dlgform [role="alert"]').innerText(), /no se entiende/);
+  await page.getByRole('button', { name: 'Cancelar' }).click();
+});
+
+await check('subdatasheet: + opens the related records under the record, they can be edited and added', async () => {
+  const before = await cell(1, 1).boundingBox();
+  await page.getByRole('button', { name: 'Expandir la subhoja de datos del registro 1' }).click();
+  await page.waitForSelector('.bs-sub');
+  assert.match(await page.locator('.bs-sub .bs-subbar').innerText(), /Pedidos/);
+  assert.match(await page.locator('.bs-sub .bs-subbar').innerText(), /2 registros/);
+  const after = await cell(1, 1).boundingBox();
+  assert.ok(after.y > before.y + 60, `the next record moved down (${before.y} → ${after.y})`);
+  await shot('subdatasheet');
+  // edit a cell of the subdatasheet
+  const sub = page.locator('.bs-sub');
+  await sub.locator('[role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="3"]').dblclick();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('Lápices HB');
+  await page.keyboard.press('Enter');
+  await settle();
+  assert.equal((await rows('SELECT detalle FROM Pedidos WHERE id = 1'))[0][0], 'Lápices HB');
+  // add a record that belongs to the customer
+  await sub.getByRole('button', { name: 'Nuevo registro' }).click();
+  await settle();
+  assert.equal((await rows('SELECT count(*) FROM Pedidos WHERE cliente = 1'))[0][0], 3);
+  assert.match(await page.locator('.bs-sub .bs-subbar').innerText(), /3 registros/);
+  await page.getByRole('button', { name: 'Contraer la subhoja de datos del registro 1' }).click();
+  assert.equal(await page.locator('.bs-sub').count(), 0);
+});
+
+await check('Expand all opens every record that has a subdatasheet, and a record with no key shows none', async () => {
+  await viaMenu('Subhoja de datos', 'Expandir todo');
+  await settle();
+  assert.ok((await page.locator('.bs-sub').count()) >= 4);
+  const counts = await page.locator('.bs-sub .bs-subbar span').allInnerTexts();
+  assert.ok(counts.some((x) => /0 registros/.test(x)), 'Eva has no orders: ' + counts.join(' / '));
+  await shot('subdatasheet-all');
+  await viaMenu('Subhoja de datos', 'Contraer todo');
+  assert.equal(await page.locator('.bs-sub').count(), 0);
+});
+
+await check('subdatasheet choice: None removes the + signs, Automatic brings them back', async () => {
+  await viaMenu('Subhoja de datos', 'Subhoja de datos…');
+  await page.getByRole('radio', { name: /Ninguna/ }).check();
+  await page.getByRole('button', { name: 'Aceptar' }).click();
+  await settle();
+  assert.equal(await page.locator('.bs-exp').count(), 0);
+  await viaMenu('Subhoja de datos', 'Subhoja de datos…');
+  await page.getByRole('radio', { name: /Automática/ }).check();
+  await page.getByRole('button', { name: 'Aceptar' }).click();
+  await settle();
+  assert.ok((await page.locator('.bs-exp').count()) >= 5);
+});
+
+await check('the table that is not the parent of any relationship has no + signs', async () => {
+  await db(() => window.__novaBase.ctl.openTable('Pedidos'));
+  await page.waitForSelector('.bs-grid');
+  await settle();
+  assert.equal(await page.locator('.bs-exp').count(), 0);
+});
+
+await check('relationships window: a relationship over two fields is created, drawn with two lines and enforced', async () => {
+  await db(() => window.__novaBase.ctl.openRelations());
+  await page.waitForSelector('.bs-reldiagram svg');
+  const lines0 = await page.locator('[data-testid="rel-hit"]').count();
+  await page.getByLabel('Tabla secundaria', { exact: true }).selectOption('Linea');
+  await page.getByLabel('Tabla principal', { exact: true }).selectOption('Orden');
+  await page.getByLabel('Campo secundario').selectOption('anio');
+  await page.getByLabel('Campo principal').selectOption('anio');
+  await page.getByRole('button', { name: 'Agregar otro par de campos' }).click();
+  await page.getByLabel('Par 2: hijo').selectOption('num');
+  await page.getByLabel('Par 2: principal').selectOption('num');
+  await page.getByLabel('Nueva: al eliminar').selectOption('CASCADE');
+  await page.getByRole('button', { name: 'Crear relación' }).click();
+  await settle();
+  assert.match(await page.locator('.bs-relside .bs-ok').innerText(), /Se creó la relación/);
+  assert.equal(await page.locator('[data-testid="rel-hit"]').count(), lines0 + 2);
+  assert.match(await page.locator('.bs-rellist').innerText(), /Linea\.anio, num → Orden\.anio, num/);
+  await shot('relations-two-fields');
+  assert.equal(await db(() => { try { window.__novaBase.ctl.db.insertRow('Linea', { anio: 2030, num: 9, producto: 'X' }); return 'insertó'; } catch (e) { return e.message; } }) !== 'insertó', true);
+  // its referential action can be changed afterwards (it used to be locked for several fields)
+  await page.getByRole('button', { name: /Linea\.anio, num/ }).click();
+  await page.getByLabel('Al eliminar el registro principal').selectOption('RESTRICT');
+  await page.getByRole('button', { name: 'Aplicar cambios' }).click();
+  await settle();
+  assert.equal(await db(() => window.__novaBase.ctl.db.relations().find((r) => r.child === 'Linea').onDelete), 'RESTRICT');
+});
+
+await check('a pair of fields that is not a key is refused with a clear message', async () => {
+  await page.getByLabel('Tabla secundaria', { exact: true }).selectOption('Linea');
+  await page.getByLabel('Tabla principal', { exact: true }).selectOption('Clientes');
+  await page.getByRole('button', { name: 'Quitar el par 2' }).click();
+  await page.getByLabel('Campo secundario').selectOption('anio');
+  await page.getByLabel('Campo principal').selectOption('nombre');
+  await page.getByRole('button', { name: 'Crear relación' }).click();
+  await settle();
+  assert.match(await page.locator('.bs-relside [role="alert"]').innerText(), /clave principal o un campo único/);
+});
+
+console.log(results.map((r) => r.join(' — ')).join('\n'));
+const bad = results.filter((r) => r[0] === 'FAIL').length;
+console.log(`\n${results.length - bad}/${results.length} passed${errors.length ? `; console errors: ${errors.slice(0, 3).join(' || ')}` : ''}`);
 await browser.close();
-let failed = 0;
-for (const [s, n, m] of results) {
-  if (s !== 'ok') failed++;
-  console.log(`${s === 'ok' ? '✓' : '✗'} ${n}${m ? '\n    ' + m : ''}`);
-}
-console.log(`\n${results.length - failed}/${results.length} checks passed`);
-process.exit(failed ? 1 : 0);
+process.exit(bad || errors.length ? 1 : 0);

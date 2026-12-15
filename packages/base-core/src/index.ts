@@ -1,6 +1,7 @@
 export * from './crypto';
 export * from './csv';
 export * from './datasheet';
+export * from './sheet-extras';
 export * from './exchange';
 export * from './db';
 export * from './design';

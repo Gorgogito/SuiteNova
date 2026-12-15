@@ -1,3 +1,4 @@
+import { inRange, type CellRange, type CondStyle } from '@suitenova/base-core';
 import { t } from '@suitenova/core-ui';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
@@ -63,6 +64,23 @@ export interface GridProps {
   /** Content under each column (totals). */
   footer?: (col: GridColumn, index: number) => ReactNode;
   footerLabel?: string;
+  /** The look a conditional format gives the cell at this row and column position. */
+  cellLook?: (row: number, col: number) => CondStyle | null;
+  /** The block of cells selected with the mouse or the keys changed (null: none). */
+  onRange?: (range: CellRange | null) => void;
+  /** Delete was pressed over a block of cells (or over the active cell). */
+  onClearRange?: (range: CellRange) => void;
+  /** Ctrl+' : the cell takes the value of the one above. */
+  onDitto?: (row: number, col: number) => void;
+  /** Ask for a block of cells to be selected (the tick changes when the same block is asked again). */
+  selectRange?: { range: CellRange; tick: number } | null;
+  /** Rows can open a subdatasheet under them. */
+  canExpand?: boolean;
+  expanded?: Set<number>;
+  /** Height of the subdatasheet of an open row, and what it holds. */
+  subHeight?: (row: number) => number;
+  renderSub?: (row: number) => ReactNode;
+  onToggleSub?: (row: number) => void;
 }
 
 const show = (v: unknown, type?: string, col?: GridColumn): string => {
@@ -87,6 +105,53 @@ export function GridView(p: GridProps) {
   const [cell, setCell] = useState<{ r: number; c: number } | null>(null);
   const [edit, setEdit] = useState<{ r: number; c: number; text: string; error: string | null } | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
+  const [range, setRangeState] = useState<CellRange | null>(null);
+  /** where a block of cells began (it stays when the other end moves) */
+  const rangeFrom = useRef<{ r: number; c: number } | null>(null);
+  const rangeHead = useRef<{ r: number; c: number } | null>(null);
+  const dragging = useRef(false);
+  const setRange = (r: CellRange | null) => setRangeState(r && r.r1 === r.r2 && r.c1 === r.c2 ? null : r);
+  useEffect(() => {
+    p.onRange?.(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range?.r1, range?.c1, range?.r2, range?.c2]);
+  useEffect(() => {
+    const s = p.selectRange;
+    if (!s) return;
+    rangeFrom.current = { r: s.range.r1, c: s.range.c1 };
+    rangeHead.current = { r: s.range.r2, c: s.range.c2 };
+    setRange(s.range);
+    setCell({ r: s.range.r1, c: s.range.c1 });
+    scroller.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.selectRange?.tick]);
+  useEffect(() => {
+    const up = () => (dragging.current = false);
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
+  /** Vertical position of a row (below the header), and the row at a vertical position: open rows are taller. */
+  const open = [...(p.expanded ?? [])].filter((r) => r >= 0 && r < rowCount).sort((a, b) => a - b);
+  const subH = (r: number) => p.subHeight?.(r) ?? 0;
+  const offY = (r: number): number => {
+    let y = r * RH;
+    for (const e of open) {
+      if (e >= r) break;
+      y += subH(e);
+    }
+    return y;
+  };
+  const rowAtY = (y: number): number => {
+    let extra = 0;
+    for (const e of open) {
+      const start = e * RH + extra;
+      if (y < start) break;
+      if (y < start + RH + subH(e)) return e;
+      extra += subH(e);
+    }
+    return Math.max(0, Math.floor((y - extra) / RH));
+  };
+  const extraTotal = open.reduce((n, e) => n + subH(e), 0);
   const frozen = Math.max(0, Math.min(p.frozen ?? 0, columns.length));
 
   useEffect(() => {
@@ -101,7 +166,7 @@ export function GridView(p: GridProps) {
   useEffect(() => {
     if (p.focusRow === null || p.focusRow === undefined) return;
     const el = scroller.current;
-    if (el) el.scrollTop = Math.max(0, p.focusRow * RH - height / 2);
+    if (el) el.scrollTop = Math.max(0, offY(p.focusRow) - height / 2);
     setCell({ r: p.focusRow, c: Math.min(1, columns.length - 1) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.focusRow]);
@@ -116,7 +181,7 @@ export function GridView(p: GridProps) {
     const el = scroller.current;
     const c = f.col ? Math.max(0, columns.findIndex((x) => x.name === f.col)) : 0;
     if (el) {
-      if (f.row * RH < el.scrollTop || (f.row + 2) * RH > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, f.row * RH - height / 2);
+      if (offY(f.row) < el.scrollTop || offY(f.row) + 2 * RH > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, offY(f.row) - height / 2);
       const fz = columns.slice(0, frozen).reduce((s, _x, i) => s + widths[i]!, 0);
       if (c >= frozen && (lefts[c]! - fz < el.scrollLeft + RH_W || lefts[c]! + widths[c]! > el.scrollLeft + el.clientWidth)) el.scrollLeft = Math.max(0, lefts[c]! - RH_W - fz - 24);
     }
@@ -129,8 +194,8 @@ export function GridView(p: GridProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cell?.r, cell?.c, columns.map((c) => c.name).join('|')]);
 
-  const first = Math.max(0, Math.floor(top / RH) - 8);
-  const last = Math.min(rowCount - 1, Math.ceil((top + height) / RH) + 8);
+  const first = Math.max(0, rowAtY(top) - 8);
+  const last = Math.min(rowCount - 1, rowAtY(top + height) + 8);
 
   const begin = (r: number, c: number, text?: string) => {
     if (readOnly || !p.onCommit) return;
@@ -165,17 +230,59 @@ export function GridView(p: GridProps) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (edit || !cell) return;
     const { r, c } = cell;
+    const reveal = (rr: number) => {
+      const el = scroller.current!;
+      const y = offY(rr);
+      if (y < el.scrollTop) el.scrollTop = y;
+      else if (y + 2 * RH > el.scrollTop + el.clientHeight) el.scrollTop = y + 2 * RH - el.clientHeight;
+    };
+    const clearRange = () => {
+      rangeFrom.current = null;
+      rangeHead.current = null;
+      setRange(null);
+    };
     const go = (nr: number, nc: number) => {
       const rr = Math.max(0, Math.min(rowCount - 1, nr));
+      clearRange();
       setCell({ r: rr, c: Math.max(0, Math.min(columns.length - 1, nc)) });
-      const el = scroller.current!;
-      if (rr * RH < el.scrollTop) el.scrollTop = rr * RH;
-      else if ((rr + 1) * RH + RH > el.scrollTop + el.clientHeight) el.scrollTop = (rr + 2) * RH - el.clientHeight;
+      reveal(rr);
     };
+    const block = (from: { r: number; c: number }, head: { r: number; c: number }) => {
+      rangeFrom.current = from;
+      rangeHead.current = head;
+      setRange({ r1: from.r, c1: from.c, r2: head.r, c2: head.c });
+      if (selected.size) p.onSelect(new Set());
+    };
+    const page = Math.max(1, Math.floor(height / RH));
+    const MOVES: Record<string, [number, number]> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1], PageDown: [page, 0], PageUp: [-page, 0] };
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && MOVES[e.key]) {
+      // the block grows from where it began; the active cell stays
+      const from = rangeFrom.current ?? { r, c };
+      const head = rangeHead.current ?? { r, c };
+      const [dr, dc] = MOVES[e.key]!;
+      const next = { r: Math.max(0, Math.min(rowCount - 1, head.r + dr)), c: Math.max(0, Math.min(columns.length - 1, head.c + dc)) };
+      block(from, next);
+      reveal(next.r);
+      e.preventDefault();
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       if (e.key === 'Home') go(0, 0);
       else if (e.key === 'End') go(rowCount - 1, columns.length - 1);
+      else if ((e.key === 'a' || e.key === 'A') && rowCount > 0) block({ r: 0, c: 0 }, { r: rowCount - 1, c: columns.length - 1 });
+      else if (e.key === ' ' && rowCount > 0) block({ r: 0, c }, { r: rowCount - 1, c });
+      else if (e.key === "'" && p.onDitto) p.onDitto(r, c);
       else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Escape' && range) {
+      clearRange();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Delete' && selected.size === 0 && p.onClearRange && !readOnly) {
+      p.onClearRange(range ?? { r1: r, c1: c, r2: r, c2: c });
       e.preventDefault();
       return;
     }
@@ -186,8 +293,9 @@ export function GridView(p: GridProps) {
     else if (e.key === 'PageDown') go(r + Math.floor(height / RH), c);
     else if (e.key === 'PageUp') go(r - Math.floor(height / RH), c);
     else if (e.key === 'F2' || e.key === 'Enter') begin(r, c);
-    else if (e.key === ' ' && e.shiftKey) p.onSelect(new Set([r]));
+    else if (e.key === ' ' && e.shiftKey) (clearRange(), p.onSelect(new Set([r])));
     else if (e.key.length === 1 && !e.altKey) {
+      clearRange();
       if (columns[c]?.type?.toUpperCase() === 'BOOLEAN' && e.key === ' ') begin(r, c, Number(getRow(r)?.[c]) ? '0' : '1');
       else begin(r, c, e.key);
     } else return;
@@ -218,12 +326,15 @@ export function GridView(p: GridProps) {
     const row = getRow(r);
     const sel = selected.has(r);
     rows.push(
-      <div key={r} role="row" aria-rowindex={r + 2} aria-selected={sel} className={`bs-row${sel ? ' is-selected' : ''}${p.zebra && r % 2 ? ' is-alt' : ''}`} style={{ top: r * RH + RH, height: RH, width: total }}>
+      <div key={r} role="row" aria-rowindex={r + 2} aria-selected={sel} className={`bs-row${sel ? ' is-selected' : ''}${p.zebra && r % 2 ? ' is-alt' : ''}`} style={{ top: offY(r) + RH, height: RH, width: total }}>
         <div
           role="rowheader"
           className="bs-rh"
           style={{ transform: `translateX(${left}px)` }}
           onClick={(e) => {
+            rangeFrom.current = null;
+            rangeHead.current = null;
+            setRange(null);
             if (e.shiftKey && anchor !== null) {
               const s = new Set<number>();
               for (let i = Math.min(anchor, r); i <= Math.max(anchor, r); i++) s.add(i);
@@ -239,24 +350,59 @@ export function GridView(p: GridProps) {
             }
           }}
         >
+          {p.canExpand && (
+            <button type="button" className="bs-exp" aria-label={`${p.expanded?.has(r) ? t('Contraer la subhoja de datos del registro') : t('Expandir la subhoja de datos del registro')} ${r + 1}`} aria-expanded={!!p.expanded?.has(r)} onClick={(e) => (e.stopPropagation(), p.onToggleSub?.(r))}>
+              {p.expanded?.has(r) ? '－' : '＋'}
+            </button>
+          )}
           {p.rowLabel ? p.rowLabel(r) : r + 1}
         </div>
         {columns.map((col, c) => {
           const active = cell?.r === r && cell.c === c;
           const editing = edit?.r === r && edit.c === c;
           const v = row?.[c];
+          const look = p.cellLook?.(r, c);
+          const inBlock = inRange(range, r, c);
           return (
             <div
               key={c}
               role="gridcell"
               aria-colindex={c + 1}
-              aria-selected={active}
+              aria-selected={active || inBlock}
               data-col={col.name}
-              className={`bs-cell${active ? ' is-active' : ''}${isNum(col.type) ? ' is-num' : ''}${v === null || v === undefined ? ' is-null' : ''}${c < frozen ? ' is-frozen' : ''}`}
-              style={{ width: widths[c], left: lefts[c], ...fz(c), ...(active ? { zIndex: c < frozen ? 5 : 1 } : {}) }}
-              onMouseDown={() => {
+              className={`bs-cell${active ? ' is-active' : ''}${inBlock ? ' is-inrange' : ''}${isNum(col.type) ? ' is-num' : ''}${v === null || v === undefined ? ' is-null' : ''}${c < frozen ? ' is-frozen' : ''}${look ? ' has-look' : ''}`}
+              style={{
+                width: widths[c],
+                left: lefts[c],
+                ...fz(c),
+                ...(active ? { zIndex: c < frozen ? 5 : 1 } : {}),
+                ...(look ? { background: look.bg, color: look.color, fontWeight: look.bold ? 700 : undefined, fontStyle: look.italic ? 'italic' : undefined, textDecoration: look.underline ? 'underline' : undefined } : {}),
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                if (e.shiftKey && cell && !edit) {
+                  // Shift+click: a block from the active cell to this one
+                  const from = rangeFrom.current ?? { r: cell.r, c: cell.c };
+                  rangeFrom.current = from;
+                  rangeHead.current = { r, c };
+                  setRange({ r1: from.r, c1: from.c, r2: r, c2: c });
+                  if (selected.size) p.onSelect(new Set());
+                  e.preventDefault();
+                  return;
+                }
+                rangeFrom.current = { r, c };
+                rangeHead.current = { r, c };
+                dragging.current = true;
+                setRange(null);
                 setCell({ r, c });
                 if (edit && !(edit.r === r && edit.c === c)) commit();
+              }}
+              onMouseEnter={(e) => {
+                const from = rangeFrom.current;
+                if (!dragging.current || !from || edit || (e.buttons & 1) === 0) return;
+                rangeHead.current = { r, c };
+                setRange({ r1: from.r, c1: from.c, r2: r, c2: c });
+                if (selected.size) p.onSelect(new Set());
               }}
               onDoubleClick={() => begin(r, c)}
             >
@@ -344,6 +490,13 @@ export function GridView(p: GridProps) {
         })}
       </div>,
     );
+    if (p.expanded?.has(r) && p.renderSub) {
+      rows.push(
+        <div key={`sub${r}`} className="bs-sub" role="region" aria-label={`${t('Subhoja de datos del registro')} ${r + 1}`} style={{ top: offY(r) + RH * 2, height: subH(r), left: RH_W, width: Math.max(320, (scroller.current?.clientWidth ?? 700) - RH_W - 24), transform: `translateX(${left}px)` }}>
+          {p.renderSub(r)}
+        </div>,
+      );
+    }
   }
 
   return (
@@ -365,7 +518,7 @@ export function GridView(p: GridProps) {
         }}
         onKeyDown={onKeyDown}
       >
-        <div className="bs-inner" style={{ height: (rowCount + 1) * RH + (readOnly ? 0 : RH), width: total }}>
+        <div className="bs-inner" style={{ height: (rowCount + 1) * RH + extraTotal + (readOnly ? 0 : RH), width: total }}>
           <div role="row" className="bs-head" style={{ width: total, height: RH }}>
             <div className="bs-rh" role="columnheader" style={{ transform: `translateX(${left}px)` }} />
             {columns.map((c, i) => (

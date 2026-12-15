@@ -1,5 +1,5 @@
 import { registerIcon, type RibbonTab } from '@suitenova/core-ui';
-import { AArrowDown, AArrowUp, ArrowDownAZ, ArrowRightToLine, ArrowUpZA, Code2, Columns3, EyeOff, FileDown, FileSpreadsheet, FileText, Filter, FilterX, Grid3X3, Link2, MoveHorizontal, Pencil, Pin, PinOff, Play, Plus, RefreshCw, Replace, Rows2, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
+import { AArrowDown, AArrowUp, ArrowDownAZ, BoxSelect, ChevronsDownUp, ChevronsUpDown, ListTree, Paintbrush, ArrowRightToLine, ArrowUpZA, Code2, Columns3, EyeOff, FileDown, FileSpreadsheet, FileText, Filter, FilterX, Grid3X3, Link2, MoveHorizontal, Pencil, Pin, PinOff, Play, Plus, RefreshCw, Replace, Rows2, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
 import { helpTab, viewTab } from '../common';
 
 registerIcon('edit', Pencil);
@@ -10,7 +10,7 @@ registerIcon('document', FileText);
 registerIcon('trash', Trash2);
 registerIcon('link', Link2);
 registerIcon('code', Code2);
-for (const [n, c] of Object.entries({ sortAsc: ArrowDownAZ, sortDesc: ArrowUpZA, filter: Filter, filterOff: FilterX, find: Search, replace: Replace, sigma: Sigma, refresh: RefreshCw, columns: Columns3, hideCol: EyeOff, freeze: Pin, unfreeze: PinOff, width: MoveHorizontal, rowH: Rows3, rowAdd: Plus, gridlines: Grid3X3, zebra: Rows2, fontUp: AArrowUp, fontDown: AArrowDown, goto: ArrowRightToLine })) registerIcon(n, c);
+for (const [n, c] of Object.entries({ sortAsc: ArrowDownAZ, sortDesc: ArrowUpZA, filter: Filter, filterOff: FilterX, find: Search, replace: Replace, sigma: Sigma, refresh: RefreshCw, columns: Columns3, hideCol: EyeOff, freeze: Pin, unfreeze: PinOff, width: MoveHorizontal, rowH: Rows3, rowAdd: Plus, gridlines: Grid3X3, zebra: Rows2, fontUp: AArrowUp, fontDown: AArrowDown, goto: ArrowRightToLine, condfmt: Paintbrush, subsheet: ListTree, expandAll: ChevronsUpDown, collapseAll: ChevronsDownUp, selectAll: BoxSelect })) registerIcon(n, c);
 
 type Leaf = { kind: 'button'; command: string; size: 'small'; iconOnly: true; keytip: string };
 const ib = (command: string, keytip: string): Leaf => ({ kind: 'button', command, size: 'small', iconOnly: true, keytip });
@@ -65,7 +65,7 @@ export function baseTabs(): RibbonTab[] {
         id: 'records',
         label: 'Registros',
         icon: 'rowAdd',
-        items: [ib('base.sheet.new', 'NR'), ib('base.sheet.delete', 'ER'), ib('base.sheet.totals', 'TO'), ib('base.sheet.refresh', 'AC')],
+        items: [ib('base.sheet.new', 'NR'), ib('base.sheet.delete', 'ER'), ib('base.sheet.totals', 'TO'), ib('base.sheet.refresh', 'AC'), dd('select', 'Seleccionar', 'selectAll', 'SL', ['base.sheet.selectAll', 'base.sheet.selectColumn']), dd('subsheet', 'Subhoja de datos', 'subsheet', 'SU', ['base.sheet.sub', 'base.sheet.expandAll', 'base.sheet.collapseAll'])],
       },
       {
         id: 'find',
@@ -83,8 +83,9 @@ export function baseTabs(): RibbonTab[] {
         id: 'textfmt',
         label: 'Formato de texto',
         icon: 'fontUp',
-        items: [ib('base.sheet.fontUp', 'FA'), ib('base.sheet.fontDown', 'FD'), ib('base.sheet.zebra', 'FZ'), ib('base.sheet.gridlines', 'GR')],
+        items: [ib('base.sheet.fontUp', 'FA'), ib('base.sheet.fontDown', 'FD'), ib('base.sheet.zebra', 'FZ'), ib('base.sheet.gridlines', 'GR'), ib('base.sheet.cond', 'FM')],
       },
+
       {
         id: 'objects',
         label: 'Objetos',

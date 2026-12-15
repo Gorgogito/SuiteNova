@@ -589,6 +589,44 @@ Lo que no llega, y el informe lo dice:
 - Un valor predeterminado que es una expresión (`=Fecha()+30`) no se trae; `Date()`, `Now()`, números, textos y Sí/No sí.
 - Rendimiento: una tabla de 65 536 registros se abre en menos de un segundo. Archivos de cientos de MB no se probaron.
 
+### Hoja de datos: bloques de celdas, formato condicional, subhojas y relaciones de varios campos (ronda 2, fase 4)
+- **Bloques de celdas:** se eligen arrastrando con el ratón, con Mayús+clic, con Mayús+flechas (y Mayús+RePág/AvPág), con **Ctrl+A**
+  (todo), con **Ctrl+Espacio** (la columna) o con «Seleccionar columna» del menú de la columna y de la cinta. Se copian como texto
+  separado por tabuladores, **Suprimir** vacía el bloque (las claves y los campos calculados no se tocan), **Ctrl+'** copia el valor de
+  la celda de arriba y **Pegar con un solo valor sobre un bloque lo pone en todas sus celdas** (como Excel; **no se comprobó cómo lo
+  hace Access**). Pegar varias celdas empieza en la esquina superior izquierda del bloque. Un bloque admite hasta 200 000 celdas
+  para copiar. Al arrastrar no se desplaza la hoja sola: para un bloque más largo que la pantalla se usa Mayús+clic o el teclado.
+  Un bloque se pierde al ordenar, filtrar o buscar.
+- **Formato condicional de la hoja de datos:** hasta 50 reglas por tabla, guardadas en el archivo con la tabla. Una regla compara el
+  valor de un campo (igual, distinto, mayor, menor, mayor o igual, menor o igual, entre, no entre, comienza con, no comienza con,
+  termina con, no termina con, contiene, no contiene, vacío, no vacío) o es una **expresión** sobre los campos del registro
+  (`[Saldo] < 0 And [Estado] = "Abierto"`, la misma que usan los formularios). Da fondo, color de texto, negrita, cursiva y
+  subrayado a la celda o a **todo el registro**, y **vale la primera regla que se cumple**, en el orden de la lista (se puede
+  subir, bajar, desactivar). Una expresión que no se puede evaluar cuenta como falsa. Comparado con Access 16 por automatización:
+  **acepta los 14 operadores** de «El valor del campo es» (entre, no entre, igual, distinto, mayor, menor, mayor o igual, menor o
+  igual, comienza con, no comienza con, termina con, no termina con, contiene, no contiene) y deja **49** reglas de expresión en
+  un control (50 según su ayuda). «Vacío» y «no vacío» son añadidos de Nova (en Access se escriben como expresión). Access aplica el
+  formato condicional a formularios e informes, no a la hoja de una tabla: aquí se aplica a la hoja de la tabla. **Que gane la primera
+  regla es lo que dice la ayuda de Access; no se midió** (habría que dibujar un formulario). No hay barras de datos, escalas de color ni
+  iconos (Access 2010 tiene barras de datos).
+- **Subhoja de datos:** una tabla que es la principal de una relación muestra un **+** en el encabezado de cada registro; abre los
+  registros relacionados debajo (hasta 6 a la vista, con desplazamiento), que se **editan, agregan** (ya con el vínculo puesto) y
+  eliminan en el sitio. Se une por **todos los campos de la relación** (también de varios). «Subhoja de datos…» elige una tabla,
+  *Automática* (la primera relación de la tabla) o *Ninguna*; «Expandir todo» abre los primeros 200 registros y «Contraer todo» los
+  cierra. En Access la propiedad por omisión es `[Auto]` y no existe hasta que se cambia (**comprobado**). **Límites:** una subhoja
+  **dentro de otra** no existe (en Access sí); las subhojas abiertas **se cierran** al ordenar, filtrar, buscar o cambiar el número de
+  registros; un registro sin valor en el campo de unión no tiene registros relacionados.
+- **Relaciones de varios campos:** se crean y se editan (acciones al eliminar y al cambiar la clave) desde la ventana de relaciones
+  con «Agregar otro par de campos»; se dibuja una línea por pareja de campos. Los campos de la tabla principal deben ser su clave
+  principal o tener un **índice único** sobre esos campos. Comparado con Access 16 (DAO): se rechaza un registro cuyo valor no existe
+  en la principal, también si solo falla una de las parejas, el borrado en cascada funciona igual, y **crear la relación sobre
+  registros que ya la incumplen se rechaza** en los dos (Nova dice cuántos son). **Diferencias reales:** Access pide que el índice único
+  esté **en el mismo orden** que la relación (con el orden cambiado dio error) y Nova acepta cualquier orden; y Access **rechaza** un
+  registro con la clave **a medias** (`2025, vacío`), mientras que SQLite, y por tanto Nova, lo **acepta** (solo comprueba cuando todos los
+  campos de la clave tienen valor).
+- **Sin hacer en esta fase:** el tipo de combinación de una relación (solo las filas que coinciden o todas) no se guarda en la
+  relación (se elige en cada consulta); las relaciones no se exportan a un `.accdb`.
+
 ### Formularios, informes, macros y módulos de Access (ronda 2, fase 3)
 Solo en **Windows con Access instalado** y solo cuando la persona pulsa «Traer formularios, informes, macros y módulos» en el
 informe de apertura (aparece únicamente si Access está instalado y el archivo se abrió desde el disco en la aplicación de
@@ -672,7 +710,7 @@ Lo que no llega, y el informe de la conversión lo dice con el nombre del objeto
 - **Totales:** fila de totales con suma, promedio, cuenta, valores distintos, mínimo y máximo por columna (suma y promedio solo en números); respeta búsqueda y filtros.
 - **Columnas y formato:** ocultar y mostrar, inmovilizar las primeras, ancho (arrastrando el borde del encabezado o con un cuadro), altura de fila, tamaño del texto, filas alternas y líneas de cuadrícula. **Se guardan con la tabla en el archivo** (objeto `sheet`), junto con el orden y los filtros.
 - **Portapapeles:** copiar y cortar registros o la celda activa (texto con tabuladores, que Excel entiende) y **pegar** celdas desde Excel o desde otra hoja: se rellena a partir de la celda activa y las filas que sobran se agregan como registros nuevos (se pregunta); todo en un solo paso de deshacer. Los valores que una columna no admite se avisan y se omiten.
-- **No hay:** selección de rangos de celdas con el ratón (se copian filas enteras o una celda), subhojas de datos, ni formato condicional de celdas. El menú de valores muestra los primeros 300.
+- **Bloques de celdas, formato condicional y subhojas de datos** (ronda 2, fase 4; ver su sección más abajo). El menú de valores muestra los primeros 300.
 
 ### Diseño de tabla: propiedades del campo (0.0.13)
 - Debajo de la rejilla del diseño hay un panel **Propiedades del campo** (General, Búsqueda y Propiedades de la tabla). Lo que SQLite no puede guardar se guarda **con la tabla en el archivo** (objeto `tableprops`) y viaja con ella al renombrarla; **el deshacer lo revierte** junto con los datos.
@@ -691,7 +729,7 @@ Lo que no llega, y el informe de la conversión lo dice con el nombre del objeto
 - **Sin hacer:** tablas vinculadas, exportar a PDF directamente (se imprime el informe o la documentación), exportar a Access, ODBC, correo electrónico, especificaciones de importación guardadas ni tareas guardadas.
 
 ### Relaciones y rediseño de tablas
-- **Ventana de relaciones**: diagrama de las tablas (se pueden mover) con una línea por relación, y para cada una "al eliminar" y "al cambiar la clave" (*no hacer nada, impedir, en cascada, poner nulo, valor predeterminado*), que SQLite aplica de verdad. Crear o cambiar una relación reconstruye la tabla secundaria; se rechaza si hay registros sin correspondencia o si el campo principal no es clave o único. Las relaciones de varios campos se conservan y se pueden eliminar, pero no se crean ni editan.
+- **Ventana de relaciones**: diagrama de las tablas (se pueden mover) con una línea por relación, y para cada una "al eliminar" y "al cambiar la clave" (*no hacer nada, impedir, en cascada, poner nulo, valor predeterminado*), que SQLite aplica de verdad. Crear o cambiar una relación reconstruye la tabla secundaria; se rechaza si hay registros sin correspondencia o si el campo principal no es clave o único. Las relaciones de varios campos se crean y se editan (ronda 2, fase 4: ver su sección).
 - **Rediseñar una tabla** (cambiar tipos, nombres, agregar o quitar campos) conserva los datos, el contador del autonumérico, **los índices (también de expresión y parciales), las vistas y los disparadores**. Cambiar el nombre de un campo actualiza lo que lo usa. Lo que depende de un campo que se elimina **se avisa y se quita** (no se deja una vista que devolvería texto en lugar de datos). Si la tabla tiene `CHECK`, campos calculados, `COLLATE`, `WITHOUT ROWID` o `STRICT`, se avisa antes y solo se rehace si se acepta, porque esas cosas **se pierden**. La comprobación de "usa un campo eliminado" es textual: una vista que solo nombra ese campo de otra tabla también se quitaría (se avisa).
 - Todo ocurre en una transacción: si algo falla, no cambia nada.
 

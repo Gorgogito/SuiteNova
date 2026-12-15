@@ -1,4 +1,4 @@
-import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
+import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type CellRange, type SheetRule, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
 import { BaseRuntime, type ModuleDef } from './runtime';
 
 type MacroDef = basic.MacroDef;
@@ -63,8 +63,12 @@ export interface SheetState {
   zebra: boolean;
   gridlines: boolean;
   rowHeight: number;
+  /** conditional formats: the first rule that holds decides the look of a cell */
+  cond: SheetRule[];
+  /** the subdatasheet: 'auto' (the first related table), 'none', or the name of the table */
+  sub: string;
 }
-export const DEFAULT_SHEET: SheetState = { sorts: [], filters: [], filterOn: true, hidden: [], frozen: 0, widths: {}, totals: {}, showTotals: false, fontSize: 13, zebra: false, gridlines: true, rowHeight: 26 };
+export const DEFAULT_SHEET: SheetState = { sorts: [], filters: [], filterOn: true, hidden: [], frozen: 0, widths: {}, totals: {}, showTotals: false, fontSize: 13, zebra: false, gridlines: true, rowHeight: 26, cond: [], sub: 'auto' };
 
 /** What the open datasheet offers to the ribbon (it lives in the component, which publishes it here). */
 export interface SheetApi {
@@ -83,10 +87,18 @@ export interface SheetApi {
   /** value of the active cell as text */
   activeValue(): string | null;
   refresh(): void;
+  /** the block of cells selected (null: only the active cell) */
+  range: CellRange | null;
+  /** the table has a related table that can show under each record */
+  canExpand: boolean;
+  expandAll(): void;
+  collapseAll(): void;
+  selectColumn(col: string): void;
+  selectAll(): void;
 }
 
 export interface SheetDialog {
-  kind: 'find' | 'replace' | 'filter' | 'columns' | 'width' | 'rowHeight';
+  kind: 'find' | 'replace' | 'filter' | 'columns' | 'width' | 'rowHeight' | 'cond' | 'sub';
   col?: string;
 }
 

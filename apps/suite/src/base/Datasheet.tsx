@@ -1,9 +1,11 @@
 import { t } from '@suitenova/core-ui';
-import { aggregatesFor, applyMask, formatField, type AggFn, type ColumnFilter, type QueryResult } from '@suitenova/base-core';
+import { MAX_RANGE_CELLS, aggregatesFor, applyMask, cellLook as lookOf, formatField, normRange, pickSub, rangeToText, subLinks, type AggFn, type CellRange, type ColumnFilter, type QueryResult } from '@suitenova/base-core';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { BaseCtl, SheetApi } from './ctl';
 import { ColumnMenu, FilterDialog, FindReplaceDialog, NumberDialog, ColumnsDialog } from './dlg-sheet';
 import { AttachmentsDialog } from './dlg-attach';
+import { ConditionalDialog, SubDialog } from './dlg-sheet2';
+import { SubSheet, subBlank, subFilters, subPanelHeight } from './SubSheet';
 import { GridView, type GridColumn } from './GridView';
 
 const BLOCK = 250;
@@ -31,6 +33,12 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
   const [active, setActive] = useState<{ row: number | null; col: string | null }>({ row: null, col: null });
   const [attach, setAttach] = useState<{ rid: number; col: string } | null>(null);
   const [rev, setRev] = useState(0);
+  const [range, setRange] = useState<CellRange | null>(null);
+  const [pickRange, setPickRange] = useState<{ range: CellRange; tick: number } | null>(null);
+  /** the records whose subdatasheet is open (by position: they close when the order or the records change) */
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const rowObjs = useRef(new Map<number, Record<string, unknown>>());
+  const subCounts = useRef(new Map<number, number>());
   const [menu, setMenu] = useState<{ col: string; rect: DOMRect } | null>(null);
   const cache = useRef(new Map<number, QueryResult>());
   const filters: ColumnFilter[] = sheet.filterOn ? sheet.filters : [];
@@ -38,6 +46,8 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
   const lastKey = useRef('');
   if (lastKey.current !== key) {
     cache.current.clear();
+    rowObjs.current.clear();
+    subCounts.current.clear();
     lastKey.current = key;
   }
 
@@ -112,10 +122,63 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
     const r = rawRow(i);
     return r ? Number(r[0]) : null;
   };
+  /** The record as field → value (conditional formats and the subdatasheet read fields that are not on screen too). */
+  const rowObj = (i: number): Record<string, unknown> | null => {
+    let o = rowObjs.current.get(i);
+    if (!o) {
+      const r = rawRow(i);
+      if (!r) return null;
+      o = {};
+      cols.forEach((c, ci) => (o![c.name] = r[ci + 1]));
+      rowObjs.current.set(i, o);
+    }
+    return o;
+  };
+  const types = useMemo(() => Object.fromEntries(cols.map((c) => [c.name, c.type])), [cols]);
+  const rules = sheet.cond;
+  const look = rules.length
+    ? (r: number, c: number) => {
+        const name = visible[c]?.c.name;
+        const o = name ? rowObj(r) : null;
+        return name && o ? lookOf(rules, name, o, types) : null;
+      }
+    : undefined;
+  const links = useMemo(() => {
+    try {
+      return subLinks(db.relations(), table);
+    } catch {
+      return [];
+    }
+  }, [db, table, ctl.getVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const link = pickSub(links, sheet.sub);
+  /** The values of the record that join it to the related table. */
+  const keysOf = (i: number): unknown[] => {
+    const o = rowObj(i);
+    return link && o ? link.parentCols.map((c) => o[c]) : [];
+  };
+  const subCount = (i: number): number => {
+    if (!link) return 0;
+    let n = subCounts.current.get(i);
+    if (n === undefined) {
+      const keys = keysOf(i);
+      try {
+        n = subBlank(keys) ? 0 : db.count(link.child, undefined, undefined, subFilters(link, keys));
+      } catch {
+        n = 0;
+      }
+      subCounts.current.set(i, n);
+    }
+    return n;
+  };
 
   useEffect(() => {
     setSelected(new Set());
+    setRange(null);
   }, [table, search, sheet.sorts, sheet.filters, sheet.filterOn]);
+  // the open subdatasheets are tied to positions: a new order, filter, search or number of records closes them
+  useEffect(() => {
+    setExpanded(new Set());
+  }, [table, search, sheet.sorts, sheet.filters, sheet.filterOn, sheet.sub, count]);
 
   const fail = (e: unknown) => window.alert((e as Error).message);
   const bump = () => {
@@ -151,6 +214,14 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
 
   /** The text of the selected records, or of the active cell (tab-separated). */
   const copyText = (): string | null => {
+    if (range) {
+      const n = normRange(range);
+      if ((n.r2 - n.r1 + 1) * (n.c2 - n.c1 + 1) > MAX_RANGE_CELLS) {
+        window.alert(t('El bloque tiene demasiadas celdas para copiarlo de una vez (el máximo es {n}).', { n: MAX_RANGE_CELLS }));
+        return null;
+      }
+      return rangeToText(range, (r, c) => getRow(r)?.[c]);
+    }
     if (selected.size) {
       return [...selected]
         .sort((a, b) => a - b)
@@ -163,7 +234,38 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
     }
     return null;
   };
+  /** The cells of a block are emptied (keys and calculated fields are left as they are). */
+  const clearBlock = (rg: CellRange) => {
+    const n = normRange(rg);
+    const edits: { rid: number; col: string; value: unknown }[] = [];
+    for (let r = n.r1; r <= n.r2; r++) {
+      const rid = ridOf(r);
+      if (rid === null) continue;
+      for (let c = n.c1; c <= n.c2; c++) {
+        const col = visible[c]?.c;
+        if (col && !col.primaryKey && !col.generated) edits.push({ rid, col: col.name, value: '' });
+      }
+    }
+    if (!edits.length) return;
+    const res = db.applyEdits(table, edits, [], t('Borrar celdas'));
+    if (res.errors.length) window.alert(res.errors[0]);
+    bump();
+  };
+  /** Ctrl+' : the cell takes the value of the one above. */
+  const ditto = (r: number, c: number) => {
+    const col = visible[c]?.c;
+    const rid = ridOf(r);
+    if (r < 1 || !col || rid === null || col.generated) return;
+    const above = getRow(r - 1)?.[c];
+    try {
+      db.updateCell(table, rid, col.name, above === null || above === undefined ? '' : above);
+      bump();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const clearCells = () => {
+    if (range) return clearBlock(range);
     const edits: { rid: number; col: string; value: unknown }[] = [];
     const rows = selected.size ? [...selected] : active.row !== null ? [active.row] : [];
     for (const r of rows) {
@@ -178,8 +280,26 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
   const pasteText = (text: string) => {
     const grid = parseTsv(text);
     if (!grid.length || (grid.length === 1 && grid[0]!.length === 1 && grid[0]![0] === '' )) return;
-    const r0 = active.row ?? 0;
-    const c0 = Math.max(0, visible.findIndex(({ c }) => c.name === active.col));
+    if (range && grid.length === 1 && grid[0]!.length === 1) {
+      // one value into a block: every cell of the block takes it
+      const n = normRange(range);
+      const edits: { rid: number; col: string; value: unknown }[] = [];
+      for (let r = n.r1; r <= n.r2; r++) {
+        const rid = ridOf(r);
+        if (rid === null) continue;
+        for (let c = n.c1; c <= n.c2; c++) {
+          const col = visible[c]?.c;
+          if (col && !col.generated && !(col.primaryKey && col.autoIncrement)) edits.push({ rid, col: col.name, value: grid[0]![0] });
+        }
+      }
+      const res = db.applyEdits(table, edits, [], t('Pegar en {table}', { table }));
+      if (res.errors.length) window.alert(t('Algunos valores no se pudieron pegar ({n}): {first}', { n: res.errors.length, first: res.errors[0]! }));
+      bump();
+      return;
+    }
+    const top = range ? normRange(range) : null;
+    const r0 = top ? top.r1 : (active.row ?? 0);
+    const c0 = top ? top.c1 : Math.max(0, visible.findIndex(({ c }) => c.name === active.col));
     const edits: { rid: number; col: string; value: unknown }[] = [];
     const inserts: Record<string, unknown>[] = [];
     grid.forEach((cells, i) => {
@@ -236,6 +356,15 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
       return v === null || v === undefined ? '' : String(v);
     },
     refresh: bump,
+    range,
+    canExpand: !!link,
+    expandAll: () => setExpanded(new Set(Array.from({ length: Math.min(count, 200) }, (_x, i) => i))),
+    collapseAll: () => setExpanded(new Set()),
+    selectColumn: (col) => {
+      const c = visible.findIndex(({ c: x }) => x.name === col);
+      if (c >= 0 && count > 0) setPickRange({ range: { r1: 0, c1: c, r2: count - 1, c2: c }, tick: Date.now() });
+    },
+    selectAll: () => count > 0 && visible.length > 0 && setPickRange({ range: { r1: 0, c1: 0, r2: count - 1, c2: visible.length - 1 }, tick: Date.now() }),
   };
   ctl.sheetApi = api;
   useEffect(() => {
@@ -250,7 +379,7 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
   useEffect(() => {
     ctl.touch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.id, active.row, active.col, selected.size, count]);
+  }, [tab.id, active.row, active.col, selected.size, count, range?.r1, range?.r2, range?.c1, range?.c2, link?.child, expanded.size]);
 
   if (!exists) return <div className="bs-empty">{t('La tabla ya no existe.')}</div>;
 
@@ -335,6 +464,11 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
             {t('Quitar filtro')}
           </button>
         )}
+        {range && (
+          <span className="bs-count" aria-live="polite" data-testid="range-info">
+            {t('{rows} × {cols} celdas seleccionadas', { rows: Math.abs(range.r2 - range.r1) + 1, cols: Math.abs(range.c2 - range.c1) + 1 })}
+          </span>
+        )}
         <span className="bs-count" aria-live="polite">
           {count !== db.rowCount(table) ? t('{n} de {total} registros', { n: count, total: db.rowCount(table) }) : t('{n} registros', { n: count })}
         </span>
@@ -368,6 +502,22 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
           const rid = ridOf(r);
           if (rid !== null) setAttach({ rid, col: col.name });
         }}
+        cellLook={look}
+        onRange={setRange}
+        selectRange={pickRange}
+        onClearRange={clearBlock}
+        onDitto={ditto}
+        canExpand={!!link}
+        expanded={expanded}
+        subHeight={(r) => subPanelHeight(subCount(r))}
+        onToggleSub={(r) =>
+          setExpanded((s) => {
+            const n = new Set(s);
+            n.has(r) ? n.delete(r) : n.add(r);
+            return n;
+          })
+        }
+        renderSub={(r) => (link ? <SubSheet ctl={ctl} link={link} keys={keysOf(r)} /> : null)}
         footer={sheet.showTotals ? (c) => totalCell(c) : undefined}
         onCommit={(r, col, text) => {
           const rid = ridOf(r);
@@ -397,6 +547,8 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
         <FindReplaceDialog ctl={ctl} table={table} sheetOpts={opts} cols={cols.map((c) => c.name)} activeCol={active.col} activeRow={active.row} rowCount={count} replace={ctl.sheetDialog.kind === 'replace'} onGo={goTo} onChanged={bump} />
       )}
       {attach && <AttachmentsDialog ctl={ctl} table={table} rid={attach.rid} column={attach.col} onClose={() => setAttach(null)} onChanged={bump} />}
+      {ctl.sheetDialog?.kind === 'cond' && <ConditionalDialog ctl={ctl} tab={tab} sheet={sheet} fields={cols.map((c) => c.name)} activeCol={active.col} />}
+      {ctl.sheetDialog?.kind === 'sub' && <SubDialog ctl={ctl} tab={tab} sheet={sheet} links={links} />}
       {ctl.sheetDialog?.kind === 'columns' && <ColumnsDialog ctl={ctl} tab={tab} sheet={sheet} cols={cols.map((c) => c.name)} />}
       {ctl.sheetDialog?.kind === 'width' && ctl.sheetDialog.col && <NumberDialog ctl={ctl} title={t('Ancho de columna')} label={`${t('Ancho (píxeles)')}: ${ctl.sheetDialog.col}`} value={sheet.widths[ctl.sheetDialog.col] ?? 150} min={40} max={800} onOk={(v) => patch({ widths: { ...sheet.widths, [ctl.sheetDialog!.col!]: v } })} />}
       {ctl.sheetDialog?.kind === 'rowHeight' && <NumberDialog ctl={ctl} title={t('Altura de fila')} label={t('Altura (píxeles)')} value={sheet.rowHeight} min={16} max={120} onOk={(v) => patch({ rowHeight: v })} />}

@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1, 2 y 3 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1, 2, 3 y 4 hechas.
 
 ## 1. Cómo se comparó
 
@@ -135,3 +135,29 @@ adjuntos, que ya existen): se corrigen en la fase 1.
   simula en el navegador). Revisadas las capturas del formulario, el formulario rico, el informe y la macro.
 - **Sin comparar píxel a píxel con Access** (se compara con el texto que escribe Access). Sin probar: archivos de Access
   97, bases enormes, formularios con imágenes incrustadas (no se importan).
+
+### Fase 4 — Hoja de datos y tablas (2026-12-15)
+
+- **Qué se midió con Access 16** (DAO y `Access.Application`, `scratchpad/f4/cmpA.ps1` y `cmp.ps1`): una relación de dos campos
+  rechaza el registro cuyo par no existe (incluso si uno de los dos valores sí existe) y lo hace con cascada al borrar; **se niega a
+  crearse sobre registros que ya la incumplen**; exige un índice único sobre los campos de la principal **en el mismo orden**; y
+  **rechaza** una clave a medias (`2025, vacío`) que SQLite acepta. `FormatConditions.Add` acepta los 14 operadores de «El
+  valor del campo es» y hasta 49 reglas de expresión por control. La propiedad `SubdatasheetName` no existe hasta que se cambia
+  (por omisión `[Auto]`).
+- **Motor** (`base-core/src/sheet-extras.ts`): reglas de formato condicional (`SheetRule`, `valueHolds`, `ruleHolds`,
+  `cellLook`, `checkRule`, `describeRule`), bloques de celdas (`CellRange`, `rangeToText`) y subhojas (`subLinks`, `pickSub`).
+  `db.setRelation` acepta **varios campos** (restricción de tabla), comprueba que los campos de la principal sean su clave o un
+  índice único (`db.isKeyOf`) y cuenta los registros huérfanos antes de reconstruir la tabla (`db.orphanCount`).
+- **Interfaz:** `GridView` dibuja bloques (ratón, Mayús, teclado, Ctrl+A, Ctrl+Espacio), estilos por celda y filas con subhoja
+  (alturas variables con la virtualización); `Datasheet.tsx` conecta copiar, pegar, vaciar y Ctrl+' con el bloque; `SubSheet.tsx`
+  es la subhoja editable; `dlg-sheet2.tsx` tiene los cuadros de formato condicional y de subhoja; la ventana de relaciones
+  admite parejas de campos y dibuja una línea por pareja. Los botones nuevos caben en los grupos Registros y Formato de texto de la
+  cinta (un grupo nuevo hacía que el grupo Objetos se plegara a 1280 px: lo detectó `e2e-base`).
+- **Pruebas:** `sheet-extras.test.ts` (18) y `scripts/e2e-base-sheet.mjs` (16: bloque con el ratón, Mayús+clic y flechas,
+  Ctrl+Espacio y Ctrl+A, menú de la columna, copiar al portapapeles, pegar un valor sobre un bloque, Suprimir sin tocar la clave,
+  Ctrl+', formato condicional con el orden de las reglas y una regla ilegible, subhoja con edición y registro nuevo, expandir y
+  contraer todo, elegir ninguna subhoja, relación de dos campos creada, dibujada y aplicada, y un par que no es clave).
+  Capturas revisadas: bloque, cuadro de formato condicional, hoja con el formato, subhoja abierta, subhojas de todos los
+  registros y ventana de relaciones.
+- **Sin hacer:** subhojas anidadas, barras de datos y escalas de color, tipo de combinación guardado en la relación, y comparar
+  el aspecto con una captura de Access (solo se comparó el comportamiento).

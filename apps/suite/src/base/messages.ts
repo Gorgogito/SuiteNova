@@ -10,6 +10,7 @@ import './messages-tools';
 import './messages-access';
 import './messages-design';
 import './messages-sheet';
+import './messages-sheet2';
 import './messages-table';
 import './messages-exchange';
 import './messages-forms';
