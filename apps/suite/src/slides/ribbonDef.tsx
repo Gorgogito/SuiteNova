@@ -9,6 +9,7 @@ import { chartFormatRibbon } from '../chart/commands';
 import { LAYOUT_CATALOG, COLORS_CATALOG, STYLE_CATALOG } from '@suitenova/smartart-core';
 import { isLiveSmartArt } from '@suitenova/slides-core';
 import { ArtisticMenu } from './ribbonParts3';
+import { InkPens } from './InkPens';
 import { BgStylesGallery } from './ribbonParts3';
 import { ThemeColorsMenu, ThemeEffectsMenu, ThemeFontsMenu, ThemesMenu } from '../themes';
 import { slidesThemeHost } from './theme-host';
@@ -185,8 +186,19 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
       { id: 'illustr', label: 'Ilustraciones', icon: 'shape-rect', items: [{ kind: 'custom', id: 'shapes2', label: 'Formas', keytip: 'FO', render: () => <ShapesGallery ui={ui} /> }, L('slides.insert.smartart', 'SA'), L('slides.insert.chart', 'GR'), S('slides.draw.polygon', 'FF'), S('slides.draw.curve', 'FC'), S('slides.draw.scribble', 'FG')] },
       { id: 'links', label: 'Vínculos', icon: 'link', items: [L('slides.insert.hyperlink', 'K'), L('slides.action', 'AX'), dd('zoomMenu', 'Zoom', 'zoomIn', 'ZM', ['slides.insert.zoomSummary', 'slides.insert.zoomSlide'])] },
       { id: 'comments', label: 'Comentarios', icon: 'comment', items: [L('slides.insert.comment', 'CO')] },
-      { id: 'textI', label: 'Texto', icon: 'textbox', items: [L('slides.insert.textbox', 'CT'), L('slides.insert.headerFooter', 'EP'), L('slides.insert.wordart', 'WA'), S('slides.insert.equation', 'EQ'), S('slides.insert.symbol', 'SY'), S('slides.insert.dateShort', 'FE'), S('slides.insert.dateLong', 'FG2'), S('slides.insert.slideNumber', 'NU')] },
-      { id: 'media', label: 'Multimedia', icon: 'video', items: [L('slides.insert.video', 'VI'), L('slides.insert.audio', 'AU')] },
+      { id: 'textI', label: 'Texto', icon: 'textbox', items: [L('slides.insert.textbox', 'CT'), L('slides.insert.headerFooter', 'EP'), L('slides.insert.wordart', 'WA'), S('slides.insert.equation', 'EQ'), S('slides.insert.symbol', 'SY'), S('slides.insert.dateShort', 'FE'), S('slides.insert.dateLong', 'FG2'), S('slides.insert.slideNumber', 'NU'), S('slides.insert.object', 'OB'), btn('slides.object.save', { keytip: 'GO' })] },
+      { id: 'media', label: 'Multimedia', icon: 'video', items: [L('slides.insert.video', 'VI'), L('slides.insert.audio', 'AU'), btn('slides.insert.screenRecord', { keytip: 'GP' })] },
+    ],
+  };
+
+  const draw: RibbonTab = {
+    id: 'draw',
+    label: 'Dibujar',
+    keytip: 'JI',
+    groups: [
+      { id: 'inkTools', label: 'Herramientas', icon: 'pencil', items: [L('slides.ink.select', 'SL'), L('slides.ink.eraser', 'BO'), L('slides.ink.pen', 'LA'), L('slides.ink.hl', 'RE')] },
+      { id: 'inkPens', label: 'Plumas', icon: 'palette', items: [{ kind: 'custom', id: 'inkPens', label: 'Color y grosor', keytip: 'CG', render: () => <InkPens ui={ui} /> }] },
+      { id: 'inkConvert', label: 'Convertir', icon: 'shapesInk', items: [L('slides.ink.toShape', 'TF')] },
     ],
   };
 
@@ -597,7 +609,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
       { id: 'code', label: 'Código', icon: 'code', items: [L('slides.macroEditor', 'ED'), L('slides.macros', 'MA'), S('slides.macroEnable', 'HC'), S('slides.macroSecurity', 'SE')] },
     ],
   };
-  return [home, insert, design, transitions, animations, show, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, pageTab('notes'), pageTab('handout'), helpTab()];
+  return [home, insert, draw, design, transitions, animations, show, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, pageTab('notes'), pageTab('handout'), helpTab()];
 }
 
 export { Icon };

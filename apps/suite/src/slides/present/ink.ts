@@ -1,6 +1,4 @@
-import { newId, type ShapeEl } from '@suitenova/slides-core';
-
-/* What is drawn with the pen and the highlighter during a show: erasing strokes and keeping them as shapes of the slide. */
+/* What is drawn with the pen and the highlighter during a show: erasing strokes and keeping them as ink of the slide. */
 
 export interface Stroke {
   /** x, y, x, y… in slide units */
@@ -37,27 +35,4 @@ export function erase(strokes: Stroke[], x: number, y: number, radius = 8): Stro
     }
     return true;
   });
-}
-
-/** A stroke as a freeform line of the slide. */
-export function strokeShape(s: Stroke): ShapeEl {
-  const xs = s.pts.filter((_, i) => i % 2 === 0);
-  const ys = s.pts.filter((_, i) => i % 2 === 1);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  const w = Math.max(1, Math.max(...xs) - x);
-  const h = Math.max(1, Math.max(...ys) - y);
-  const round = (n: number) => Math.round(n * 100) / 100;
-  const cmds = xs.map((px, i) => [i ? 'L' : 'M', round(px - x), round(ys[i]! - y)] as ['M' | 'L', number, number]);
-  // a single click is a dot
-  if (cmds.length === 1) cmds.push(['L', cmds[0]![1], cmds[0]![2]]);
-  return {
-    kind: 'shape',
-    id: newId(),
-    name: s.hl ? 'Resaltado' : 'Tinta',
-    geom: { cust: [{ w: round(w), h: round(h), cmds }] },
-    xfrm: { x: round(x), y: round(y), w: round(w), h: round(h) },
-    fill: { t: 'none' },
-    ln: { w: s.w, cap: 'rnd', join: 'round', fill: { t: 'solid', c: { rgb: s.color.replace('#', '').toUpperCase(), ...(s.hl ? { mods: [{ t: 'alpha', v: 45000 }] } : {}) } } },
-  };
 }

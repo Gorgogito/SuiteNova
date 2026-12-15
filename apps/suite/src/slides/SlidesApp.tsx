@@ -39,6 +39,7 @@ import { PresenterWindow } from './present/Presenter';
 import './icons';
 import { useScreenClip } from '../clip';
 import './messages';
+import './messages-draw';
 import './slides.css';
 
 const FILTERS = [{ name: 'Presentación de PowerPoint', extensions: ['pptx', 'ppsx', 'potx'] }];

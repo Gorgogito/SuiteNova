@@ -129,7 +129,8 @@
 }
 .sl-stagearea.tool-shape .sl-surface,
 .sl-stagearea.tool-line .sl-surface,
-.sl-stagearea.tool-text .sl-surface {
+.sl-stagearea.tool-text .sl-surface,
+.sl-stagearea.tool-ink .sl-surface {
   cursor: crosshair;
 }
 .sl-slide {
@@ -733,3 +734,46 @@
 .sl-handoutcell { position: absolute; border: 1px dashed #777; display: grid; place-items: center; color: #888; font: 18px system-ui, sans-serif; pointer-events: none; box-sizing: border-box; }
 .sl-tile { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .sl-tile input { width: 70px; }
+
+.sl-ink {
+  pointer-events: none;
+}
+.sl-pens {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sl-pencolors {
+  display: grid;
+  grid-template-columns: repeat(5, 18px);
+  gap: 3px;
+}
+.sl-pencolors button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(128, 128, 128, 0.6);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.sl-pencolors button[aria-checked='true'] {
+  outline: 2px solid var(--colorBrandStroke1, #0f6cbd);
+  outline-offset: 1px;
+}
+.sl-pensize {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.sl-ole__box {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #888;
+  color: #555;
+  font-size: 14px;
+  text-align: center;
+  overflow: hidden;
+}

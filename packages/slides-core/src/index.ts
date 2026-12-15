@@ -15,6 +15,7 @@ export * from './find';
 export * from './themes';
 export * from './wordart';
 export * from './smartart';
+export * from './ink';
 export * from './master';
 export * from './pagemaster';
 export * from './freeform';

@@ -1,10 +1,12 @@
-import { withBodyDefaults, connectEnd, nearestSite, sitesOf, cropBy, panCrop, type CropHandle, type PicEl, addNodeAt, newId, clearCells, scaleTable, curveThrough, dragHandle, findElement, geometryOf, localToSlide, moveHandle, moveNode, nearestOnPaths, newFreeform, newLine, newShape, newTextBox, pathsToSvg, presetDefaults, simplify, slideToLocal, updateElement, visualBox, type Box, type Paths, type Pt, type ConnEl, type ShapeEl, type SlideElement, type TableEl, type Xfrm, handoutCells } from '@suitenova/slides-core';
+import { withBodyDefaults, connectEnd, nearestSite, sitesOf, cropBy, panCrop, type CropHandle, type PicEl, addNodeAt, newId, clearCells, scaleTable, curveThrough, dragHandle, findElement, geometryOf, localToSlide, moveHandle, moveNode, nearestOnPaths, newFreeform, newLine, newShape, newTextBox, pathsToSvg, presetDefaults, simplify, slideToLocal, updateElement, visualBox, type Box, type Paths, type Pt, type ConnEl, type ShapeEl, type SlideElement, type TableEl, type Xfrm, handoutCells, type InkStroke } from '@suitenova/slides-core';
 import { dragWarpAdjust, hasWarp, warpAdjustHandles } from '@suitenova/wordart-core';
 import { CommentMarks } from './comments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ShapeTextEditor } from './edit/TextEditor';
 import { stepCell, TableLayer } from './TableTools';
 import { pasteFormat } from './commands';
+import { addStroke, eraseAt, penStroke } from './ink';
+import { InkLine } from './render/InkLine';
 import type { SlidesCtl } from './ctl';
 import { SlideCanvas, shapeLayout, useSlideEnv } from './render/SlideCanvas';
 
@@ -38,6 +40,9 @@ type Gesture =
   | { kind: 'warp'; id: string; index: number }
   | { kind: 'guide'; id: string }
   | { kind: 'scribble' }
+  /** drawing a stroke with a pen, or rubbing strokes out */
+  | { kind: 'ink' }
+  | { kind: 'erase' }
   | { kind: 'lineend'; id: string; which: 'a' | 'b'; fixed: { x: number; y: number } }
   | { kind: 'cells'; id: string; ar: number; ac: number; moved: boolean }
   | { kind: 'crop'; id: string; handle: CropHandle | 'pan'; start: { x: number; y: number }; el: PicEl; xf: Xfrm }
@@ -72,6 +77,9 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
   const [fit, setFit] = useState(1);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gref = useRef<Gesture | null>(null);
+  // the stroke being drawn: the ref holds it, the state redraws it
+  const inkRef = useRef<number[]>([]);
+  const [liveInk, setLiveInk] = useState<number[] | null>(null);
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [smart, setSmart] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] });
   const [draw, setDraw] = useState<Box | null>(null);
@@ -326,6 +334,19 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       startFreeform(e, p);
       return;
     }
+    if (ctl.tool.kind === 'ink') {
+      // the pen draws over whatever is there
+      e.preventDefault();
+      if (ctl.tool.mode === 'eraser') {
+        setG({ kind: 'erase' });
+        eraseAt(ctl, p.x, p.y, 6 / zoom);
+      } else {
+        setG({ kind: 'ink' });
+        inkRef.current = [p.x, p.y];
+        setLiveInk(inkRef.current);
+      }
+      return;
+    }
     if (editOn && editDown(e, p)) return;
     // insert tools
     if (ctl.tool.kind !== 'select') {
@@ -394,6 +415,18 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       return;
     }
     const p = toSlide(e);
+    if (g.kind === 'ink') {
+      const pts = inkRef.current;
+      if (Math.hypot(p.x - pts[pts.length - 2]!, p.y - pts[pts.length - 1]!) > 1.2 / zoom) {
+        inkRef.current = [...pts, p.x, p.y];
+        setLiveInk(inkRef.current);
+      }
+      return;
+    }
+    if (g.kind === 'erase') {
+      eraseAt(ctl, p.x, p.y, 6 / zoom);
+      return;
+    }
     if (g.kind === 'scribble') {
       setFf((cur) => (cur && dist2(p, cur.pts[cur.pts.length - 1]!) > 1.5 / zoom ? { ...cur, pts: [...cur.pts, p] } : cur));
       return;
@@ -668,6 +701,12 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       if (!g.moved) ctl.beginCellEdit(g.id, g.ar, g.ac, { x: e.clientX, y: e.clientY });
       return;
     }
+    if (g.kind === 'ink') {
+      setLiveInk(null);
+      addStroke(ctl, penStroke(ctl, inkRef.current));
+      return;
+    }
+    if (g.kind === 'erase') return;
     if (g.kind === 'scribble') {
       finishFreeform(false);
       return;
@@ -727,6 +766,7 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       finishFreeform(false);
       return;
     }
+    if (ctl.tool.kind === 'ink') return;
     if ((e.target as HTMLElement).closest('.sl-edit-wrap')) return;
     const p = toSlide(e);
     const target = hit(p);
@@ -1008,6 +1048,7 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
           {tip && <div className="sl-guidetip" style={{ left: tip.x + 10 / zoom, top: tip.y + 10 / zoom, fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px` }}>{tip.text}</div>}
           {marquee && <div className="sl-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h, borderWidth: 1 / zoom }} />}
           {draw && <DrawPreview draw={draw} tool={ctl.tool} zoom={zoom} />}
+          {liveInk && <InkPreview stroke={penStroke(ctl, liveInk)} w={w} h={h} />}
           {ff && <FreeformPreview ff={ff} zoom={zoom} w={w} h={h} />}
           {ctl.tool.kind === 'select' && !ctl.editing && <MotionPaths ctl={ctl} surface={surface} zoom={zoom} />}
           {editOn && editEl && <PointsOverlay paths={ctl.pointsOf(editEl)} xf={ctl.xfrmOf(editEl)} sel={ctl.editPt} zoom={zoom} w={w} h={h} />}
@@ -1077,6 +1118,14 @@ function lineHandles(el: ConnEl, x: Xfrm, size: number, zoom: number, start: (w:
     <div key="a" className="sl-handle" role="button" aria-label="Mover el inicio de la línea" data-testid="line-start" style={{ left: x1 - size / 2, top: y1 - size / 2, width: size, height: size, borderWidth: 1 / zoom, cursor: 'move' }} onPointerDown={start('a')} />,
     <div key="b" className="sl-handle" role="button" aria-label="Mover el final de la línea" data-testid="line-end" style={{ left: x2 - size / 2, top: y2 - size / 2, width: size, height: size, borderWidth: 1 / zoom, cursor: 'move' }} onPointerDown={start('b')} />,
   ];
+}
+
+function InkPreview({ stroke, w, h }: { stroke: InkStroke; w: number; h: number }) {
+  return (
+    <svg width={w} height={h} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} data-testid="ink-preview">
+      <InkLine s={stroke} />
+    </svg>
+  );
 }
 
 function DrawPreview({ draw, tool, zoom }: { draw: Box; tool: { kind: string; prst?: string }; zoom: number }) {

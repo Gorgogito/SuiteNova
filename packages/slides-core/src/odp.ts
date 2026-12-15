@@ -1,3 +1,4 @@
+import { inkStrokes } from './ink';
 import { attrOf, esc, findKid, findKids, fromMathML, kidsOf, parseMath, parseXml, rootOf, tagOf, textOfNode, texOfMathML, toMathML, toTex, type XNode } from '@suitenova/writer-core';
 import JSZip from 'jszip';
 import { parseHex, resolveClr, toHex, type ColorContext } from './color';
@@ -233,6 +234,22 @@ export async function writeOdp(deck: Deck): Promise<{ data: Uint8Array; warnings
         else warnings.add('Los gráficos que OpenDocument no tiene (3D, cascada, cotizaciones…) se guardan como imagen.');
         const alt = el.descr ? `<svg:desc>${esc(el.descr)}</svg:desc>` : '';
         return `<draw:frame draw:name="${esc(el.name ?? 'Gráfico')}" ${pos}${transform}>${xml ? `<draw:object xlink:href="./Object ${n}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>` : ''}<draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt}</draw:frame>`;
+      }
+      if (el.kind === 'ink') {
+        // OpenDocument has no ink: each stroke becomes a freeform line
+        warnings.add('La tinta se guarda en OpenDocument como líneas dibujadas.');
+        const lines = inkStrokes({ ...el, xfrm: x }).map((s) => {
+          const xs = s.pts.filter((_v, k) => k % 2 === 0);
+          const ys = s.pts.filter((_v, k) => k % 2 === 1);
+          const left = Math.min(...xs);
+          const top = Math.min(...ys);
+          const w = Math.max(1, Math.max(...xs) - left);
+          const h = Math.max(1, Math.max(...ys) - top);
+          const gs = st.add('gr', (n) => `<style:style style:name="${n}" style:family="graphic"><style:graphic-properties draw:fill="none" draw:stroke="solid" svg:stroke-color="${s.color}" svg:stroke-width="${cm(s.w)}" svg:stroke-opacity="${Math.round((s.hl ? 0.5 : (s.a ?? 1)) * 100)}%"/></style:style>`);
+          const d = xs.map((v, k) => `${k ? 'L' : 'M'}${Math.round((v - left) * 100)} ${Math.round((ys[k]! - top) * 100)}`).join(' ');
+          return `<draw:path draw:style-name="${gs}" svg:x="${cm(left)}" svg:y="${cm(top)}" svg:width="${cm(w)}" svg:height="${cm(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" svg:d="${d}"/>`;
+        });
+        return lines.join('');
       }
       warnings.add(el.kind === 'media' ? 'El vídeo y el audio no se guardan en OpenDocument.' : 'Algunos objetos (OLE) no se guardan en OpenDocument.');
       return '';

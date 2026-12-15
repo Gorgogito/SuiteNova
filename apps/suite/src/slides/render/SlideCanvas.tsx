@@ -33,6 +33,7 @@ import { Children, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { onImageDims, type AssetUrls } from './assets';
 import { ChartView } from './chart';
 import { useAutofit } from './autofit';
+import { InkLine } from './InkLine';
 import { effectsFor, paintFor, strokeFor, withPh, type RenderEnv } from './paint';
 import { TableView } from './table';
 import { TextView, type TextEnv } from './TextView';
@@ -187,12 +188,28 @@ export function ElementView({ el, ctx }: { el: SlideElement; ctx: CanvasCtx }): 
         </div>
       );
     }
+    case 'ink': {
+      const x = xfOf(ctx, el);
+      const st = wrapStyle(x);
+      // a highlighter shows what is under it
+      if (el.strokes.every((s) => s.hl)) st.mixBlendMode = 'multiply';
+      return (
+        <div className="sl-el sl-ink" data-id={el.id} style={st} role="img" aria-label={el.descr ?? el.name ?? 'Tinta'}>
+          <svg width={x.w} height={x.h} viewBox={`0 0 ${el.box.w} ${el.box.h}`} preserveAspectRatio="none" style={{ overflow: 'visible', display: 'block', ...flipStyle(x) }}>
+            {el.strokes.map((s, i) => (
+              <InkLine key={i} s={s} />
+            ))}
+          </svg>
+        </div>
+      );
+    }
     case 'ole': {
       const x = xfOf(ctx, el);
-      const url = ctx.env.assetUrl(el.poster);
+      // a browser cannot draw the Windows metafile PowerPoint stores as the picture of an object
+      const url = /\/(x-)?(emf|wmf)$/.test(ctx.env.deck.assets[el.poster ?? '']?.mime ?? '') ? '' : ctx.env.assetUrl(el.poster);
       return (
         <div className="sl-el sl-ole" data-id={el.id} style={wrapStyle(x)}>
-          {url ? <img src={url} alt={el.name ?? ''} style={{ width: '100%', height: '100%' }} /> : <div style={{ width: '100%', height: '100%', border: '1px dashed #888' }} />}
+          {url ? <img src={url} alt={el.name ?? ''} style={{ width: '100%', height: '100%' }} /> : <div className="sl-ole__box">{el.objName ?? el.progId ?? el.name}</div>}
         </div>
       );
     }

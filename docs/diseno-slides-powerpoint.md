@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 6 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 7 hechas.
 
 ## 1. Cómo se comparó
 
@@ -152,3 +152,12 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
 - **Corregido de paso (fallos anteriores):** un fondo con degradado, imagen o trama se dibujaba con el de la primera
   diapositiva en pantalla (todos usaban el mismo identificador); los marcadores añadidos a un diseño recibían todos el
   mismo índice; el patrón de documentos del archivo se perdía al guardar.
+
+### Fase 7 — dibujar y objetos (2026-12-14)
+
+- **Pestaña Dibujar:** lápiz, resaltador, borrador de trazos, colores y grosores, *Tinta a forma*. La tinta es un objeto
+  propio (`ink.ts`), leído y escrito como `p:contentPart` con InkML. Comprobado en PowerPoint 16 en los dos sentidos.
+- Las anotaciones de la presentación se conservan como tinta (antes como formas libres).
+- **Corregido de paso (fallo anterior):** un objeto incrustado hecho con PowerPoint se veía vacío y se perdía al guardar.
+- **Insertar:** *Objeto* desde un archivo de Office y *Grabación de pantalla*; PowerPoint abre ambos.
+- **Queda para la fase 8:** menú contextual (no existe en Slides), cinta y atajos.

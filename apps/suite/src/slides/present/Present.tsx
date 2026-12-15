@@ -1,5 +1,5 @@
 import { t } from '@suitenova/core-ui';
-import { chainFor, clrCss, colorContext, type Deck, type Hyperlink, type Slide } from '@suitenova/slides-core';
+import { chainFor, clrCss, colorContext, type Deck, type Hyperlink, type Slide, inkElement } from '@suitenova/slides-core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SlidesCtl } from '../ctl';
 import { SlideCanvas } from '../render/SlideCanvas';
@@ -7,7 +7,7 @@ import { clickGroups, initiallyHidden, Show, timeline, triggerGroups, type ShowM
 import { playEffect, setVisible, settleEffect, targetsOf, type ColorOf } from './fx';
 import { playTransition, transitionMs } from './transitions';
 import { withoutNarration } from '../narration';
-import { erase, PEN_COLORS, strokeShape, type Stroke } from './ink';
+import { erase, PEN_COLORS, type Stroke } from './ink';
 import { applyRecording, openMicrophone, Recording } from './record';
 import { SlideGrid } from './SlideGrid';
 
@@ -482,7 +482,7 @@ export function Present({ ctl, request, onClose }: { ctl: SlidesCtl; request: Pr
 
   // ---- what is kept on leaving
   const inked = [...ink.values()].some((s) => s.length);
-  const withInk = (d: Deck): Deck => ({ ...d, slides: d.slides.map((s, i) => (ink.get(i)?.length ? { ...s, shapes: [...s.shapes, ...ink.get(i)!.map(strokeShape)] } : s)) });
+  const withInk = (d: Deck): Deck => ({ ...d, slides: d.slides.map((s, i) => (ink.get(i)?.length ? { ...s, shapes: [...s.shapes, inkElement(ink.get(i)!)] } : s)) });
   const leave = (keep: boolean) => {
     const takes = recording.current?.takes;
     const timed = keep && rehearsal ? show.recorded : [];

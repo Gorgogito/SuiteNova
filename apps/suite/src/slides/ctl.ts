@@ -76,7 +76,7 @@ import { SlidesImageOcr } from './ocr-images';
 import { SlidesReader } from './read-aloud';
 
 export type SlidesView = 'normal' | 'sorter' | 'reading' | 'outline' | 'master' | 'notes';
-export type Tool = { kind: 'select' } | { kind: 'text' } | { kind: 'shape'; prst: string } | { kind: 'freeform'; mode: 'polygon' | 'curve' | 'scribble'; /** draws the motion path of this object instead of a shape */ motion?: string } | { kind: 'line'; prst: string };
+export type Tool = { kind: 'select' } | { kind: 'text' } | { kind: 'shape'; prst: string } | { kind: 'freeform'; mode: 'polygon' | 'curve' | 'scribble'; /** draws the motion path of this object instead of a shape */ motion?: string } | { kind: 'line'; prst: string } | { kind: 'ink'; mode: 'pen' | 'hl' | 'eraser' };
 
 interface Snapshot {
   deck: Deck;
@@ -162,6 +162,10 @@ export class SlidesCtl {
   /** slides per page shown while editing the handout master */
   handoutPer = 6;
   tool: Tool = { kind: 'select' };
+  /** the pens of the Draw tab: colour and tip size (mm) */
+  pens = { pen: { color: '#000000', size: 0.5 }, hl: { color: '#fffc00', size: 6 } };
+  /** «Ink to shape»: strokes that look like a shape become one */
+  inkToShape = false;
   zoom = 0; // 0 = fit
   /** the zoom of the stage when it fits the window (percent) */
   fitPercent = 0;
@@ -460,6 +464,10 @@ export class SlidesCtl {
     this.touch();
   }
   setTool(t: Tool): void {
+    if (t.kind === 'ink') {
+      this.endEdit();
+      this.selection = [];
+    }
     this.tool = t;
     this.touch();
   }

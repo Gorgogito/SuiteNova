@@ -1,6 +1,7 @@
 import { attrOf, findKid, findKids, fromOMML, kidsOf, ommlString, parseXml, rootOf, tagOf, textOfNode, toTex, type XNode } from '@suitenova/writer-core';
 import { newId } from '../defaults';
-import type { ChartEl, ConnEl, GroupEl, MathBox, MediaEl, OleEl, PicEl, Placeholder, ShapeEl, SlideElement, StyleRef, TableCell, TableEl, Xfrm } from '../types';
+import { inkFromFile } from '../ink';
+import type { ChartEl, ConnEl, GroupEl, MathBox, MediaEl, OleEl, PicEl, Placeholder, ShapeEl, SlideElement, StyleRef, TableCell, TableEl, Xfrm, InkEl } from '../types';
 import type { ChartReadOptions } from '@suitenova/chart-core';
 import { readChartPart } from './chartio';
 import { EMU, boolAttr, numAttr, readClr, readEffects, readFill, readGeometry, readHyperlink, readLn, read3d, readTextBody, readXfrm, type DmlCtx } from './dml';
@@ -388,8 +389,20 @@ function readGraphicFrame(n: XNode, ctx: ElementCtx): SlideElement | undefined {
     return undefined;
   }
   if (/\/ole$/.test(uri) || findKid(data, 'oleObj')) {
-    const ole = findKid(data, 'oleObj');
+    // PowerPoint puts the object in a choice for VML and, with its picture, in the fallback
+    const alt = findKid(data, 'AlternateContent');
+    const ole = findKid(data, 'oleObj') ?? findKid(findKid(alt, 'Fallback'), 'oleObj') ?? findKid(findKid(alt, 'Choice'), 'oleObj');
     const el: OleEl = { kind: 'ole', ...common, ...(xfrm ? { xfrm } : {}), progId: ole ? attrOf(ole, 'progId') : undefined };
+    if (ole) {
+      const name = attrOf(ole, 'name');
+      if (name) el.objName = name;
+      if (boolAttr(ole, 'showAsIcon')) el.asIcon = true;
+      const rid = attrOf(ole, 'r:id') ?? attrOf(ole, 'id');
+      const rel = rid ? ctx.rels().get(rid) : undefined;
+      const path = rel && !rel.external ? ctx.resolve(rel.target) : undefined;
+      const bytes = path ? ctx.bytes(path) : null;
+      if (bytes) el.file = { data: bytes, ext: path!.split('.').pop()!.toLowerCase(), rel: /\/package$|^package$/.test(rel!.type) ? 'package' : 'oleObject' };
+    }
     const pic = findKid(ole, 'pic');
     if (pic) {
       const bf = findKid(pic, 'blipFill');
@@ -397,7 +410,7 @@ function readGraphicFrame(n: XNode, ctx: ElementCtx): SlideElement | undefined {
       const s = ctx.blip(blip ? attrOf(blip, 'embed') : undefined);
       if (s) el.poster = s;
     }
-    ctx.warn('Un objeto incrustado (OLE) se muestra como imagen y no se puede editar.');
+    ctx.warn(el.file ? 'Un objeto incrustado se conserva y se muestra con su imagen; no se edita dentro de la presentación.' : 'Un objeto vinculado (OLE) se muestra como imagen y al guardar queda como imagen.');
     return el;
   }
   ctx.warn(`Un objeto de tipo desconocido (${uri.split('/').pop() || 'gráfico'}) se omitió.`);
@@ -453,6 +466,20 @@ function readMathChoice(ch: XNode, fb: XNode | undefined, ctx: ElementCtx): Shap
   return el;
 }
 
+// ------------------------------------------------------------------------------------------------ ink
+
+/** `p:contentPart` whose part is InkML: the pen and highlighter drawings of PowerPoint. */
+function readInk(n: XNode, ctx: ElementCtx): InkEl | undefined {
+  const rid = attrOf(n, 'r:id') ?? attrOf(n, 'id');
+  const rel = rid ? ctx.rels().get(rid) : undefined;
+  const xml = rel && !rel.external ? ctx.part(ctx.resolve(rel.target)) : null;
+  if (!xml || !/<(\w+:)?ink[\s>]/.test(xml)) return undefined;
+  const common = commonOf(n, 'nvContentPartPr', 'cNvPr', ctx);
+  const xfrm = readXfrm(findKid(n, 'xfrm'));
+  const el = inkFromFile(xml, xfrm);
+  return el ? { ...el, ...common } : undefined;
+}
+
 // ------------------------------------------------------------------------------------------------ tree
 
 const KNOWN_REQUIRES = new Set(['p14', 'a14', 'p15', 'p16', 'adec', 'cx', 'cx1', 'a16', 'ahyp']);
@@ -473,6 +500,12 @@ export function readTree(tree: XNode, ctx: ElementCtx): SlideElement[] {
       } else if (t === 'AlternateContent') {
         const fb = findKid(n, 'Fallback');
         const ch = findKid(n, 'Choice');
+        const part = ch ? findKid(ch, 'contentPart') : undefined;
+        const ink = part ? readInk(part, ctx) : undefined;
+        if (ink) {
+          out.push(ink);
+          return;
+        }
         const mathBox = ch ? readMathChoice(ch, fb, ctx) : undefined;
         if (mathBox) {
           out.push(mathBox);
@@ -485,7 +518,11 @@ export function readTree(tree: XNode, ctx: ElementCtx): SlideElement[] {
         // prefer the fallback (plain old elements); the choice is used when there is no fallback
         const src = fb ?? (KNOWN_REQUIRES.has(req) ? ch : undefined);
         if (src) for (const k of kidsOf(src)) handle(k);
-      } else if (t === 'contentPart') ctx.warn('Se omitió un objeto de tinta o de contenido externo.');
+      } else if (t === 'contentPart') {
+        const ink = readInk(n, ctx);
+        if (ink) out.push(ink);
+        else ctx.warn('Se omitió un objeto de tinta o de contenido externo.');
+      }
     } catch (e) {
       ctx.warn(`No se pudo leer un objeto (${t}): ${(e as Error).message}`);
     }

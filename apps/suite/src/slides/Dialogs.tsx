@@ -14,6 +14,7 @@ import { ReplaceFontsDialog, SymbolDialog } from './dlg-text2';
 import { PrintDialog } from './dlg-print';
 import { AutoCorrectDialog, getAutoCorrect, setAutoCorrect } from '../spell';
 import { NarrationDialog } from './dlg-narration';
+import { ScreenRecordDialog } from './dlg-screenrec';
 import { AccessibilityDialog, CompareDeckDialog, DocPropsDialog, ReuseSlidesDialog, ZoomDialog } from './dlg-review';
 import { AlbumDialog, CompressDialog } from './dlg-picture2';
 import { SlidesIconsDialog } from './icons-ui';
@@ -144,6 +145,7 @@ export function Dialogs({ ui, dialog, onClose }: { ui: SlidesUI; dialog: { kind:
   if (kind === 'tableCell') return <TableCellDialog ui={ui} onClose={onClose} />;
   if (kind === 'tableSize') return <TableSizeDialog ui={ui} onClose={onClose} />;
   if (kind === 'narration') return <NarrationDialog ui={ui} onClose={onClose} />;
+  if (kind === 'screenRecord') return <ScreenRecordDialog ui={ui} onClose={onClose} />;
   if (kind === 'docProps') return <DocPropsDialog ui={ui} onClose={onClose} />;
   if (kind === 'accessibility') return <AccessibilityDialog ui={ui} onClose={onClose} />;
   if (kind === 'compareDecks') return <CompareDeckDialog ui={ui} onClose={onClose} />;

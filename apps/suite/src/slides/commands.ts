@@ -3,6 +3,8 @@ import { clearRecording } from './present/record';
 import { draftComment } from './comments-ops';
 import { redo as pmRedo, undo as pmUndo } from 'prosemirror-history';
 import type { SlidesCtl } from './ctl';
+import { convertSelectedInk } from './ink';
+import { insertObject, saveObject } from './objects';
 import { applyPara, applyRun, applyTextFormat, canFormatText } from './textcmds';
 import { SPELL_LANGS, spellLangTag } from '../spell';
 import { runLangOf, runNoProofOf, setSlidesLang, slidesLang } from './spell';
@@ -80,7 +82,8 @@ export type SlidesDialog =
   | 'reuse'
   | 'zoomSummary'
   | 'zoomSlide'
-  | 'narration';
+  | 'narration'
+  | 'screenRecord';
 
 export interface SlidesUI {
   ctl: SlidesCtl;
@@ -358,6 +361,9 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.insert.picture', label: 'Imagen…', icon: 'image', run: () => ui.insertPicture() });
   add({ id: 'slides.insert.video', label: 'Vídeo…', icon: 'video', run: () => ui.insertMedia('video') });
   add({ id: 'slides.insert.audio', label: 'Audio…', icon: 'volume', run: () => ui.insertMedia('audio') });
+  add({ id: 'slides.insert.object', label: 'Objeto…', icon: 'attach', run: () => void insertObject(c) });
+  add({ id: 'slides.object.save', label: 'Guardar una copia del objeto…', icon: 'save', enabled: () => c.selected.length === 1 && c.selected[0]!.kind === 'ole' && !!c.selected[0]!.file, run: () => void saveObject(c) });
+  add({ id: 'slides.insert.screenRecord', label: 'Grabación de pantalla…', icon: 'screenRec', run: () => ui.openDialog('screenRecord') });
   add({ id: 'slides.insert.table', label: 'Tabla…', icon: 'tableGrid', run: () => ui.openDialog('table') });
   add({ id: 'slides.insert.chart', label: 'Gráfico…', icon: 'chart', run: () => ui.openDialog('chart') });
   add({ id: 'slides.chart.edit', label: 'Editar datos y tipo del gráfico…', icon: 'chart', enabled: () => c.selected.length === 1 && c.selected[0]!.kind === 'chart', run: () => ui.openDialog('chart', c.selection[0]) });
@@ -446,6 +452,14 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.page.portrait', label: 'Vertical', icon: 'pageTall', enabled: () => !!c.pageKind, checked: () => !wide(), run: () => c.applyReal('Orientación de la página', (d) => setPageOrientation(d, false)) });
   add({ id: 'slides.page.landscape', label: 'Horizontal', icon: 'pageWide', enabled: () => !!c.pageKind, checked: () => wide(), run: () => c.applyReal('Orientación de la página', (d) => setPageOrientation(d, true)) });
   for (const n of [1, 2, 3, 4, 6, 9]) add({ id: `slides.page.per.${n}`, label: `${n} por página`, icon: 'gridlines', enabled: () => c.pageKind === 'handout', checked: () => c.handoutPer === n, run: () => ((c.handoutPer = n), c.touch()) });
+  // ---- ink (the Draw tab)
+  const inkOn = (mode: 'pen' | 'hl' | 'eraser') => c.tool.kind === 'ink' && c.tool.mode === mode;
+  add({ id: 'slides.ink.select', label: 'Seleccionar', icon: 'cursor', checked: () => c.tool.kind === 'select', run: () => c.setTool({ kind: 'select' }) });
+  for (const [id, mode, label, icon] of [['slides.ink.eraser', 'eraser', 'Borrador', 'eraser'], ['slides.ink.pen', 'pen', 'Lápiz', 'pencil'], ['slides.ink.hl', 'hl', 'Marcador de resaltado', 'highlighter']] as const) {
+    add({ id, label, icon, checked: () => inkOn(mode), run: () => (c.setTool(inkOn(mode) ? { kind: 'select' } : { kind: 'ink', mode }), c.containerFocus?.()) });
+  }
+  // with drawings selected it converts them; otherwise it turns on for what is drawn next
+  add({ id: 'slides.ink.toShape', label: 'Tinta a forma', icon: 'shapesInk', checked: () => c.inkToShape, run: () => { if (!convertSelectedInk(c)) { c.inkToShape = !c.inkToShape; c.touch(); } } });
   // ---- freeforms and edit points
   for (const [id, mode, label, icon] of [['slides.draw.polygon', 'polygon', 'Forma libre: forma', 'freeform'], ['slides.draw.curve', 'curve', 'Forma libre: curva', 'curve'], ['slides.draw.scribble', 'scribble', 'Forma libre: garabato', 'pencil']] as const) {
     add({ id, label, icon, checked: () => c.tool.kind === 'freeform' && c.tool.mode === mode, run: () => c.setTool(c.tool.kind === 'freeform' && c.tool.mode === mode ? { kind: 'select' } : { kind: 'freeform', mode }) });

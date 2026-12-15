@@ -61,7 +61,7 @@ export function checkSlidesAccessibility(deck: Deck): A11yIssue[] {
     const walk = (els: SlideElement[]) => {
       for (const e of els) {
         if (e.hidden) continue;
-        if ((e.kind === 'pic' || e.kind === 'chart' || e.kind === 'ole' || (e.kind === 'group' && e.smartart)) && !e.descr?.trim() && !('poster' in e && e.poster)) out.push({ kind: 'imageAlt', severity: 'error', slideId: s.id, elId: e.id });
+        if ((e.kind === 'pic' || e.kind === 'chart' || e.kind === 'ole' || e.kind === 'ink' || (e.kind === 'group' && e.smartart)) && !e.descr?.trim() && !('poster' in e && e.poster)) out.push({ kind: 'imageAlt', severity: 'error', slideId: s.id, elId: e.id });
         if (e.kind === 'media' && !e.descr?.trim()) out.push({ kind: 'mediaAlt', severity: 'warning', slideId: s.id, elId: e.id });
         if (e.kind === 'table') {
           if (!e.firstRow) out.push({ kind: 'tableHeader', severity: 'warning', slideId: s.id, elId: e.id });

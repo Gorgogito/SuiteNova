@@ -1,6 +1,7 @@
 import { newDeck, type Deck } from '@suitenova/slides-core';
 import { describe, expect, it } from 'vitest';
-import { erase, strokeShape, type Stroke } from './ink';
+import { inkElement } from '@suitenova/slides-core';
+import { erase, type Stroke } from './ink';
 import { applyRecording, clearRecording, Recording, type Microphone } from './record';
 
 /** A microphone that hears as many samples (1000 a second) as time has gone by. */
@@ -63,9 +64,10 @@ describe('ink of a show', () => {
     expect(erase([stroke], 60, 40)).toEqual([stroke]);
   });
 
-  it('is kept as a freeform line in its place', () => {
-    const s = strokeShape(stroke);
-    expect(s.xfrm).toEqual({ x: 10, y: 10, w: 100, h: 50 });
-    expect(s.geom).toEqual({ cust: [{ w: 100, h: 50, cmds: [['M', 0, 0], ['L', 100, 0], ['L', 100, 50]] }] });
+  it('is kept as ink in its place', () => {
+    const el = inkElement([stroke]);
+    expect(el.xfrm).toEqual({ x: 8.5, y: 8.5, w: 103, h: 53 });
+    expect(el.strokes[0]!.pts).toEqual([1.5, 1.5, 101.5, 1.5, 101.5, 51.5]);
   });
+
 });

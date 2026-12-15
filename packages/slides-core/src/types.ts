@@ -428,13 +428,41 @@ export interface MediaEl extends Common {
   /** link to an external video (YouTube…) instead of an embedded file */
   linkUrl?: string;
 }
+/** An embedded object (`p:oleObj`): the file of another program and the picture that stands for it on the slide. */
 export interface OleEl extends Common {
   kind: 'ole';
   progId?: string;
   poster?: string;
-  raw?: RawParts;
+  /** the embedded file: its bytes, extension and whether the package relationship (Office files) or the OLE one refers to it */
+  file?: { data: Uint8Array; ext: string; rel: 'package' | 'oleObject' };
+  /** «Mostrar como icono» */
+  asIcon?: boolean;
+  /** `p:oleObj name`: the kind of object, for people */
+  objName?: string;
 }
-export type SlideElement = ShapeEl | PicEl | GroupEl | ConnEl | TableEl | ChartEl | MediaEl | OleEl;
+/** A pen or highlighter stroke: `pts` are x,y pairs in points. */
+export interface InkStroke {
+  pts: number[];
+  /** `#rrggbb` */
+  color: string;
+  /** width of the tip, points */
+  w: number;
+  /** height of the tip when it is not round */
+  h?: number;
+  /** highlighter: it shows what is under it */
+  hl?: boolean;
+  /** opacity 0..1 */
+  a?: number;
+}
+/** A drawing made with the pens (PowerPoint's ink). The strokes are in the points of `box`, which `xfrm` places and scales. */
+export interface InkEl extends Common {
+  kind: 'ink';
+  box: { w: number; h: number };
+  strokes: InkStroke[];
+  /** the InkML of the file, written back while the strokes are not edited */
+  inkml?: string;
+}
+export type SlideElement = ShapeEl | PicEl | GroupEl | ConnEl | TableEl | ChartEl | MediaEl | OleEl | InkEl;
 
 /** Bytes of untouched package parts, keyed by their path in the package. */
 export type RawParts = Record<string, Uint8Array>;

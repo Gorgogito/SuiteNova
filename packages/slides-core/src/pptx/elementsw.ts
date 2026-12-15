@@ -1,6 +1,7 @@
 import { esc, OMML_NS, ommlXml, parseMath } from '@suitenova/writer-core';
 import { NS_CX, REL_CHARTEX } from '@suitenova/chart-core';
-import type { ChartEl, ConnEl, GroupEl, MediaEl, OleEl, PicEl, ShapeEl, SlideElement, StyleRef, TableCell, TableEl, TableStyleDef } from '../types';
+import { inkmlOf, inkStrokes } from '../ink';
+import type { ChartEl, ConnEl, GroupEl, MediaEl, OleEl, PicEl, ShapeEl, SlideElement, StyleRef, TableCell, TableEl, TableStyleDef, InkEl } from '../types';
 import { clrXml, effectsXml, fillXml, geomXml, lnXml, txBodyXml, xfrmXml, EMU, type WriteCtx } from './dmlw';
 
 export interface PartWriter extends WriteCtx {
@@ -136,9 +137,57 @@ function mediaXml(el: MediaEl, w: PartWriter): string {
 }
 
 function oleXml(el: OleEl, w: PartWriter): string {
-  // the embedded object itself is not kept: the picture it showed stays as a picture
   const pic: PicEl = { kind: 'pic', id: el.id, name: el.name, xfrm: el.xfrm, src: el.poster ?? '' };
-  return picXml(pic, w);
+  // without the embedded file (a linked object) only the picture can be kept
+  if (!el.file || !el.poster) return picXml(pic, w);
+  const image = w.image(el.poster);
+  if (!image) return picXml(pic, w);
+  const { data, ext, rel } = el.file;
+  const path = w.freshPath('ppt/embeddings', rel === 'package' ? 'object' : 'oleObject', ext);
+  w.addPart(path, data, OLE_TYPES[ext] ?? 'application/vnd.openxmlformats-officedocument.oleObject');
+  const rid = w.rel(`http://schemas.openxmlformats.org/officeDocument/2006/relationships/${rel}`, `../embeddings/${path.split('/').pop()}`);
+  const x = el.xfrm ?? { x: 0, y: 0, w: 100, h: 100 };
+  const n = (v: number) => Math.round(v * 12700);
+  return `<p:graphicFrame><p:nvGraphicFramePr>${cNvPr(el, w)}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrmXml(x, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj name="${esc(el.objName ?? el.name ?? 'Objeto')}"${el.asIcon ? ' showAsIcon="1"' : ''} r:id="${rid}" imgW="${n(x.w)}" imgH="${n(x.h)}"${el.progId ? ` progId="${esc(el.progId)}"` : ''}><p:embed/><p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${image}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrmXml(x, 'a:xfrm')}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+const OLE_TYPES: Record<string, string> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+  docm: 'application/vnd.ms-word.document.macroEnabled.12',
+};
+
+/**
+ * A drawing as PowerPoint writes it: the InkML part as the choice; as the fallback, for programs without ink, the strokes as freeform
+ * lines.
+ */
+function inkXml(el: InkEl, w: PartWriter): string {
+  const path = w.freshPath('ppt/ink', 'ink', 'xml');
+  w.addPart(path, inkmlOf(el), 'application/inkml+xml');
+  const rid = w.rel('http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml', `../ink/${path.split('/').pop()}`);
+  const x = el.xfrm ?? { x: 0, y: 0, w: el.box.w, h: el.box.h };
+  const id = w.shapeId(el);
+  const EMUS = 12700;
+  const n = (v: number) => Math.round(v * EMUS);
+  const lines = inkStrokes(el)
+    .map((s, i) => {
+      const xs = s.pts.filter((_v, k) => k % 2 === 0);
+      const ys = s.pts.filter((_v, k) => k % 2 === 1);
+      const left = Math.min(...xs);
+      const top = Math.min(...ys);
+      const cw = Math.max(1, n(Math.max(...xs) - left));
+      const ch = Math.max(1, n(Math.max(...ys) - top));
+      const path2 = xs.map((v, k) => `<a:${k ? 'lnTo' : 'moveTo'}><a:pt x="${n(v - left)}" y="${n(ys[k]! - top)}"/></a:${k ? 'lnTo' : 'moveTo'}>`).join('');
+      const alpha = s.hl ? 0.5 : (s.a ?? 1);
+      return `<p:sp><p:nvSpPr><p:cNvPr id="${id * 1000 + i + 1}" name="Trazo ${i + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${n(left)}" y="${n(top)}"/><a:ext cx="${cw}" cy="${ch}"/></a:xfrm><a:custGeom><a:avLst/><a:pathLst><a:path w="${cw}" h="${ch}" fill="none">${path2}</a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w="${n(s.w)}" cap="rnd"><a:solidFill><a:srgbClr val="${s.color.slice(1).toUpperCase()}">${alpha < 1 ? `<a:alpha val="${Math.round(alpha * 100000)}"/>` : ''}</a:srgbClr></a:solidFill><a:round/></a:ln></p:spPr></p:sp>`;
+    })
+    .join('');
+  const off = `<a:off x="${n(x.x)}" y="${n(x.y)}"/><a:ext cx="${n(x.w)}" cy="${n(x.h)}"/>`;
+  const rot = `${x.rot ? ` rot="${Math.round(x.rot * 60000)}"` : ''}${x.flipH ? ' flipH="1"' : ''}${x.flipV ? ' flipV="1"' : ''}`;
+  const P14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+  return `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="${P14}" Requires="p14"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr>${cNvPr(el, w).replace(/<(\/?)p:cNvPr/g, '<$1p14:cNvPr')}<p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr><p14:xfrm${rot}>${off}</p14:xfrm></p:contentPart></mc:Choice><mc:Fallback><p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${el.name ? el.name.replace(/[<>&"]/g, '') : 'Tinta'}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm${rot}>${off}<a:chOff x="${n(x.x)}" y="${n(x.y)}"/><a:chExt cx="${n(x.w)}" cy="${n(x.h)}"/></a:xfrm></p:grpSpPr>${lines}</p:grpSp></mc:Fallback></mc:AlternateContent>`;
 }
 
 function groupXml(el: GroupEl, w: PartWriter): string {
@@ -233,6 +282,8 @@ export function elementXml(el: SlideElement, w: PartWriter): string {
       return mediaXml(el, w);
     case 'ole':
       return oleXml(el, w);
+    case 'ink':
+      return inkXml(el, w);
   }
 }
 
