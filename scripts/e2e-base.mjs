@@ -275,14 +275,14 @@ await check('save as .sqlite, reopen: tables, data, queries, forms and reports p
   await chooser.setFiles(file);
   await page.waitForFunction(() => window.__novaBase.ctl.db.tableNames().includes('Clientes'));
   assert.equal(await sig(), before);
-  // an Access file or any other file is refused with an explanation
+  // a damaged Access file is refused with an explanation (real Access files open: see e2e-base-open-access.mjs)
   const bad = path.join(tmp, 'datos.accdb');
   fs.writeFileSync(bad, Buffer.from('\u0000\u0001\u0000\u0000Standard ACE DB'.repeat(40)));
   const [c2] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+O')]);
   await c2.setFiles(bad);
   await page.waitForTimeout(400);
   assert.equal(dialogs.length, 1);
-  assert.match(dialogs.pop(), /no es una base de datos SQLite válida/);
+  assert.match(dialogs.pop(), /No se pudo abrir "datos\.accdb": No se pudo leer el archivo de Access/);
 });
 
 await check('export a table to CSV', async () => {

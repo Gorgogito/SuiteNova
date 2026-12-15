@@ -7,6 +7,7 @@ import './messages-macros';
 import './messages-tables';
 import './messages-queries';
 import './messages-tools';
+import './messages-access';
 import './messages-design';
 import './messages-sheet';
 import './messages-table';
@@ -149,7 +150,7 @@ registerMessages('en', {
   'Se importaron {n} registros de {s} hojas.': 'Imported {n} records from {s} sheets.',
   'No se pudo importar: {error}': 'Could not import: {error}',
   'El libro no tiene datos.': 'The workbook has no data.',
-  'Bases de datos libres (MPL-2.0) de SuiteNova sobre SQLite. Guarda en archivos .sqlite; no abre archivos de Access (.accdb, .mdb). Consulta docs/LIMITACIONES.md.': 'Free databases (MPL-2.0) from SuiteNova on top of SQLite. Saves .sqlite files; it does not open Access files (.accdb, .mdb). See docs/LIMITACIONES.md.',
+  'Bases de datos libres (MPL-2.0) de SuiteNova sobre SQLite. Guarda en archivos .sqlite y abre archivos de Access (.accdb, .mdb): tablas, datos, relaciones y consultas. Consulta docs/LIMITACIONES.md.': 'Free databases (MPL-2.0) from SuiteNova on top of SQLite. Saves .sqlite files and opens Access files (.accdb, .mdb): tables, data, relationships and queries. See docs/LIMITACIONES.md.',
   'Nuevo / Abrir / Guardar': 'New / Open / Save',
   'Ejecutar la consulta': 'Run the query',
   'Cerrar pestaña ': 'Close tab ',

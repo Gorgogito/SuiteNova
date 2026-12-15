@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fase 1 hecha.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 y 2 hechas.
 
 ## 1. Cómo se comparó
 
@@ -87,3 +87,22 @@ adjuntos, que ya existen): se corrigen en la fase 1.
   `Round(2.5)` daba 3 (Access, 2), **también en expresiones de informes**; `'a' + 'b'` daba 0; `= -1` en un Sí/No no
   encontraba nada; el valor predeterminado «hoy» era el día UTC.
 - Pruebas: `access-sql.test.ts` y `scripts/e2e-base-access.mjs`. Lo que queda está en `LIMITACIONES.md`.
+
+### Fase 2 — Abrir `.accdb` y `.mdb` (2026-12-15)
+
+- **Módulo** `base-core/src/access-import.ts` (`importAccess`): lee con `mdb-reader` 3.2.2 y con un lector propio de la
+  página de definición de cada tabla (índices, claves, hipervínculos: la biblioteca no los da) y de `LvProp` (propiedades
+  de los campos). «Abrir» crea una base nueva sin guardar y muestra el informe (`dlg-access.tsx`).
+- **Consultas:** Access guarda las partes (`MSysQueries`), no el texto: se reconstruye el SQL (`queryToSql`: selección,
+  totales, parámetros, `TOP`, referencias cruzadas, unión, anexar, actualizar, eliminar, crear tabla, combinaciones en
+  cadena). 31 de 33 iguales al texto de Access y 2 con diferencias sin efecto; 25 resultados idénticos ejecutándolas.
+- **En la fase 1 faltaba:** una consulta guardada no se podía usar como tabla en otra (`FROM Activos`) y la celda vacía
+  de una referencia cruzada con `Count` salía 0 (Access, vacía); ambas se arreglaron aquí.
+- **En el navegador** `mdb-reader` necesita `Buffer` y dos paquetes que piden flujos de Node y `process`
+  (`create-hash`, `browserify-aes`): se sustituyen, solo en Vite, por `src/shims/mdb-*.ts` sobre `@noble/hashes` y
+  `@noble/ciphers`. Con contraseña probado en el navegador (Access 2010, cifrado) con la correcta y con una errónea.
+- **Pruebas:** `access-import.test.ts` (reconstrucción de consultas con filas reales; con `ACCESS_SAMPLES=<carpeta>` abre
+  los archivos hechos por Access: `rica.accdb`, `jet4.mdb`, `pwd.accdb`, `adj.accdb`) y `scripts/e2e-base-open-access.mjs`
+  (`--sample`). Los archivos de muestra no están en el repositorio.
+- **Sin probar:** Access 97 (este Access no crea Jet 3), campos de varios valores, bases de cientos de MB, tablas
+  vinculadas.

@@ -274,13 +274,26 @@ export class BaseDb {
   }
 
   /** What SQLite runs for a statement written as in Access. */
-  toSqlite(sql: string): Translated {
+  toSqlite(sql: string, depth = 0): Translated {
     const column = (s: string) => (this.db.exec(s)[0]?.values ?? []).map((r) => r[0]);
     let booleans: Set<string> | null = null;
     return translateAccessSql(sql, {
       distinct: column,
+      query: (name) => this.savedQuerySql(name, depth),
       booleans: () => (booleans ??= new Set(column("SELECT lower(p.name) FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' AND upper(p.type) = 'BOOLEAN'").map(String))),
     });
+  }
+
+  /** The SQLite text of a saved query (written in SQL or made in the designer), to use it as a table; null when there is none or a table has that name. */
+  private savedQuerySql(name: string, depth: number): string | null {
+    if (depth > 12) throw new Error('Las consultas se usan unas a otras en círculo.');
+    if (this.tableNames().some((t) => t.toLowerCase() === name.toLowerCase())) return null;
+    const hit = this.objects('query').find((n) => n.toLowerCase() === name.toLowerCase());
+    const def = hit ? this.getObject<{ mode: 'sql' | 'design'; sql: string; design: QueryDesign }>('query', hit) : null;
+    if (!def) return null;
+    if (def.mode !== 'design') return this.toSqlite(def.sql, depth + 1).sql.replace(/[;\s]+$/, '');
+    const made = this.designSql(def.design, { resolveQuery: (n) => this.savedQuerySql(n, depth + 1) ?? `SELECT * FROM ${q(n)}` });
+    return made.params.length ? null : made.sql.replace(/[;\s]+$/, '');
   }
 
   dirty = false;
@@ -296,7 +309,7 @@ export class BaseDb {
         db.exec('SELECT count(*) FROM sqlite_master');
       } catch (e) {
         db.close();
-        throw new Error('El archivo no es una base de datos SQLite válida (los archivos de Access .accdb/.mdb no se pueden abrir).');
+        throw new Error('El archivo no es una base de datos SQLite válida.');
       }
     }
     return new BaseDb(db, SQL);
@@ -1268,6 +1281,56 @@ export class BaseDb {
   }
 
   // ---------- import ----------
+
+  /** Runs SQLite as it is (no Access translation, no undo step): for the importers, which build the whole file. */
+  runTrusted(sql: string, params?: unknown[]): void {
+    this.db.run(sql, params as never[] | undefined);
+    this.dirty = true;
+  }
+
+  /** Inserts many rows with one prepared statement, inside a transaction. */
+  insertBulk(table: string, columns: string[], rows: Iterable<unknown[]>): number {
+    const stmt = this.db.prepare(`INSERT INTO ${q(table)} (${columns.map(q).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`);
+    let n = 0;
+    this.db.run('BEGIN');
+    try {
+      for (const r of rows) {
+        stmt.run(r as never[]);
+        n++;
+      }
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      throw e;
+    } finally {
+      stmt.free();
+    }
+    this.dirty = true;
+    return n;
+  }
+
+  /** Does SQLite accept this statement (after the Access translation)? Returns the reason when it does not; nothing is run. */
+  checkSql(sql: string): string | null {
+    try {
+      const t = this.toSqlite(sql).sql;
+      for (const one of t.split(/;\s*(?=\S)/)) this.db.prepare(one.replace(/;\s*$/, '')).free();
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
+  /** Rows that point at a record that does not exist, by table (the key of a relationship that Access did not enforce). */
+  orphanRows(): { table: string; parent: string; rows: number }[] {
+    const out = new Map<string, { table: string; parent: string; rows: number }>();
+    for (const r of this.db.exec('PRAGMA foreign_key_check')[0]?.values ?? []) {
+      const k = `${r[0]}|${r[2]}`;
+      const e = out.get(k) ?? { table: String(r[0]), parent: String(r[2]), rows: 0 };
+      e.rows++;
+      out.set(k, e);
+    }
+    return [...out.values()];
+  }
 
   /** Create a table from text rows. The first row is the header when `header` is true. Returns the table name. */
   importRows(baseName: string, rows: string[][], opts: { header?: boolean } = {}): { table: string; rows: number } {

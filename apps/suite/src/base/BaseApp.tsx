@@ -1,7 +1,7 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
 import { Workbook, formatValue, isDateFormat, type Scalar } from '@suitenova/calc-engine';
-import { decryptDb, isEncrypted, parseCsv, toCsv } from '@suitenova/base-core';
+import { AccessPasswordError, decryptDb, isAccessFile, isEncrypted, parseCsv, toCsv } from '@suitenova/base-core';
 import { readXlsx } from '@suitenova/xlsx-io';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -18,6 +18,7 @@ import { ModuleEditor } from './ModuleEditor';
 import { TableDatasheet } from './Datasheet';
 import { useRestorePage } from './dlg-sheet';
 import { FilesDialog } from './dlg-files';
+import { AccessReportDialog } from './dlg-access';
 import { CompactDialog, PasswordDialog } from './dlg-tools';
 import { FormWizardDialog } from './dlg-fwiz';
 import { QueryWizardDialog } from './dlg-qwiz';
@@ -32,6 +33,7 @@ import './base.css';
 import { VERSION } from '../version';
 
 const DB_FILTERS = [{ name: 'Base de datos SQLite', extensions: ['sqlite', 'sqlite3', 'db'] }];
+const OPEN_FILTERS = [{ name: 'Bases de datos (SQLite y Access)', extensions: ['sqlite', 'sqlite3', 'db', 'accdb', 'mdb'] }];
 const AUTOSAVE_MS = 1500;
 const clean = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Datos';
 
@@ -335,9 +337,20 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
   });
 
   const [locked, setLocked] = useState<{ name: string; path: string | null; data: Uint8Array } | null>(null);
+  /** an Access file that asks for its password */
+  const [lockedAccess, setLockedAccess] = useState<{ name: string; data: Uint8Array } | null>(null);
   const loadFile = useCallback(
     async (file: { name: string; path: string | null; data: Uint8Array }) => {
       try {
+        if (isAccessFile(file.data)) {
+          try {
+            await ctl.openAccess(file.data, file.name);
+          } catch (e) {
+            if (e instanceof AccessPasswordError) return void setLockedAccess(file);
+            throw e;
+          }
+          return;
+        }
         if (isEncrypted(file.data)) return void setLocked(file);
         ctl.openBytes(file.data, file.name, file.path);
         addRecent({ path: file.path, name: file.name, app: 'base' });
@@ -355,7 +368,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
       newWindow: () => void openModuleWindow('base', module.name),
       open: async () => {
         if (ctl.dirty && !window.confirm(t('Hay cambios sin guardar. ¿Abrir otro archivo y descartarlos?'))) return;
-        const f = await pickAndRead(DB_FILTERS).catch((e) => {
+        const f = await pickAndRead(OPEN_FILTERS).catch((e) => {
           window.alert(String(e));
           return null;
         });
@@ -592,12 +605,29 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
             }}
           />
         )}
+        {lockedAccess && (
+          <PasswordDialog
+            mode="open"
+            name={lockedAccess.name}
+            onCancel={() => setLockedAccess(null)}
+            onOk={async (pw) => {
+              try {
+                await ctl.openAccess(lockedAccess.data, lockedAccess.name, pw);
+                setLockedAccess(null);
+                return null;
+              } catch (e) {
+                return e instanceof AccessPasswordError ? t('La contraseña no es correcta.') : (e as Error).message;
+              }
+            }}
+          />
+        )}
+        {ctl.xDialog?.kind === 'accessReport' && <AccessReportDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'files' && <FilesDialog ctl={ctl} />}
         {(ctl.xDialog?.kind === 'wizDups' || ctl.xDialog?.kind === 'wizUnmatched') && <QueryWizardDialog ctl={ctl} kind={ctl.xDialog.kind === 'wizDups' ? 'dups' : 'unmatched'} />}
         {dialog === 'about' && (
           <Modal title={t('Acerca de Nova Base')} onClose={() => setDialog(null)}>
             <p>Nova Base {VERSION}</p>
-            <p>{t('Bases de datos libres (MPL-2.0) de SuiteNova sobre SQLite. Guarda en archivos .sqlite; no abre archivos de Access (.accdb, .mdb). Consulta docs/LIMITACIONES.md.')}</p>
+            <p>{t('Bases de datos libres (MPL-2.0) de SuiteNova sobre SQLite. Guarda en archivos .sqlite y abre archivos de Access (.accdb, .mdb): tablas, datos, relaciones y consultas. Consulta docs/LIMITACIONES.md.')}</p>
           </Modal>
         )}
         {dialog === 'shortcuts' && (

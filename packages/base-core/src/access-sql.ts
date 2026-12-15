@@ -8,6 +8,8 @@ export interface AccessContext {
   distinct?: (sql: string) => unknown[];
   /** The names (in lower case) of the Yes/No fields: True is -1 in Access and 1 here. */
   booleans?: () => Set<string>;
+  /** The SQLite text of a saved query with this name (null when there is none, or when a table has that name): it can be used as a table. */
+  query?: (name: string) => string | null;
 }
 
 export interface FieldHint {
@@ -316,6 +318,54 @@ function words(items: Item[]): Item[] {
   });
 }
 
+/** `WITH OWNERACCESS OPTION` (run with the permissions of the owner) means nothing here. */
+function dropOwnerAccess(items: Item[]): Item[] {
+  const out: Item[] = [];
+  for (let at = 0; at < items.length; at++) {
+    const i = items[at]!;
+    if (isGroup(i)) {
+      out.push({ k: 'group', items: dropOwnerAccess(i.items) });
+      continue;
+    }
+    const rest = solid(items.slice(at));
+    if (low(i) === 'with' && low(rest[1]) === 'owneraccess' && low(rest[2]) === 'option') {
+      at = items.indexOf(rest[2]!, at);
+      continue;
+    }
+    out.push(i);
+  }
+  return out;
+}
+
+/** A saved query written where a table goes (`FROM Activos`) is the query itself, as a subquery with the same name. */
+function savedQueries(items: Item[], ctx: AccessContext): Item[] {
+  if (!ctx.query) return items;
+  const out: Item[] = [];
+  for (let at = 0; at < items.length; at++) {
+    const i = items[at]!;
+    if (isGroup(i)) {
+      out.push({ k: 'group', items: savedQueries(i.items, ctx) });
+      continue;
+    }
+    out.push(i);
+    if (!['from', 'join'].includes(low(i))) continue;
+    // `FROM a, b` and `JOIN` both lead to a name; only the first name after the keyword is looked at
+    let n = at + 1;
+    while (items[n]?.k === 'ws') n++;
+    const name = items[n];
+    if (!name || isGroup(name) || !['word', 'brk', 'dq', 'tick'].includes(name.k) || (name.k === 'word' && KEYWORDS.has(low(name)))) continue;
+    const sql = ctx.query(bare(name));
+    if (sql === null) continue;
+    let m = n + 1;
+    while (items[m]?.k === 'ws') m++;
+    const next = items[m];
+    const alias = !!next && !isGroup(next) && (low(next) === 'as' || (next.k === 'word' && !KEYWORDS.has(low(next)) && !['.', ',', ';', ')'].includes(next.t)));
+    out.push(...items.slice(at + 1, n), raw(`(${sql})${alias ? '' : ` AS ${ident(bare(name))}`}`));
+    at = n;
+  }
+  return out;
+}
+
 /** `SELECT TOP n [PERCENT]` becomes a LIMIT at the end of its level. */
 function top(items: Item[]): Item[] {
   const out = items.map((i) => (isGroup(i) ? { k: 'group' as const, items: top(i.items) } : i));
@@ -466,7 +516,9 @@ function crosstab(items: Item[], ctx: AccessContext): string {
   const inside = text(arg.items).trim();
   const cases = values.map((v) => {
     const test = v === null ? `(${col}) IS NULL` : `(${col}) = ${typeof v === 'number' ? v : lit(String(v))}`;
-    return `${fn.t}(CASE WHEN ${test} THEN ${inside === '*' ? '1' : inside} END) AS ${ident(v === null ? '<>' : String(v))}`;
+    const cell = `${fn.t}(CASE WHEN ${test} THEN ${inside === '*' ? '1' : inside} END)`;
+    // a cell without records is empty in Access; Count would say 0
+    return `${low(fn) === 'count' ? `NULLIF(${cell}, 0)` : cell} AS ${ident(v === null ? '<>' : String(v))}`;
   });
   const rows = text(items.slice(select + 1, from)).trim();
   return `SELECT ${[rows, ...cases].join(', ')} ${source} ${text(items.slice(group, order < 0 ? pivot : order)).trim()} ${order < 0 ? '' : text(items.slice(order, pivot)).trim()}`;
@@ -505,7 +557,7 @@ function selectList(before: Item[], after: Item[]): Item[] {
 function statement(items: Item[], ctx: AccessContext, hints: FieldHint[]): string {
   const first = low(solid(items)[0]);
   if (!first) return text(items);
-  const plain = words(items);
+  const plain = savedQueries(words(dropOwnerAccess(items)), ctx);
   const ddl = definition(plain, hints);
   if (ddl) return text(ddl);
   if (first === 'create' && find(plain, 0, 'select') < 0) return text(plain);

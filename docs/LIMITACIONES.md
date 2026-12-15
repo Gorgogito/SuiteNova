@@ -521,10 +521,10 @@ Este documento se actualiza con cada fase. Lo que no está aquí listado como "s
 ## Nova Base (Fases 4 y 8, beta)
 
 ### Lo que es y lo que no
-- **Nova Base todavía NO abre archivos de Access (`.accdb`, `.mdb`)** ni los escribe; al intentar abrir uno se rechaza con un mensaje claro. Leerlos es posible y es la fase 2 de `docs/diseno-base-access.md`.
+- **Nova Base abre archivos de Access (`.accdb`, `.mdb`) como una base nueva, pero no los escribe** (ver «Abrir archivos de Access»). De ellos trae tablas, datos, claves, índices, relaciones, propiedades de los campos y consultas; **no trae formularios, informes, macros ni módulos** (el informe de apertura los nombra).
 - **No ejecuta VBA.** No hay un intérprete libre de VBA ni del modelo de objetos de Office/Access. Nova Base trae en su lugar **Nova Basic**, un subconjunto de VBA hecho para este programa (ver más abajo): el código sencillo de VBA que solo usa lo soportado suele funcionar copiándolo, pero **un proyecto de VBA real no se importa ni se ejecuta**.
 - Las bases de datos son archivos **SQLite 3** estándar (`.sqlite`, `.sqlite3`, `.db`). Las consultas, formularios, informes, macros y módulos guardados viven dentro del propio archivo, en una tabla interna (`__nova_objects`) que otras herramientas ven como una tabla más.
-- Para migrar desde Access: exportar las tablas desde Access a CSV o Excel e importarlas con "Datos externos".
+- Para migrar desde Access: abrir el `.accdb` o el `.mdb` con «Abrir» (copia las tablas y consultas a una base nueva; el archivo de Access no se toca). Para devolver datos a Access, exportar a CSV o Excel.
 
 ### SQL de Access (ronda 2, fase 1)
 La vista SQL, las consultas guardadas, `CurrentDb.Execute`, la acción «Ejecutar SQL» y las condiciones de `DLookup` y de
@@ -548,6 +548,46 @@ Diferencias que quedan:
 - Una **vista** (`CREATE VIEW`) que use funciones de Access queda guardada con funciones propias de Nova: otros programas
   de SQLite no la podrán abrir. Dentro de disparadores y de `CHECK` no se traduce nada.
 - `Date()` y `Now()` son los del equipo. En un campo calculado siguen sin admitirse.
+- **Una consulta guardada se puede usar como tabla en otra** (`FROM Activos`, `JOIN Activos AS a`), también si se hizo en el diseñador; si hay una tabla con ese nombre, gana la tabla. Una consulta de diseñador con parámetros no se puede usar así.
+- `WITH OWNERACCESS OPTION` se ignora (no hay permisos por usuario). En una referencia cruzada, una celda sin registros queda vacía también cuando se cuenta (antes salía 0).
+
+### Abrir archivos de Access (ronda 2, fase 2)
+«Abrir» acepta `.accdb` y `.mdb`. Crea una base **nueva y sin guardar** (`nombre.sqlite`) con una copia; el archivo de Access
+no se modifica y no se puede guardar de vuelta como `.accdb`. Se lee con `mdb-reader` (MIT) y con un lector propio de la
+definición de las tablas. Al terminar, un informe dice qué llegó y qué no. Comparado con Access 16 sobre un archivo hecho
+por Access (7 tablas, 33 consultas): 31 consultas se reconstruyeron con el mismo SQL y 2 con una diferencia que no cambia
+nada (el orden de dos condiciones unidas por `AND` y `Text (255)` escrito como `Text`); las 25 selecciones, uniones y
+referencias cruzadas que se pueden ejecutar sin parámetros dan los mismos registros que en Access. Las consultas de acción
+no se compararon ejecutándolas.
+
+Lo que llega: tablas, datos (con tildes, fechas con hora, adjuntos), tipos (Sí/No, byte/entero/largo, moneda, simple y
+doble, fecha, texto, memo, hipervínculo, adjunto, GUID), autonumérico, clave principal (también de varios campos),
+índices con su orden y sus únicos, relaciones con sus actualizaciones y eliminaciones en cascada (también de varios
+campos), y de cada campo: obligatorio, valor predeterminado, título, descripción, formato, decimales, máscara, regla de
+validación y su texto, y la lista desplegable (lista de valores, o tabla con columna de valor y de texto). Las consultas
+(selección, totales, parámetros, referencias cruzadas, unión, anexar, actualizar, eliminar y crear tabla) vuelven como
+SQL de Access, que se traduce al ejecutarlas (fase 1); una consulta que usa otra consulta como tabla funciona.
+
+Lo que no llega, y el informe lo dice:
+- **Formularios, informes, macros y módulos** (fase 3). Tampoco las páginas de acceso a datos, las especificaciones de
+  importación ni las tablas vinculadas (a otras bases de Access o por ODBC): se nombran y se dejan fuera.
+- **Campos de objeto OLE y binarios:** el campo llega vacío (el informe cuenta cuántos valores había).
+- **Consultas de definición de datos, de paso a través y las que leen un control de un formulario (`Forms!…`):** las dos
+  primeras no se importan; la tercera se guarda con un aviso porque no se puede ejecutar sin el formulario.
+- **Una relación que Access no hacía cumplir** se deja sin relación. Una que sí, pero cuyos datos ya traen registros
+  huérfanos, se avisa con el número de registros.
+- **Un archivo con contraseña** pide la contraseña (se prueba en el navegador y en la aplicación). Sus páginas de
+  definición van cifradas: llega **sin índices ni clave principal** (el autonumérico se toma como clave) y el informe lo dice.
+- **Access 97 (`.mdb` de Jet 3):** los datos y las consultas se leen con la misma biblioteca, pero los índices y las
+  claves no se leen, y **no se probó** con ningún archivo real (este equipo no puede crearlos).
+- **Campos de varios valores** (lista con varios elementos): sin probar. Los datos adjuntos de más de 5 MB o más de 20 por
+  campo se dejan fuera con un aviso.
+- El formato **Moneda** llega con el código USD (Access usa la moneda de Windows); se cambia en las propiedades del campo.
+  El formato «Fecha corta» de un campo con hora muestra también la hora (Access solo la fecha).
+- Los índices que Access crea por su cuenta para las relaciones no se copian (SQLite no los necesita para que se cumplan).
+  Un índice «Ignorar nulos» se copia como un índice normal.
+- Un valor predeterminado que es una expresión (`=Fecha()+30`) no se trae; `Date()`, `Now()`, números, textos y Sí/No sí.
+- Rendimiento: una tabla de 65 536 registros se abre en menos de un segundo. Archivos de cientos de MB no se probaron.
 
 ### Consultas (diseñador)
 - Tipos: **selección, referencias cruzadas, unión, anexar, actualizar, eliminar y crear tabla**. Una o varias tablas unidas por igualdad (combinación interna; al marcar tablas relacionadas la combinación se propone sola), filas de criterios (las condiciones de una fila se combinan con Y; las filas, con O), orden, valores únicos, límite, **campos calculados**, **totales** (agrupar, suma, promedio, cuenta, mín, máx, "donde", expresión; criterios sobre un total van en `HAVING`) y **parámetros** `[Nombre]` (el valor se pide en la propia consulta y se pasa **enlazado**, nunca pegado en el SQL).

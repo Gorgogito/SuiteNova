@@ -130,3 +130,33 @@ describe('the same answer as Access 16', () => {
     expect(one("SELECT Format(2.5,'0.00')")).toBe(`2${point}50`);
   });
 });
+
+describe('queries saved in the database, as Access has them', () => {
+  it('a saved query is a table of another statement (SQL or designer), with its own name', () => {
+    db.saveObject('query', 'Activos', { mode: 'sql', sql: "SELECT Num, Cliente FROM Pedidos WHERE Activo = True ORDER BY Num;", design: { tables: [], fields: [] } });
+    db.saveObject('query', 'ActivosYa', { mode: 'sql', sql: 'SELECT Cliente FROM Activos', design: { tables: [], fields: [] } });
+    expect(col('SELECT Cliente FROM Activos')).toEqual(['Ana']);
+    expect(col('SELECT a.Cliente FROM Activos AS a INNER JOIN Pedidos AS p ON a.Num = p.Num')).toEqual(['Ana']);
+    expect(col('SELECT [Activos].Cliente FROM [Activos] WHERE Activos.Num > 0')).toEqual(['Ana']);
+    expect(col('SELECT Cliente FROM ActivosYa')).toEqual(['Ana']);
+    // a table with that name wins
+    db.execute('CREATE TABLE Activos (Cliente TEXT)');
+    expect(col('SELECT Cliente FROM Activos')).toEqual([]);
+    db.dropTable('Activos');
+    db.deleteObject('query', 'Activos');
+    db.deleteObject('query', 'ActivosYa');
+  });
+  it('queries that use each other in a circle say so', () => {
+    db.saveObject('query', 'Ida', { mode: 'sql', sql: 'SELECT * FROM Vuelta', design: { tables: [], fields: [] } });
+    db.saveObject('query', 'Vuelta', { mode: 'sql', sql: 'SELECT * FROM Ida', design: { tables: [], fields: [] } });
+    expect(() => db.execute('SELECT * FROM Ida')).toThrow(/en círculo/);
+    db.deleteObject('query', 'Ida');
+    db.deleteObject('query', 'Vuelta');
+  });
+  it('WITH OWNERACCESS OPTION means nothing here', () => {
+    expect(col('SELECT Cliente FROM Pedidos WITH OWNERACCESS OPTION')).toEqual(['Ana', 'Luis']);
+  });
+  it('a crosstab cell without records is empty, also when it counts', () => {
+    expect(db.execute('TRANSFORM Count(Num) SELECT Cliente FROM Pedidos GROUP BY Cliente PIVOT Importe In (99.9, 250)').rows).toEqual([['Ana', 1, null], ['Luis', null, 1]]);
+  });
+});

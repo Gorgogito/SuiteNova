@@ -16,6 +16,8 @@
     "@fontsource/caladea": "^5.3.1",
     "@fontsource/carlito": "^5.3.1",
     "@kenjiuno/msgreader": "1.29.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@suitenova/base-core": "workspace:*",
     "@suitenova/calc-engine": "workspace:*",
     "@suitenova/chart-core": "workspace:*",

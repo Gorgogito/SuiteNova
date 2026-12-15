@@ -1,4 +1,4 @@
-import { BaseDb, applyFieldKinds, basic, encryptDb, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
+import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, type AccessReport, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
 import { BaseRuntime, type ModuleDef } from './runtime';
 
 type MacroDef = basic.MacroDef;
@@ -92,8 +92,8 @@ export interface SheetDialog {
 
 /** Dialogs for importing, exporting, copying tables and documenting the database. */
 export interface ExchangeDialog {
-  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'files' | 'compact' | 'password';
-  arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport };
+  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'files' | 'compact' | 'password' | 'accessReport';
+  arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string };
 }
 
 export class BaseCtl {
@@ -205,6 +205,20 @@ export class BaseCtl {
 
   newDb(): void {
     this.reset(BaseDb.open(this.db!.SQL), null, null);
+  }
+
+  /**
+   * Opens an Access file (.accdb, .mdb) as a new database, not saved yet: tables, data, keys, indexes, relationships and queries come across.
+   * The Access file is not touched. Throws AccessPasswordError when it needs a password (or the one given is wrong).
+   */
+  async openAccess(bytes: Uint8Array, fileName: string, password?: string): Promise<AccessReport> {
+    const { db, report } = await importAccess(this.db!.SQL, bytes, { password });
+    this.reset(db, `${fileName.replace(/\.(accdb|mdb)$/i, '')}.sqlite`, null);
+    this.dirty = true;
+    db.dirty = true;
+    this.xDialog = { kind: 'accessReport', arg: { access: report, from: fileName } };
+    this.touch();
+    return report;
   }
 
   openBytes(bytes: Uint8Array, name: string, path: string | null): void {
