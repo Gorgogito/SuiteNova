@@ -1,6 +1,6 @@
 # Nova Slides frente a Microsoft PowerPoint, ronda 3
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 7 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Las 8 fases hechas.
 
 ## 1. Cómo se comparó
 
@@ -161,3 +161,15 @@ PowerPoint y captura de cada diapositiva en Nova junto a la exportación de Powe
 - **Corregido de paso (fallo anterior):** un objeto incrustado hecho con PowerPoint se veía vacío y se perdía al guardar.
 - **Insertar:** *Objeto* desde un archivo de Office y *Grabación de pantalla*; PowerPoint abre ambos.
 - **Queda para la fase 8:** menú contextual (no existe en Slides), cinta y atajos.
+
+### Fase 8 — cierre (2026-12-14)
+
+- **Menús del botón derecho** (no existían) en objeto, diapositiva, miniatura y sección, también con Mayús+F10.
+- **Cinta y atajos:** pestaña *Grabar*; atajos que faltaban (Ctrl+H, Ctrl+Espacio, Ctrl+[ y ], F12, Alt+F5, Alt+F9,
+  Mayús+F9, Alt+F10, moverse entre diapositivas y mover diapositivas con el teclado).
+- **Corregido:** en una presentación recién abierta, *Diseño*, *Ocultar*, *Duplicar* y *Eliminar diapositiva* no hacían
+  nada hasta hacer clic en una miniatura.
+- **Accesibilidad:** revisados pestañas, paneles y diálogos: controles con nombre, foco dentro del diálogo y Esc.
+- **100 diapositivas:** todo por debajo de 0,3 s en el equipo de desarrollo.
+- **`.ppt`:** además del texto, formas, imágenes, formato, fondo y notas; comparado con PowerPoint 16.
+- **Versión 0.0.21.**

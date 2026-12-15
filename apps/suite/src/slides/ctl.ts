@@ -138,7 +138,16 @@ export class SlidesCtl {
   /** selected element ids on the current slide */
   selection: string[] = [];
   /** selected slides in the thumbnail pane (always includes the current one) */
-  selSlides: string[] = [];
+  private pickedSlides: string[] = [];
+  /** the slides the slide commands act on: those picked in the thumbnails, or else the one on screen */
+  get selSlides(): string[] {
+    const here = this.deck.slides;
+    const picked = this.pickedSlides.filter((id) => here.some((s) => s.id === id));
+    return picked.length ? picked : here[this.index] ? [here[this.index]!.id] : [];
+  }
+  set selSlides(ids: string[]) {
+    this.pickedSlides = ids;
+  }
   editing: string | null = null;
   /** the selected cells of a table: anchor and focus */
   private cellSel: { id: string; ar: number; ac: number; fr: number; fc: number } | null = null;

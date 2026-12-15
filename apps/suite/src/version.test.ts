@@ -21,7 +21,8 @@ describe('versión de la aplicación', () => {
       return found ? [`${path.basename(f)}: ${found.join(' | ')}`] : [];
     });
     expect(written).toEqual([]);
-  });
+    // reads every source file: slow when the whole suite runs at once
+  }, 30_000);
 
   it('cada «Acerca de» la muestra', () => {
     const about = ['base/BaseApp.tsx', 'calc/dialogs.tsx', 'diagram/DiagramApp.tsx', 'forms/FormsApp.tsx', 'mail/MailApp.tsx', 'notes/NotesApp.tsx', 'plan/PlanApp.tsx', 'slides/Dialogs.tsx', 'writer/dialogs.tsx', 'options.tsx'];

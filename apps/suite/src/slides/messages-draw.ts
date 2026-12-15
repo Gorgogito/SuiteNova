@@ -3,6 +3,15 @@ import { registerMessages } from '@suitenova/core-ui';
 // English for the Draw tab, Insert > Object and the screen recording.
 registerMessages('en', {
   'Dibujar': 'Draw',
+  'Grabar': 'Record',
+  'Sección': 'Section',
+  'Modificar texto': 'Edit Text',
+  'Mover sección arriba': 'Move Section Up',
+  'Mover sección abajo': 'Move Section Down',
+  'Quitar sección': 'Remove Section',
+  'Quitar sección y sus diapositivas': 'Remove Section and Slides',
+  'Quitar todas las secciones': 'Remove All Sections',
+  'Mover sección': 'Move section',
   'Plumas': 'Pens',
   'Convertir': 'Convert',
   'Color y grosor': 'Color and Thickness',

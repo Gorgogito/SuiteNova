@@ -935,6 +935,11 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
       e.preventDefault();
       const d = e.shiftKey ? 1 : e.altKey ? 0.25 : 6;
       ctl.moveBy(e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0, e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0);
+    } else if (!ctl.selection.length && !mod && (e.key === 'PageDown' || e.key === 'PageUp' || e.key === 'Home' || e.key === 'End' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      // with nothing selected these keys move between slides, as in PowerPoint
+      e.preventDefault();
+      const back = e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+      ctl.goTo(e.key === 'Home' ? 0 : e.key === 'End' ? deck.slides.length - 1 : Math.max(0, Math.min(deck.slides.length - 1, ctl.index + (back ? -1 : 1))));
     } else if (e.key === 'Tab' && slide.shapes.length) {
       e.preventDefault();
       const ids = slide.shapes.filter((s) => !s.hidden).map((s) => s.id);
@@ -968,7 +973,15 @@ export function Stage({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Reac
   const warpHandles = warpBox ? warpAdjustHandles(warpBox.warp.prst, warpBox.w, warpBox.h, warpBox.warp.adj ?? {}) : [];
 
   return (
-    <div ref={wrap} className={`sl-stagearea tool-${ctl.tool.kind}${ctl.painter ? ' painter-on' : ''}`} tabIndex={0} onKeyDown={onKeyDown} onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })} data-testid="stage-area" onContextMenu={(e) => onContext?.(e, hit(toSlide(e))?.id ?? null)}>
+    <div ref={wrap} className={`sl-stagearea tool-${ctl.tool.kind}${ctl.painter ? ' painter-on' : ''}`} tabIndex={0} onKeyDown={onKeyDown} onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })} data-testid="stage-area" onContextMenu={(e) => {
+      // inside a text being edited the editor has its own menu (spelling)
+      if (!onContext || (e.target as HTMLElement).closest('.sl-edit-wrap, input, textarea, audio, video')) return;
+      // opened with the keyboard (Shift+F10, the menu key) it is about the selection, not what is under the middle of the area
+      const id = e.button === 2 ? (hit(toSlide(e))?.id ?? null) : (ctl.selection[0] ?? null);
+      if (id && !ctl.selection.includes(id)) ctl.select([id]);
+      if (!id) ctl.select([]);
+      onContext(e, id);
+    }}>
       <div className="sl-stagewrap" style={{ width: w * zoom, height: h * zoom }}>
         {ctl.showRuler && <Rulers w={w} h={h} zoom={zoom} onStart={startRulerGuide} />}
         <div ref={surface} className="sl-surface" style={{ width: w, height: h, transform: `scale(${zoom})`, transformOrigin: '0 0' }} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick}>

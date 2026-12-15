@@ -151,7 +151,16 @@ export function Thumbs({ ctl, onContext }: { ctl: SlidesCtl; onContext?: (e: Rea
             onContext?.(e, s.id);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') (e.preventDefault(), ctl.goTo(slideIndex(deck, s.id) + 1));
+            const mod = e.ctrlKey || e.metaKey;
+            // Ctrl+flechas mueve la diapositiva; con Mayús, al principio o al final
+            if (mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+              e.preventDefault();
+              const up = e.key === 'ArrowUp';
+              const to = e.shiftKey ? (up ? 0 : deck.slides.length - 1) : Math.max(0, Math.min(deck.slides.length - 1, ctl.index + (up ? -1 : 1)));
+              ctl.moveSlidesTo(ctl.selSlides, to);
+            } else if (e.key === 'Home') (e.preventDefault(), ctl.goTo(0));
+            else if (e.key === 'End') (e.preventDefault(), ctl.goTo(deck.slides.length - 1));
+            else if (e.key === 'ArrowDown') (e.preventDefault(), ctl.goTo(slideIndex(deck, s.id) + 1));
             else if (e.key === 'ArrowUp') (e.preventDefault(), ctl.goTo(slideIndex(deck, s.id) - 1));
             else if (e.key === 'Delete') (e.preventDefault(), ctl.deleteSlides());
             else if (e.key === 'Enter') (e.preventDefault(), ctl.newSlide());

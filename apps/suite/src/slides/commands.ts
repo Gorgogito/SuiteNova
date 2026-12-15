@@ -129,7 +129,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.new', label: 'Presentación nueva', icon: 'new', shortcut: 'Ctrl+N', run: () => ui.newWindow() });
   add({ id: 'slides.open', label: 'Abrir…', icon: 'open', shortcut: 'Ctrl+O', run: () => void ui.open() });
   add({ id: 'slides.save', label: 'Guardar', icon: 'save', shortcut: 'Ctrl+S', description: 'Guarda la presentación como archivo de PowerPoint (.pptx).', run: () => void ui.save(false) });
-  add({ id: 'slides.saveAs', label: 'Guardar como…', icon: 'save', shortcut: 'Ctrl+Shift+S', run: () => void ui.save(true) });
+  add({ id: 'slides.saveAs', label: 'Guardar como…', icon: 'save', shortcut: ['Ctrl+Shift+S', 'F12'], run: () => void ui.save(true) });
   add({ id: 'slides.export.pdf', label: 'Exportar a PDF (imprimir)…', icon: 'exportFile', run: () => void ui.exportAs('pdf') });
   add({ id: 'slides.export.pptx', label: 'Exportar como presentación de PowerPoint (.pptx)…', icon: 'exportFile', run: () => void ui.exportAs('pptx') });
   add({ id: 'slides.export.ppsx', label: 'Exportar como presentación con diapositivas (.ppsx)…', icon: 'exportFile', run: () => void ui.exportAs('ppsx') });
@@ -234,11 +234,11 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   tog('slides.italic', 'Cursiva', 'italic', 'i', 'Ctrl+I');
   tog('slides.underline', 'Subrayado', 'underline', 'u', 'Ctrl+U', 'sng', undefined);
   tog('slides.strike', 'Tachado', 'strike', 'strike', 'Ctrl+5', 'sng', undefined);
-  add({ id: 'slides.fontGrow', label: 'Aumentar tamaño de fuente', icon: 'plus', shortcut: 'Ctrl+Shift+>', enabled: text, run: () => applyRun(c, (r) => ({ ...r, sz: nextSize(runProps().sz ?? 18, true) })) });
-  add({ id: 'slides.fontShrink', label: 'Disminuir tamaño de fuente', icon: 'minus', shortcut: 'Ctrl+Shift+<', enabled: text, run: () => applyRun(c, (r) => ({ ...r, sz: nextSize(runProps().sz ?? 18, false) })) });
+  add({ id: 'slides.fontGrow', label: 'Aumentar tamaño de fuente', icon: 'plus', shortcut: ['Ctrl+Shift+>', 'Ctrl+]'], enabled: text, run: () => applyRun(c, (r) => ({ ...r, sz: nextSize(runProps().sz ?? 18, true) })) });
+  add({ id: 'slides.fontShrink', label: 'Disminuir tamaño de fuente', icon: 'minus', shortcut: ['Ctrl+Shift+<', 'Ctrl+['], enabled: text, run: () => applyRun(c, (r) => ({ ...r, sz: nextSize(runProps().sz ?? 18, false) })) });
   add({ id: 'slides.superscript', label: 'Superíndice', icon: 'superscript', shortcut: 'Ctrl+Shift++', enabled: text, checked: () => (runProps().baseline ?? 0) > 0, run: () => applyRun(c, (r) => (runProps().baseline && runProps().baseline! > 0 ? { ...r, baseline: undefined } : { ...r, baseline: 30 })) });
   add({ id: 'slides.subscript', label: 'Subíndice', icon: 'subscript', shortcut: 'Ctrl+=', enabled: text, checked: () => (runProps().baseline ?? 0) < 0, run: () => applyRun(c, (r) => (runProps().baseline && runProps().baseline! < 0 ? { ...r, baseline: undefined } : { ...r, baseline: -25 })) });
-  add({ id: 'slides.clearFormat', label: 'Borrar todo el formato', icon: 'eraser', enabled: text, run: () => applyRun(c, () => ({})) });
+  add({ id: 'slides.clearFormat', label: 'Borrar todo el formato', icon: 'eraser', shortcut: 'Ctrl+Space', enabled: text, run: () => applyRun(c, () => ({})) });
   add({ id: 'slides.caps', label: 'Mayúsculas', icon: 'caseUpper', enabled: text, checked: () => runProps().cap === 'all', run: () => applyRun(c, (r) => ({ ...r, cap: runProps().cap === 'all' ? undefined : 'all' })) });
   add({ id: 'slides.smallCaps', label: 'Versalitas', icon: 'caseUpper', enabled: text, checked: () => runProps().cap === 'small', run: () => applyRun(c, (r) => ({ ...r, cap: runProps().cap === 'small' ? undefined : 'small' })) });
   add({ id: 'slides.textShadow', label: 'Sombra de texto', icon: 'shadow', enabled: text, checked: () => !!runProps().fx?.effects?.outer, run: () => applyRun(c, (r) => (runProps().fx?.effects?.outer ? { ...r, fx: { ...r.fx, effects: { ...r.fx?.effects, outer: undefined } } } : { ...r, fx: { ...r.fx, effects: { ...r.fx?.effects, outer: { blur: 2, dist: 2, dir: 45, c: { rgb: '#000000', mods: [{ t: 'alpha', v: 40000 }] } } } } })) });
@@ -287,7 +287,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
     ['subtract', 'Restar', 'Quita de la primera forma seleccionada las zonas de las demás.', 'shapeSubtract'],
   ];
   for (const [op, label, description, icon] of merges) add({ id: `slides.shape.${op}`, label, description, icon, enabled: mergeOk, run: () => c.mergeSelected(op) });
-  add({ id: 'slides.sel.pane', label: 'Panel de selección', icon: 'layers', description: 'Lista los objetos de la diapositiva para seleccionarlos, ocultarlos, renombrarlos o cambiar su orden.', checked: () => c.pane === 'selection', run: () => ((c.pane = c.pane === 'selection' ? 'none' : 'selection'), c.touch()) });
+  add({ id: 'slides.sel.pane', label: 'Panel de selección', icon: 'layers', shortcut: 'Alt+F10', description: 'Lista los objetos de la diapositiva para seleccionarlos, ocultarlos, renombrarlos o cambiar su orden.', checked: () => c.pane === 'selection', run: () => ((c.pane = c.pane === 'selection' ? 'none' : 'selection'), c.touch()) });
   add({ id: 'slides.rotateRight', label: 'Girar a la derecha 90°', icon: 'rotate', enabled: hasSel, run: () => c.patchSelected('Girar', (e) => rot(c, e, 90)) });
   add({ id: 'slides.rotateLeft', label: 'Girar a la izquierda 90°', icon: 'rotate', enabled: hasSel, run: () => c.patchSelected('Girar', (e) => rot(c, e, -90)) });
   add({ id: 'slides.flipH', label: 'Voltear horizontalmente', icon: 'flipH', enabled: hasSel, run: () => c.patchSelected('Voltear', (e) => ({ ...e, xfrm: { ...c.xfrmOf(e), flipH: !c.xfrmOf(e).flipH } }) as typeof e) });
@@ -391,7 +391,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.design.background', label: 'Formato del fondo…', icon: 'paintbucket', run: () => ui.openDialog('background') });
   add({ id: 'slides.show.start', label: 'Desde el principio', icon: 'play', shortcut: 'F5', run: () => ui.present('start') });
   add({ id: 'slides.show.current', label: 'Desde la diapositiva actual', icon: 'play', shortcut: 'Shift+F5', run: () => ui.present('current') });
-  add({ id: 'slides.show.presenter', label: 'Vista de moderador (dos pantallas)', icon: 'monitor', run: () => ui.present('start', { presenter: true }) });
+  add({ id: 'slides.show.presenter', label: 'Vista de moderador (dos pantallas)', icon: 'monitor', shortcut: 'Alt+F5', run: () => ui.present('start', { presenter: true }) });
   add({ id: 'slides.show.rehearse', label: 'Ensayar intervalos', icon: 'timer', run: () => ui.present('start', { rehearse: true }) });
   add({ id: 'slides.show.record', label: 'Grabar la presentación', icon: 'mic', description: 'Graba la narración, los tiempos y los clics mientras presenta.', run: () => ui.present('start', { record: true }) });
   add({ id: 'slides.show.recordCurrent', label: 'Grabar desde la diapositiva actual', icon: 'mic', run: () => ui.present('current', { record: true }) });
@@ -429,7 +429,7 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
   add({ id: 'slides.review.lang.default', label: 'Idioma de la selección: el de la presentación', icon: 'globe', checked: () => !!c.editor && runLangOf(c.editor.state) === null, enabled: () => canFormatText(c), run: () => applyRun(c, ({ lang: _l, ...r }) => r, 'Idioma de revisión') });
   add({ id: 'slides.review.noProof', label: 'No revisar la ortografía', icon: 'check', description: 'El texto seleccionado no se subraya ni se revisa.', checked: () => !!c.editor && runNoProofOf(c.editor.state), enabled: () => canFormatText(c), run: () => applyRun(c, (r) => (r.noProof ? (({ noProof: _n, ...rest }) => rest)(r) : { ...r, noProof: true }), 'No revisar') });
   for (const l of SPELL_LANGS) add({ id: `slides.review.docLang.${l.id}`, label: l.label, icon: 'globe', checked: () => slidesLang() === l.id, run: () => (setSlidesLang(l.id), c.touch()) });
-  add({ id: 'slides.review.find', label: 'Buscar y reemplazar…', icon: 'search', shortcut: 'Ctrl+F', run: () => ui.openDialog('findReplace') });
+  add({ id: 'slides.review.find', label: 'Buscar y reemplazar…', icon: 'search', shortcut: ['Ctrl+F', 'Ctrl+H'], run: () => ui.openDialog('findReplace') });
   add({ id: 'slides.review.comments', label: 'Panel de comentarios', icon: 'comment', checked: () => c.pane === 'comments', run: () => ((c.pane = c.pane === 'comments' ? 'none' : 'comments'), c.touch()) });
   const views: [string, 'normal' | 'sorter' | 'reading' | 'outline' | 'master' | 'notes', string, string][] = [
     ['slides.view.normal', 'normal', 'Normal', 'layout'],
@@ -559,8 +559,8 @@ export function slidesCommands(ui: SlidesUI): CommandDef[] {
       run: () => c.addElement(newPlaceholder(c.realDeck, c.masterIdOfTarget!, kind, c.slide.shapes)),
     });
   }
-  add({ id: 'slides.view.grid', label: 'Cuadrícula', icon: 'gridlines', checked: () => c.showGrid, run: () => ((c.showGrid = !c.showGrid), c.touch()) });
-  add({ id: 'slides.view.guides', label: 'Guías', icon: 'ruler', checked: () => c.showGuides, run: () => ((c.showGuides = !c.showGuides), c.touch()) });
+  add({ id: 'slides.view.grid', label: 'Cuadrícula', icon: 'gridlines', shortcut: 'Shift+F9', checked: () => c.showGrid, run: () => ((c.showGrid = !c.showGrid), c.touch()) });
+  add({ id: 'slides.view.guides', label: 'Guías', icon: 'ruler', shortcut: 'Alt+F9', checked: () => c.showGuides, run: () => ((c.showGuides = !c.showGuides), c.touch()) });
   add({ id: 'slides.view.ruler', label: 'Reglas', icon: 'ruler', checked: () => c.showRuler, run: () => ((c.showRuler = !c.showRuler), c.touch()) });
   add({ id: 'slides.view.clearGuides', label: 'Quitar todas las guías', icon: 'trash', enabled: () => !!c.deck.guides?.length, run: () => c.apply('Quitar las guías', (d) => ({ ...d, guides: [] })) });
   add({ id: 'slides.view.addGuideV', label: 'Agregar guía vertical', icon: 'ruler', run: () => addGuide(c, 'v') });

@@ -30,6 +30,8 @@ import { colorContext } from '@suitenova/slides-core';
 import type { CanvasCtx } from './render/SlideCanvas';
 import { Stage } from './Stage';
 import { MasterPanel } from './MasterPanel';
+import { ContextMenu, type MenuAt } from '../mail/ContextMenu';
+import { contextFor } from './context';
 import { Thumbs } from './Thumbs';
 import { currentParaProps, currentRunProps } from './textcmds';
 import type { TextEnv } from './render/TextView';
@@ -69,6 +71,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
   const [present, setPresent] = useState<PresentRequest | null>(null);
   const screenClip = useScreenClip((f) => ctl.emit('files', [f]));
   const fileRef = useRef<HTMLInputElement>(null);
+  const [menu, setMenu] = useState<MenuAt | null>(null);
   const mediaRef = useRef<{ el: HTMLInputElement | null; kind: 'video' | 'audio' }>({ el: null, kind: 'video' });
   useLocale();
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
@@ -252,6 +255,11 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
     };
   }, [registry, ui, ctl]);
 
+  const openMenu = (e: React.MouseEvent, where: 'stage' | 'thumbs', id: string | null) => {
+    e.preventDefault();
+    setMenu(contextFor(ui, registry, { x: e.clientX, y: e.clientY }, where, id));
+  };
+
   // pictures and media
   const onPicture = async (files: File[]) => {
     for (const f of files) {
@@ -356,6 +364,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
         return { slides: ctl.deck.slides.length, warnings: ctl.warnings };
       },
       show: (i: number) => ctl.goTo(i),
+      run: (id: string) => registry.run(id),
       buildPrint: async (o: object) => {
         const m = await import('./export/printing');
         return m.buildPrint(ctl, { ...m.DEFAULT_PRINT, ...o });
@@ -431,7 +440,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
         )}
         {(view === 'normal' || view === 'master') && !ctl.pageKind && (
           <div className="sl-panel">
-            {view === 'master' ? <MasterPanel ctl={ctl} /> : <Thumbs ctl={ctl} />}
+            {view === 'master' ? <MasterPanel ctl={ctl} /> : <Thumbs ctl={ctl} onContext={(e, id) => openMenu(e, 'thumbs', id)} />}
           </div>
         )}
         <div className="sl-main">
@@ -446,7 +455,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
             <NotesPageView ui={ui} />
           ) : (
             <>
-              <Stage ctl={ctl} />
+              <Stage ctl={ctl} onContext={(e, id) => openMenu(e, 'stage', id)} />
               {ctl.showNotes && view !== 'master' && <NotesPane ctl={ctl} />}
             </>
           )}
@@ -487,6 +496,7 @@ function SlidesEditor({ module }: { module: ModuleInfo }) {
         />
         <Dialogs ui={ui} dialog={dialog} onClose={closeDialog} />
         {screenClip.dialog}
+        {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
         {present && <Present ctl={ctl} request={present} onClose={() => setPresent(null)} />}
       </div>
     </AppFrame>

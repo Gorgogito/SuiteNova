@@ -685,18 +685,24 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
 - **Fuentes de Office descargables** (Tw Cen MT, Gill Sans MT y otras que Office baja a su propia caché): Nova no las ve y usa otra, así que los saltos de línea pueden cambiar.
 - **Otros detalles que no coinciden:** la sombra interior de algunos estilos de WordArt no se dibuja (ese texto se ve muy tenue) y el texto de la pirámide de SmartArt sale en blanco (en PowerPoint, negro).
 - El cuadro de impresión de WebView2, la presentación en dos pantallas físicas y los diálogos nativos de Tauri no se pueden probar sin un equipo con esos elementos; la vista de moderador se probó con dos ventanas de Edge.
-- **`.ppt`:** la prueba usa un archivo que se construyó a mano con la estructura de registros; no hay ningún `.ppt` real para contrastar.
+- **`.ppt`:** se contrastó con una sola presentación de 4 diapositivas guardada como 97‑2003 por PowerPoint 16; no con archivos antiguos de PowerPoint 97, 2000 o 2003 ni de otros programas.
 
 ### Formatos
 | Formato | Abrir | Guardar |
 |---|---|---|
 | `.pptx`, `.ppsx`, `.potx` | sí | sí (`.pptx` con Guardar; `.ppsx` y `.potx` con Exportar) |
 | `.odp` (OpenDocument) | sí, con pérdidas | sí, con pérdidas (Exportar) |
-| `.ppt`, `.pps` (97‑2003) | **solo el texto** de títulos y cuerpos | no |
+| `.ppt`, `.pps` (97‑2003) | sí, con pérdidas (ver abajo) | no |
 | Imágenes PNG/JPEG, ZIP | — | sí (una por diapositiva) |
 | Vídeo | — | MP4 (H.264 y AAC) |
 | PDF | — | por el cuadro de impresión del sistema |
 
+- **`.ppt` al abrir:** se leen las diapositivas y su tamaño, las formas con posición, giro, relleno y contorno lisos, las
+  imágenes PNG y JPEG, el texto con negrita, cursiva, subrayado, tamaño, color, fuente, alineación y nivel, el fondo de
+  color, las notas y las diapositivas ocultas. **No** se leen el patrón ni los temas (los marcadores toman los de Nova),
+  degradados, sombras, imágenes EMF/WMF/BMP, formas libres, animaciones, transiciones ni vínculos; los grupos se abren en
+  sus formas y los gráficos, tablas y SmartArt quedan como las formas o la imagen con que se dibujan. No se abren los
+  protegidos con contraseña. Un archivo al que le falten los registros necesarios da solo su texto.
 - **`.odp` al abrir:** se leen texto con formato, formas, imágenes, tablas, notas, fondo y diapositivas ocultas; no se conservan los diseños y el patrón, ni las imágenes recortadas, los objetos incrustados que no son gráficos ni las animaciones (los gráficos de OpenDocument sí se leen). Al guardar: degradados como color liso; sin puntas de flecha, recorte de imágenes, volteos, estilos de tabla, gráficos, SmartArt ni multimedia. Los avisos se muestran.
 - **Gráficos (`.pptx`):** se dibujan con el motor compartido (todos los tipos de Calc, también 3D y los de Office 2016) y se guardan con sus valores y el libro incrustado: **PowerPoint real** los abre y deja editar los datos. Al editar un gráfico hecho por otro programa se fusiona el XML original con lo que Nova cambió (estilos, efectos y libro incrustado originales se conservan; PowerPoint y Excel reales abren lo reescrito). Con información emergente al pasar el ratón. Un gráfico pegado desde Calc pierde el vínculo con su rango.
 - **Gráficos en `.odp` y `.odt`:** se guardan como objeto de OpenDocument (columnas, barras, líneas, áreas, circular, anillo, dispersión y radar, con título, leyenda, ejes, cuadrículas, etiquetas, colores, marcadores, color de cada punto y fondos) más una imagen de respaldo, y se vuelven a leer como gráficos editables. Lo que OpenDocument no tiene (3D, cascada, embudo, histograma, cajas, cotizaciones, superficie, combinados, tendencias, barras de error) se guarda solo como imagen. **No se ha comprobado con LibreOffice ni con otro programa real** (no hay uno instalado): solo la ida y la vuelta de Nova y la validez del XML. No se guardan las fuentes ni las rayas de los trazos. Calc no guarda `.ods`.
@@ -798,7 +804,13 @@ Formas y líneas (con puntos de edición, formas libres y agrupar), imágenes (r
   sonido; no se probó en la aplicación de escritorio ni el sonido.
 - **Falta en Insertar** respecto de PowerPoint: modelos 3D, *Cámara* (vídeo en directo en la diapositiva), complementos,
   imágenes de archivo, dibujar tabla y hoja de cálculo incrustada editable.
-- **Menú contextual:** Nova Slides aún no abre un menú con el botón derecho sobre la diapositiva ni las miniaturas.
+- **Menú contextual:** el botón derecho (o Mayús+F10) abre un menú sobre un objeto, la diapositiva, una miniatura o una
+  sección, con menos opciones que el de PowerPoint: sin la barra flotante de formato, opciones de pegado, buscar
+  sinónimos ni cambiar forma, y en las celdas de una tabla solo con las filas y columnas.
+- **Atajos:** los principales de PowerPoint en su versión inglesa (como el resto de SuiteNova); no hay F4 (repetir),
+  Ctrl+W ni las secuencias de teclas de toda la cinta.
+- **Rendimiento (equipo de desarrollo, Edge, 100 diapositivas de 6 formas con texto):** cambiar de diapositiva 20 ms,
+  mover, insertar y deshacer 25–110 ms, guardar 0,1 s y abrir 0,3 s. No se midió con 100 diapositivas llenas de imágenes.
 - **Revisar y documento (0.0.13):** *Propiedades…* (título, autor, asunto, palabras clave, categoría y comentarios; se guardan en `docProps/core.xml`). *Comprobar accesibilidad*: objetos sin texto alternativo (imágenes, gráficos, SmartArt, objetos incrustados), vídeo y audio sin descripción, diapositivas sin título o con título repetido, tablas sin fila de encabezado o con celdas combinadas, texto de menos de 12 pt escrito en el propio texto, poco contraste (solo con colores de texto escritos expresamente; no se calcula el de los heredados del tema), título que no está primero en el orden de lectura, vínculos con texto genérico y falta de título del archivo; con botón «Ir» a cada problema. *Comparar…*: alinea las diapositivas de esta presentación con las de otro archivo por su texto y lista las nuevas, las quitadas y las cambiadas (con las palabras cambiadas marcadas); «Marcar con comentarios» añade un comentario en cada diapositiva distinta. **Solo compara texto** (no formato ni imágenes) y no fusiona cambios como la revisión de PowerPoint. *Reutilizar diapositivas…* inserta diapositivas de otro archivo con el **tema de esta presentación**: cada una toma el diseño que más se parece al suyo (mismo tipo, o mismo nombre, o el primero); no existe «conservar el formato de origen» y no se copian los comentarios. *Zoom de resumen / de diapositiva*: inserta una diapositiva con imágenes fijas de las diapositivas elegidas que saltan a ellas al hacer clic; sin animación de acercamiento, sin vuelta automática y sin actualizarse si cambia la diapositiva. **No hay** sinónimos, traducción ni «Ideas de diseño» (hacen falta diccionarios o servicios que Nova Slides no incluye).
 - **Conectores adhesivos y narración (0.0.13):** al dibujar una línea o arrastrar uno de sus extremos, este **se engancha a los puntos de conexión** de las formas (los que define su contorno: 4 en un rectángulo, 8 en una elipse; en imágenes, tablas y gráficos, los 4 del centro de los lados) cuando está a menos de 12 pt, y se ven puntos mientras tanto (Alt desactiva el imán). Al mover o cambiar el tamaño de las formas, el conector las sigue como una sola acción de deshacer. Se guarda como `stCxn`/`endCxn` de PowerPoint, con el número de forma del archivo. **Límites:** el conector se recoloca entre los puntos pero **no recalcula los codos** de los conectores en ángulo o curvos (se estiran sin buscar el mejor camino); no se engancha a formas dentro de grupos; si se borra la forma, el conector conserva el extremo donde estaba. *Grabar narración…* (Presentación): graba con el micrófono la narración de **la diapositiva actual** como WAV de 22 kHz, la guarda como un audio con icono abajo a la derecha que suena solo, y puede fijar el avance automático a la duración más 0,7 s (que solo se usa si se presenta con intervalos). No graba el recorrido completo de la presentación, ni los trazos del lápiz ni el puntero láser, ni vídeo de la cámara; y no se ha comprobado que PowerPoint reproduzca esa narración.
 ### Comportamientos distintos de PowerPoint

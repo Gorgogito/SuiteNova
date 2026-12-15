@@ -297,6 +297,19 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
     ],
   };
 
+  // PowerPoint's «Record» tab: the same commands, together
+  const record: RibbonTab = {
+    id: 'record',
+    label: 'Grabar',
+    keytip: 'JC',
+    groups: [
+      { id: 'recShow', label: 'Grabar', icon: 'mic', items: [L('slides.show.record', 'GP'), S('slides.show.recordCurrent', 'GD')] },
+      { id: 'recContent', label: 'Contenido', icon: 'video', items: [L('slides.insert.screenRecord', 'GE'), L('slides.insert.video', 'VI'), L('slides.insert.audio', 'AU'), L('slides.show.narration', 'NA')] },
+      { id: 'recClear', label: 'Borrar', icon: 'trash', items: [S('slides.rec.clearNarration', 'BN'), S('slides.rec.clearTimings', 'BT'), S('slides.rec.clearAll', 'BA')] },
+      { id: 'recExport', label: 'Exportar', icon: 'save', items: [S('slides.export.video', 'EV'), S('slides.export.ppsx', 'PS')] },
+    ],
+  };
+
   const review: RibbonTab = {
     id: 'review',
     label: 'Revisar',
@@ -609,7 +622,7 @@ export function slidesTabs(ui: SlidesUI): RibbonTab[] {
       { id: 'code', label: 'Código', icon: 'code', items: [L('slides.macroEditor', 'ED'), L('slides.macros', 'MA'), S('slides.macroEnable', 'HC'), S('slides.macroSecurity', 'SE')] },
     ],
   };
-  return [home, insert, draw, design, transitions, animations, show, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, pageTab('notes'), pageTab('handout'), helpTab()];
+  return [home, insert, draw, design, transitions, animations, show, record, review, viewExtra, developer, format, tableDesign, tableLayout, picFormat, chartTools, smartTools, masterTab, pageTab('notes'), pageTab('handout'), helpTab()];
 }
 
 export { Icon };
