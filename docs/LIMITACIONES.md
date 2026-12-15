@@ -521,7 +521,7 @@ Este documento se actualiza con cada fase. Lo que no está aquí listado como "s
 ## Nova Base (Fases 4 y 8, beta)
 
 ### Lo que es y lo que no
-- **Nova Base abre archivos de Access (`.accdb`, `.mdb`) como una base nueva, pero no los escribe** (ver «Abrir archivos de Access»). De ellos trae tablas, datos, claves, índices, relaciones, propiedades de los campos y consultas; **no trae formularios, informes, macros ni módulos** (el informe de apertura los nombra).
+- **Nova Base abre archivos de Access (`.accdb`, `.mdb`) como una base nueva, pero no los escribe** (ver «Abrir archivos de Access»). De ellos trae tablas, datos, claves, índices, relaciones, propiedades de los campos y consultas; **formularios, informes, macros y módulos solo se traen en un equipo con Access instalado** (ver «Formularios, informes, macros y módulos de Access»); sin Access, el informe de apertura los nombra.
 - **No ejecuta VBA.** No hay un intérprete libre de VBA ni del modelo de objetos de Office/Access. Nova Base trae en su lugar **Nova Basic**, un subconjunto de VBA hecho para este programa (ver más abajo): el código sencillo de VBA que solo usa lo soportado suele funcionar copiándolo, pero **un proyecto de VBA real no se importa ni se ejecuta**.
 - Las bases de datos son archivos **SQLite 3** estándar (`.sqlite`, `.sqlite3`, `.db`). Las consultas, formularios, informes, macros y módulos guardados viven dentro del propio archivo, en una tabla interna (`__nova_objects`) que otras herramientas ven como una tabla más.
 - Para migrar desde Access: abrir el `.accdb` o el `.mdb` con «Abrir» (copia las tablas y consultas a una base nueva; el archivo de Access no se toca). Para devolver datos a Access, exportar a CSV o Excel.
@@ -569,7 +569,7 @@ validación y su texto, y la lista desplegable (lista de valores, o tabla con co
 SQL de Access, que se traduce al ejecutarlas (fase 1); una consulta que usa otra consulta como tabla funciona.
 
 Lo que no llega, y el informe lo dice:
-- **Formularios, informes, macros y módulos** (fase 3). Tampoco las páginas de acceso a datos, las especificaciones de
+- **Formularios, informes, macros y módulos**: solo con Access instalado, a petición (ver la sección siguiente). Tampoco las páginas de acceso a datos, las especificaciones de
   importación ni las tablas vinculadas (a otras bases de Access o por ODBC): se nombran y se dejan fuera.
 - **Campos de objeto OLE y binarios:** el campo llega vacío (el informe cuenta cuántos valores había).
 - **Consultas de definición de datos, de paso a través y las que leen un control de un formulario (`Forms!…`):** las dos
@@ -588,6 +588,61 @@ Lo que no llega, y el informe lo dice:
   Un índice «Ignorar nulos» se copia como un índice normal.
 - Un valor predeterminado que es una expresión (`=Fecha()+30`) no se trae; `Date()`, `Now()`, números, textos y Sí/No sí.
 - Rendimiento: una tabla de 65 536 registros se abre en menos de un segundo. Archivos de cientos de MB no se probaron.
+
+### Formularios, informes, macros y módulos de Access (ronda 2, fase 3)
+Solo en **Windows con Access instalado** y solo cuando la persona pulsa «Traer formularios, informes, macros y módulos» en el
+informe de apertura (aparece únicamente si Access está instalado y el archivo se abrió desde el disco en la aplicación de
+escritorio). La aplicación abre **una copia** del archivo con Access, en segundo plano y con las macros, el código y `AutoExec`
+desactivados (se comprobó que un `AutoExec` que escribe una fila no llega a ejecutarse), exporta cada objeto como texto
+(`SaveAsText`) y lo convierte; el original no se toca y la copia se borra. Si Access tarda más de 4 minutos se detiene lo que se
+inició. Lo que se ejecuta (macros, código y eventos) queda **deshabilitado hasta «Habilitar contenido»**, como en cualquier
+archivo con macros. Sin Access no hay forma de leer estos objetos: el informe lo dice y los nombra.
+
+Comparado con Access 16 sobre objetos hechos por Access (formularios con cuadros de texto, etiquetas, listas, combinados,
+casillas, botones de alternar, grupo de opciones, pestañas, subformulario, línea y rectángulo; informes con dos niveles de
+grupo; módulo; macro moderna con `If`/`Else`): la conversión se verificó **contra el texto que escribe el propio Access**
+(posiciones, medidas, orígenes, vínculos, grupos, eventos), no píxel a píxel contra una captura de Access. Las capturas de
+Nova se revisaron a ojo.
+
+Lo que llega:
+- **Formularios:** posición y tamaño de los controles (twips a píxeles; lo que un control no dice lo toma de la plantilla del
+  formulario, como Access), etiquetas, cuadros de texto (enlazados, calculados con `=`, bloqueados), listas y combinados
+  (lista de valores; tabla o `SELECT … FROM tabla`), casillas y botones de alternar, grupos de opciones, pestañas con sus
+  controles, subformularios con sus campos vinculados (también varios), líneas, rectángulos, hipervínculos y datos adjuntos.
+  Del formulario: título, vista (un registro, continuo, hoja de datos, dividido), permitir edición/adición/eliminación,
+  botones de navegación, filtro, orden y los eventos Al abrir/Al cargar, Al activar registro, Antes de actualizar, Al cerrar y
+  Al cronómetro; de los controles, Al hacer clic, doble clic, recibir/perder el foco, cambiar y Después de actualizar.
+- **Código de formularios e informes:** cada módulo se guarda como `Form_Nombre` o `Report_Nombre`, y sus procedimientos de
+  evento se renombran con ese prefijo (`Form_Ficha_btnGuardar_Click`) para que dos formularios con `Form_Load` no choquen;
+  las llamadas dentro del mismo módulo se renombran también. Un evento «[Event Procedure]» llama a su procedimiento; `=Función()` llama
+  a la función; un nombre de macro llama a la macro; una macro incrustada se convierte en macro incrustada.
+- **Informes:** bandas (encabezado y pie de informe y de página, grupos, detalle), hasta los niveles de grupo que haya (con su
+  orden, mantener juntos y agrupar por prefijo de texto, año, mes o día), etiquetas, campos, expresiones (`=Sum([Importe])`), números
+  de página (`="Página " & [Page] & " de " & [Pages]`), formato (moneda, fijo, porcentaje, fechas), negrita, cursiva, tamaño, color
+  y alineación, suma acumulada, ocultar duplicados, crecer, líneas, rectángulos y subinformes. Un origen que es una frase `SELECT`
+  se guarda como consulta «Origen de <informe>».
+- **Módulos:** el código tal cual; se comprueba que Nova Basic lo lee y, si no, se avisa por módulo (se guarda igual para
+  arreglarlo en el editor).
+- **Macros:** las modernas (XML) con `If`/`Else If`/`Else`, submacros, grupos y comentarios, y las clásicas; las acciones que
+  Nova tiene (abrir formulario, informe, tabla y consulta; ejecutar SQL, macro y código; cuadro de mensaje; establecer valor;
+  ir al registro; filtrar; variables temporales; cerrar; detener; provocar error…) se convierten con sus argumentos.
+
+Lo que no llega, y el informe de la conversión lo dice con el nombre del objeto:
+- **Formularios sobre una consulta o una frase SQL:** los formularios de Nova se basan en una tabla; se enlaza a la **tabla
+  principal** del `FROM` (los campos de otras tablas no se muestran).
+- **Imágenes incrustadas, gráficos, marcos de objeto OLE, navegador web, controles de navegación y saltos de página:** no se
+  importan. Los colores y fuentes de los controles de formulario tampoco (los informes sí traen color, tamaño y negrita).
+- **Listas con varias columnas:** solo se usa la columna enlazada; la lista de valores `1;Normal;2;VIP` con la columna
+  enlazada 1 queda como `1`, `2` (se pierde el texto mostrado). Una condición `WHERE` en el origen de una lista no se aplica.
+- **Acciones de macro que Nova no tiene** (maximizar, `RunCommand`, `TransferDatabase`, `SetWarnings`, `Beep`…) quedan como un
+  comentario con la acción y sus argumentos. «Buscar registro» con una condición también. La macro **`AutoExec`** se importa, pero Nova
+  no la ejecuta al abrir (la ejecución al inicio es de la fase 7).
+- **VBA:** lo que use el modelo de objetos de Access o de Office (`DoCmd`, `Me.Controls`, `Recordset`…) puede no funcionar: Nova Basic
+  es un subconjunto. Se avisa de lo que no se lee, no de lo que se lee y falla al ejecutarse.
+- **Informe:** la orientación y el tamaño del papel van en un bloque binario de la impresora que no se lee: se pone horizontal si el informe es
+  más ancho que una hoja vertical. Los agrupamientos por trimestre, semana u hora se agrupan por el valor. El evento «Sin datos» no se importa.
+- **Archivos con contraseña:** se comprueba con DAO antes de abrir con Access (Access, si no, abriría su cuadro de contraseña y esperaría).
+- No se probó con archivos de Access 97 ni con bases de cientos de MB (la extracción puede tardar).
 
 ### Consultas (diseñador)
 - Tipos: **selección, referencias cruzadas, unión, anexar, actualizar, eliminar y crear tabla**. Una o varias tablas unidas por igualdad (combinación interna; al marcar tablas relacionadas la combinación se propone sola), filas de criterios (las condiciones de una fila se combinan con Y; las filas, con O), orden, valores únicos, límite, **campos calculados**, **totales** (agrupar, suma, promedio, cuenta, mín, máx, "donde", expresión; criterios sobre un total van en `HAVING`) y **parámetros** `[Nombre]` (el valor se pide en la propia consulta y se pasa **enlazado**, nunca pegado en el SQL).

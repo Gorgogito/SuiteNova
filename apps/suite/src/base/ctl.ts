@@ -1,4 +1,4 @@
-import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, type AccessReport, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
+import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
 import { BaseRuntime, type ModuleDef } from './runtime';
 
 type MacroDef = basic.MacroDef;
@@ -93,7 +93,7 @@ export interface SheetDialog {
 /** Dialogs for importing, exporting, copying tables and documenting the database. */
 export interface ExchangeDialog {
   kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'files' | 'compact' | 'password' | 'accessReport';
-  arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string };
+  arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string; objects?: AccessObjectsReport; objectsBusy?: boolean; objectsError?: string };
 }
 
 export class BaseCtl {
@@ -105,6 +105,8 @@ export class BaseCtl {
   filePath: string | null = null;
   /** The password the file is saved with (null: not encrypted). Kept only while the database is open. */
   password: string | null = null;
+  /** The Access file this database came from (to bring its forms, reports, macros and modules with Access, when asked). */
+  accessSource: { path: string; password: string } | null = null;
   dirty = false;
   /** How the navigation pane lists the objects: by type, or in the groups the user made. */
   navView: 'type' | 'groups' = 'type';
@@ -187,6 +189,7 @@ export class BaseCtl {
     this.fileName = name;
     this.filePath = path;
     this.password = null;
+    this.accessSource = null;
     this.tabs = [];
     this.active = null;
     this.queries.clear();
@@ -211,14 +214,44 @@ export class BaseCtl {
    * Opens an Access file (.accdb, .mdb) as a new database, not saved yet: tables, data, keys, indexes, relationships and queries come across.
    * The Access file is not touched. Throws AccessPasswordError when it needs a password (or the one given is wrong).
    */
-  async openAccess(bytes: Uint8Array, fileName: string, password?: string): Promise<AccessReport> {
+  async openAccess(bytes: Uint8Array, fileName: string, password?: string, path: string | null = null): Promise<AccessReport> {
     const { db, report } = await importAccess(this.db!.SQL, bytes, { password });
     this.reset(db, `${fileName.replace(/\.(accdb|mdb)$/i, '')}.sqlite`, null);
+    this.accessSource = path ? { path, password: password ?? '' } : null;
     this.dirty = true;
     db.dirty = true;
     this.xDialog = { kind: 'accessReport', arg: { access: report, from: fileName } };
     this.touch();
     return report;
+  }
+
+  /**
+   * With Access installed: exports the forms, reports, macros and modules of the Access file this database came from (a copy of
+   * it is opened in the background, without running macros or code) and converts them. What runs (macros, code, events) stays
+   * switched off until the person enables the content.
+   */
+  async bringAccessObjects(): Promise<void> {
+    const dlg = this.xDialog;
+    const src = this.accessSource;
+    if (!dlg?.arg || !src || !this.db) return;
+    const arg = dlg.arg;
+    arg.objectsBusy = true;
+    arg.objectsError = undefined;
+    this.touch();
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const json = await invoke<string>('access_extract', { path: src.path, password: src.password });
+      const ex = JSON.parse(json) as ExtractedObjects;
+      arg.objects = importAccessObjects(this.db, ex);
+      this.dirty = true;
+      this.db.dirty = true;
+      if (this.hasActiveContent()) this.contentEnabled = false;
+    } catch (e) {
+      arg.objectsError = String((e as { message?: string }).message ?? e);
+    } finally {
+      arg.objectsBusy = false;
+      this.touch();
+    }
   }
 
   openBytes(bytes: Uint8Array, name: string, path: string | null): void {

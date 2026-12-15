@@ -1,3 +1,4 @@
+mod access;
 mod clip;
 mod fonts;
 mod forms_server;
@@ -102,6 +103,8 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            access::access_installed,
+            access::access_extract,
             clip::clip_monitors,
             clip::clip_capture,
             clip::clip_pick,

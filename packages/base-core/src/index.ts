@@ -15,3 +15,5 @@ export * from './sql';
 export * from './access-sql';
 export * from './tableprops';
 export * from './access-import';
+export * from './access-objects';
+export * from './access-text';

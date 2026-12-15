@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 y 2 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1, 2 y 3 hechas.
 
 ## 1. Cómo se comparó
 
@@ -106,3 +106,32 @@ adjuntos, que ya existen): se corrigen en la fase 1.
   (`--sample`). Los archivos de muestra no están en el repositorio.
 - **Sin probar:** Access 97 (este Access no crea Jet 3), campos de varios valores, bases de cientos de MB, tablas
   vinculadas.
+
+### Fase 3 — Formularios, informes, macros y módulos de Access (2026-12-15)
+
+- **Prueba de viabilidad primero:** con Access 16 se crearon por automatización un formulario (controles de todos los tipos,
+  código detrás, subformulario), un informe con dos grupos, un módulo y una macro moderna, y se exportaron con
+  `SaveAsText`. Lo que se aprendió del texto real: es un árbol `Begin Tipo … End` con propiedades `Nombre =valor`; las
+  cadenas llevan `\"` y `\015\012` y se parten en líneas de continuación; lo que un control no dice lo toma de la plantilla
+  del formulario (el primer bloque `Begin`); el control de pestañas es `Tab`; las cabeceras de grupo van del más externo al
+  más interno y los pies al revés; Access no escribe `DefaultView` cuando es el del formato (continuo); un rectángulo suele
+  ser transparente (`BackStyle =0`) aunque tenga `BackColor`; las macros modernas van en XML dentro de `Comment ="_AXL:…"`;
+  el texto de los módulos sale en ANSI y no en UTF-16.
+- **Extracción** (`apps/suite/src-tauri/src/access.rs` + `access_extract.ps1`): comandos `access_installed` y
+  `access_extract`. Copia el archivo a una carpeta temporal, abre la copia con `Access.Application` oculto y con
+  `AutomationSecurity = 3` (no ejecuta macros, `AutoExec` ni código), exporta formularios, informes, macros y módulos y
+  borra la copia. La contraseña va por variable de entorno, no en la línea de comandos. Se comprueba antes con DAO (con
+  una errónea, Access abriría su cuadro y esperaría). Límite de 4 minutos; si se pasa, se detiene lo que se inició.
+- **Conversión** (`base-core/src/access-text.ts`, `access-objects.ts`): lector del texto, conversor de formularios (a
+  `FormLayout`), de informes (a `ReportLayout` con bandas y grupos), de módulos (con comprobación con `parseModule`) y de
+  macros (XML moderno y clásicas). Los procedimientos de evento del código detrás se renombran con el prefijo del módulo
+  para que no choquen entre formularios.
+- **Interfaz:** botón «Traer formularios, informes, macros y módulos» en el informe de apertura (solo si hay Access y el
+  archivo se abrió desde el disco); resultado con avisos por objeto; el contenido activo queda deshabilitado hasta
+  «Habilitar contenido».
+- **Pruebas:** `access-objects.test.ts` (14: 12 con texto escrito a mano y 2 con los objetos reales de Access vía
+  `ACCESS_SAMPLES=<carpeta con objetos.json y objetos2.json>`), `cargo test access::` (con `NOVA_ACCESS_TEST_DB`, y
+  `NOVA_ACCESS_TEST_PWD` si tiene contraseña) y `scripts/e2e-base-access-objects.mjs` (`--sample`; el comando de Tauri se
+  simula en el navegador). Revisadas las capturas del formulario, el formulario rico, el informe y la macro.
+- **Sin comparar píxel a píxel con Access** (se compara con el texto que escribe Access). Sin probar: archivos de Access
+  97, bases enormes, formularios con imágenes incrustadas (no se importan).

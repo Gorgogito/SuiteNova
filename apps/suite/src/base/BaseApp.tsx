@@ -338,13 +338,13 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
 
   const [locked, setLocked] = useState<{ name: string; path: string | null; data: Uint8Array } | null>(null);
   /** an Access file that asks for its password */
-  const [lockedAccess, setLockedAccess] = useState<{ name: string; data: Uint8Array } | null>(null);
+  const [lockedAccess, setLockedAccess] = useState<{ name: string; data: Uint8Array; path: string | null } | null>(null);
   const loadFile = useCallback(
     async (file: { name: string; path: string | null; data: Uint8Array }) => {
       try {
         if (isAccessFile(file.data)) {
           try {
-            await ctl.openAccess(file.data, file.name);
+            await ctl.openAccess(file.data, file.name, undefined, file.path);
           } catch (e) {
             if (e instanceof AccessPasswordError) return void setLockedAccess(file);
             throw e;
@@ -612,7 +612,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
             onCancel={() => setLockedAccess(null)}
             onOk={async (pw) => {
               try {
-                await ctl.openAccess(lockedAccess.data, lockedAccess.name, pw);
+                await ctl.openAccess(lockedAccess.data, lockedAccess.name, pw, lockedAccess.path);
                 setLockedAccess(null);
                 return null;
               } catch (e) {
