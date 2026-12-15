@@ -52,7 +52,7 @@ describe('expressions', () => {
 
   it('numbers: Round, Abs, Int, Sqrt', () => {
     expect(ev('Round(2.675, 2)')).toBe(2.68);
-    expect(ev('Round(1234.5)')).toBe(1235);
+    expect(ev('Round(1234.5)')).toBe(1234); // a half goes to the even number, as in Access
     expect(ev('Round(1234, -2)')).toBe(1200);
     expect(ev('Abs(-3) + Int(2.9) + Sqrt(16)')).toBe(9);
   });

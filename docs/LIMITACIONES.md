@@ -521,10 +521,33 @@ Este documento se actualiza con cada fase. Lo que no está aquí listado como "s
 ## Nova Base (Fases 4 y 8, beta)
 
 ### Lo que es y lo que no
-- **Nova Base NO abre archivos de Access (`.accdb`, `.mdb`)** ni los escribe. Esos formatos (Jet/ACE) son propietarios y no tienen una implementación libre fiable; al intentar abrir uno se rechaza con un mensaje claro. Es la mayor diferencia con Access y no está resuelta.
+- **Nova Base todavía NO abre archivos de Access (`.accdb`, `.mdb`)** ni los escribe; al intentar abrir uno se rechaza con un mensaje claro. Leerlos es posible y es la fase 2 de `docs/diseno-base-access.md`.
 - **No ejecuta VBA.** No hay un intérprete libre de VBA ni del modelo de objetos de Office/Access. Nova Base trae en su lugar **Nova Basic**, un subconjunto de VBA hecho para este programa (ver más abajo): el código sencillo de VBA que solo usa lo soportado suele funcionar copiándolo, pero **un proyecto de VBA real no se importa ni se ejecuta**.
 - Las bases de datos son archivos **SQLite 3** estándar (`.sqlite`, `.sqlite3`, `.db`). Las consultas, formularios, informes, macros y módulos guardados viven dentro del propio archivo, en una tabla interna (`__nova_objects`) que otras herramientas ven como una tabla más.
 - Para migrar desde Access: exportar las tablas desde Access a CSV o Excel e importarlas con "Datos externos".
+
+### SQL de Access (ronda 2, fase 1)
+La vista SQL, las consultas guardadas, `CurrentDb.Execute`, la acción «Ejecutar SQL» y las condiciones de `DLookup` y de
+abrir un formulario se traducen a SQLite: `&`, `+` con textos, `Like` con `* ? # [a-c]`, `#fechas#`, `TOP` y
+`TOP … PERCENT`, `PARAMETERS`, `TRANSFORM … PIVOT`, `SELECT … INTO`, `UPDATE` con una `INNER JOIN` de dos tablas,
+`DELETE *`, `DISTINCTROW`, `Mod`, `\`, `^`, los tipos de `CREATE TABLE` (`COUNTER`, `TEXT(n)`, `MEMO`, `CURRENCY`,
+`YESNO`…), las funciones de texto, fecha, conversión y dominio, y `First`, `Last`, `StDev`, `Var`. Comparadas 78
+sentencias con Access 16 sobre los mismos datos: 74 dan lo mismo; las 4 restantes solo difieren en cómo se representa
+(Sí/No es 1 y en Access -1; DAO devuelve como texto lo de `DSum` y `DCount`).
+
+Diferencias que quedan:
+- **`+` entre dos campos de texto** (sin ningún texto escrito) los suma como números y da 0: use `&`.
+- **Mayúsculas:** las comparaciones `=`, `<>` e `In` con un texto escrito no las distinguen, pero solo para letras sin
+  tilde (`'ángel'` no encuentra `Ángel`; `Like` sí). Entre dos campos, con parámetros, `GROUP BY`, `ORDER BY` y
+  `DISTINCT` sí se distinguen.
+- Un `[nombre]` que no es un campo da error (Access pediría su valor): declárelo con `PARAMETERS`.
+- `TOP` corta en el número exacto (Access incluye los empates) y no se admite en una unión. `UPDATE` con más de una
+  combinación o con combinación externa da error. `Forms!formulario!control` dentro del SQL no se admite.
+- `INSERT … VALUES (-1)` en un Sí/No guarda -1: use `True`.
+- `Format` usa los separadores del equipo; la hoja de datos y los informes siguen con su propio formato.
+- Una **vista** (`CREATE VIEW`) que use funciones de Access queda guardada con funciones propias de Nova: otros programas
+  de SQLite no la podrán abrir. Dentro de disparadores y de `CHECK` no se traduce nada.
+- `Date()` y `Now()` son los del equipo. En un campo calculado siguen sin admitirse.
 
 ### Consultas (diseñador)
 - Tipos: **selección, referencias cruzadas, unión, anexar, actualizar, eliminar y crear tabla**. Una o varias tablas unidas por igualdad (combinación interna; al marcar tablas relacionadas la combinación se propone sola), filas de criterios (las condiciones de una fila se combinan con Y; las filas, con O), orden, valores únicos, límite, **campos calculados**, **totales** (agrupar, suma, promedio, cuenta, mín, máx, "donde", expresión; criterios sobre un total van en `HAVING`) y **parámetros** `[Nombre]` (el valor se pide en la propia consulta y se pasa **enlazado**, nunca pegado en el SQL).
@@ -618,8 +641,8 @@ Este documento se actualiza con cada fase. Lo que no está aquí listado como "s
 
 ### Diferencias con Access
 - Sin tablas vinculadas, multiusuario, seguridad por usuario ni réplicas (la contraseña del archivo y las tablas vinculadas se explican en «Herramientas», más abajo). **Todo el archivo se carga en memoria**: bases de cientos de megabytes no son prácticas.
-- SQL de **SQLite**, no de Jet: las fechas son texto ISO (`AAAA-MM-DD`) y los Sí/No son 0 y 1 (en Nova Basic se ven como Fecha y Booleano). Los comodines `*` y `?` se traducen en los criterios del diseñador y en los criterios de `DLookup`/`FindFirst`, no en el SQL escrito a mano.
-- Tipos de campo: texto, entero, decimal, Sí/No, fecha, fecha y hora. No hay moneda, memo con formato, datos adjuntos, hipervínculo, búsqueda ni objetos OLE. Un tipo distinto en un archivo abierto se conserva pero se trata como texto.
+- El motor es **SQLite**, no Jet (ver «SQL de Access»): las fechas son texto ISO (`AAAA-MM-DD`) y los Sí/No son 0 y 1 (en Nova Basic se ven como Fecha y Booleano).
+- Tipos de campo: texto, entero, decimal, Sí/No, fecha, fecha y hora, y sobre ellos texto largo, moneda, hipervínculo, búsqueda, datos adjuntos y campo calculado. No hay memo con formato ni objetos OLE. Un tipo distinto en un archivo abierto se conserva pero se trata como texto.
 - Los cambios se guardan al momento en la memoria de la base de datos; el archivo solo cambia al guardar (en el escritorio, un segundo y medio después de cada cambio si ya tiene archivo).
 
 ## Nova Notes (Fase 4 y 11, beta)

@@ -15,8 +15,8 @@ describe('calculated fields', () => {
     expect(() => calcToSql('[Nada] * 2', ['a'])).toThrow(/\[Nada\] no existe/);
     expect(() => calcToSql('[a] * 2', ['a'], 'a')).toThrow(/a sí mismo/);
     expect(() => calcToSql('@@', ['a'])).toThrow(/No se entiende/);
-    expect(calcToSql('Fecha()', [])).toBe("date('now')");
-    expect(calcToSql('Ahora()', [])).toBe("datetime('now')");
+    expect(calcToSql('Fecha()', [])).toBe("date('now','localtime')");
+    expect(calcToSql('Ahora()', [])).toBe("datetime('now','localtime')");
   });
 
   it('a table with a calculated field computes it, shows it as a column and refuses to write it', () => {

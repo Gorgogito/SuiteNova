@@ -3,6 +3,9 @@
  * A small hand-written parser and interpreter: nothing is ever passed to eval().
  */
 
+import { ACCESS_FUNCTIONS, callAccess } from './access-fns';
+import { likeMatch, roundHalfEven } from './basic/values';
+
 export type Value = string | number | boolean | null;
 export type Row = Record<string, Value>;
 
@@ -89,7 +92,7 @@ function lex(src: string): Tok[] {
   return out;
 }
 
-const KEYWORDS = new Set(['and', 'or', 'not', 'true', 'false', 'null', 'y', 'o', 'no', 'verdadero', 'falso', 'nulo']);
+const KEYWORDS = new Set(['and', 'or', 'not', 'true', 'false', 'null', 'y', 'o', 'no', 'verdadero', 'falso', 'nulo', 'like', 'como', 'mod']);
 
 /** Parse an expression (a leading `=` is allowed, as in Access). */
 export function parseExpr(source: string): Node {
@@ -135,6 +138,10 @@ export function parseExpr(source: string): Node {
       p++;
       return { t: 'bin', op: t.v, a, b: concat() };
     }
+    if (isKw('like', 'como')) {
+      p++;
+      return { t: 'bin', op: 'like', a, b: concat() };
+    }
     return a;
   };
   const concat = (): Node => {
@@ -156,8 +163,8 @@ export function parseExpr(source: string): Node {
   };
   const mul = (): Node => {
     let a = pow();
-    while (isOp('*') || isOp('/') || isOp('%') || isOp('\\')) {
-      const op = peek().v;
+    while (isOp('*') || isOp('/') || isOp('%') || isOp('\\') || isKw('mod')) {
+      const op = isKw('mod') ? '%' : peek().v;
       p++;
       a = { t: 'bin', op, a, b: pow() };
     }
@@ -222,8 +229,12 @@ export function parseExpr(source: string): Node {
           }
         }
         expect(')');
-        if (!hasOwn(FUNCTIONS, canon(t.v))) throw new ExprError(`Función desconocida: ${t.v}.`, t.pos);
-        return { t: 'call', name: canon(t.v), args };
+        if (hasOwn(FUNCTIONS, canon(t.v))) return { t: 'call', name: canon(t.v), args };
+        // the rest of the functions of Access, the same ones the queries have
+        const arities = hasOwn(ACCESS_FUNCTIONS, low) ? ACCESS_FUNCTIONS[low]! : low === 'instr' ? [2, 3] : null;
+        if (!arities) throw new ExprError(`Función desconocida: ${t.v}.`, t.pos);
+        if (!arities.includes(args.length)) throw new ExprError(`${t.v} no admite ${args.length} argumentos.`, t.pos);
+        return { t: 'call', name: low, args };
       }
       if (KEYWORDS.has(low)) throw new ExprError(`Uso incorrecto de "${t.v}".`, t.pos);
       throw new ExprError(`"${t.v}" no es un campo ni una función (los campos van entre corchetes: [${t.v}]).`, t.pos);
@@ -279,12 +290,10 @@ const isoDate = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(
 type Fn = (args: Value[], ctx: EvalContext) => Value;
 const FUNCTIONS: Record<string, Fn> = {
   iif: (a) => (truthy(a[0] ?? null) ? (a[1] ?? null) : (a[2] ?? null)),
+  // a half goes to the even number, as in Access
   round: (a) => {
     const n = num(a[0] ?? null);
-    if (n === null) return null;
-    const d = Math.trunc(num(a[1] ?? 0) ?? 0);
-    const f = 10 ** d;
-    return Math.round((n + Number.EPSILON * Math.sign(n)) * f) / f;
+    return n === null ? null : roundHalfEven(n, Math.trunc(num(a[1] ?? 0) ?? 0));
   },
   abs: (a) => {
     const n = num(a[0] ?? null);
@@ -410,6 +419,7 @@ function evalNode(n: Node, ctx: EvalContext): Value {
       const a = evalNode(n.a, ctx);
       const b = evalNode(n.b, ctx);
       if (n.op === '&') return str(a) + str(b);
+      if (n.op === 'like') return a === null || b === null ? null : likeMatch(str(a), str(b));
       if (['=', '<>', '<', '>', '<=', '>='].includes(n.op)) return compare(n.op, a, b);
       if (n.op === '+' && (typeof a === 'string' && num(a) === null) ) return str(a) + str(b);
       const x = num(a);
@@ -440,7 +450,8 @@ function evalNode(n: Node, ctx: EvalContext): Value {
         if (n.name === 'min') return Math.min(...nums);
         return Math.max(...nums);
       }
-      return FUNCTIONS[n.name]!(n.args.map((a) => evalNode(a, ctx)), ctx);
+      const args = n.args.map((a) => evalNode(a, ctx));
+      return hasOwn(FUNCTIONS, n.name) ? FUNCTIONS[n.name]!(args, ctx) : callAccess(n.name, args, ctx.now);
     }
   }
 }

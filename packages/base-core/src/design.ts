@@ -120,6 +120,9 @@ const valueOf = (raw: string, ps: Params): string => {
   let m: RegExpExecArray | null;
   if ((m = PARAM.exec(s))) return ps.add(m[1]!);
   if (s.startsWith('=')) return `(${exprSql(s.slice(1), ps)})`;
+  if (/^#[^#]+#$/.test(s)) return s; // a date as Access writes it: the database translates it
+  if (/^(date|fecha)\(\)$/i.test(s)) return 'Date()';
+  if (/^(now|ahora)\(\)$/i.test(s)) return 'Now()';
   if (/^(["']).*\1$/.test(s)) return lit(s.slice(1, -1));
   if (/^\(\s*select\s/i.test(s) && s.endsWith(')')) return `(${exprSql(s.slice(1, -1), ps)})`;
   if (/^-?\d+(\.\d+)?$/.test(s)) return s;

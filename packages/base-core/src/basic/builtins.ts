@@ -407,6 +407,12 @@ const F: Record<string, Fn> = {
       case 'm': return d.getMonth() + 1;
       case 'd': return d.getDate();
       case 'w': return d.getDay() + 1;
+      case 'ww': {
+        // weeks start on Sunday and the first one is the one of January 1st, as Access counts by default
+        const jan = new Date(d.getFullYear(), 0, 1);
+        const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - jan.getTime()) / DAY_MS);
+        return Math.floor((days + jan.getDay()) / 7) + 1;
+      }
       case 'h': return d.getHours();
       case 'n': return d.getMinutes();
       case 's': return d.getSeconds();

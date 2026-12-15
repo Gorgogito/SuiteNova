@@ -12,4 +12,5 @@ export * from './report-layout';
 export * as basic from './basic';
 export * from './report';
 export * from './sql';
+export * from './access-sql';
 export * from './tableprops';

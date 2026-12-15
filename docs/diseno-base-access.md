@@ -1,0 +1,89 @@
+# Nova Base frente a Microsoft Access, ronda 2
+
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fase 1 hecha.
+
+## 1. Cómo se comparó
+
+- **Base de muestra hecha con Access 16** (DAO por COM): 2 tablas con 8 tipos de campo, una relación en cascada y 5
+  consultas (selección, totales con `HAVING`, parámetros con `TOP`, referencias cruzadas y actualización).
+- **Lectura del `.accdb`** con `mdb-reader` 3.2.2 (MIT), en una carpeta temporal.
+- **39 sentencias de SQL de Access** ejecutadas en el motor de Nova Base (vista SQL).
+- El inventario de funciones sale del código y de `LIMITACIONES.md`, **sin medir** contra Access.
+- No se probaron formularios, informes, macros ni módulos hechos en Access.
+
+## 2. Lo que se midió
+
+### Resultados equivocados sin aviso (lo más grave)
+
+| Se escribe | Nova devuelve | Debería |
+|---|---|---|
+| `Cliente & ' S.A.'` | `0` (`&` es un operador de bits en SQLite) | el texto unido |
+| `"a" & Cliente` | `0` | `aAna` |
+| `Cliente Like 'A*'` | ningún registro | los que empiezan por A |
+| `Format(Fecha,'yyyy-mm')` | `2026-02-10` | `2026-02` |
+| `Date()` | el día en UTC (a las 22:00 en Perú, el de mañana) | el día local |
+| `CREATE TABLE … COUNTER, MEMO, CURRENCY, YESNO` | se crea, con tipos que Nova no reconoce | autonumérico, texto largo, moneda, Sí/No |
+
+### SQL de Access que da error (27 de 39)
+
+`Nz`, `Now`, `Year`, `Month`, `DateAdd`, `DateDiff`, `DatePart`, `Left`, `Right`, `Mid`, `Len`, `UCase`, `Int`, `Val`,
+`CStr`, `First`, `DLookup`, `Switch`, `IsNull`, `Mod` y `\`, `TOP`, `#fecha#`, `DISTINCTROW`, `PARAMETERS`,
+`TRANSFORM`, `UPDATE … JOIN` y `DELETE *`. Solo 6 de las 39 dan el resultado correcto. El diseñador de consultas sí
+traduce los criterios; esto afecta a la vista SQL y a las expresiones que se escriben a mano.
+
+### Abrir archivos de Access: sí es posible leerlos
+
+`LIMITACIONES.md` dice que no hay implementación libre fiable. **No es así para leer:** de la muestra salieron las
+tablas, los tipos (incluidos moneda, memo, byte, simple y fecha con hora), el autonumérico, los datos con tildes, la
+relación con su cascada (`MSysRelationships`) y las 5 consultas desglosadas en `MSysQueries`, de las que se puede
+reconstruir el SQL. Sin probar: archivos cifrados, `.mdb` antiguos, datos adjuntos, campos multivalor, objetos OLE,
+tablas vinculadas y bases grandes. La biblioteca **no escribe** `.accdb`.
+
+## 3. Lo que Access tiene y Nova Base no (según el código, sin medir)
+
+- **Migración:** abrir `.accdb`/`.mdb` (datos, relaciones, consultas, formularios, informes, macros y módulos); exportar
+  a Access.
+- **Hoja de datos:** selección de rangos, subhojas de datos, formato condicional.
+- **Tablas y relaciones:** relaciones de varios campos (se conservan, no se crean), índices y propiedades al importar.
+- **Formularios:** vista Presentación, formularios de navegación, modales y emergentes, botón de alternar, gráfico,
+  entrada de datos.
+- **Informes:** asistente, vistas Informe y Presentación, eventos, agrupar por periodos de fecha, subinformes anidados,
+  exportar a PDF directamente.
+- **Aplicación:** plantillas de base de datos, formulario de inicio, `AutoExec`, especificaciones de importación
+  guardadas, menú del botón derecho fuera del panel de navegación y las columnas.
+- **No se hará:** VBA real, multiusuario y seguridad por usuario, réplicas, SharePoint, ODBC y tablas vinculadas a
+  servidores, `.accde`.
+
+## 4. Plan propuesto (8 fases)
+
+1. **SQL de Access.** Corregir los resultados equivocados y traducir a SQLite el SQL y las funciones medidas, en la
+   vista SQL, las consultas guardadas y las expresiones.
+2. **Abrir `.accdb` y `.mdb`.** Importar a una base de Nova: tablas, tipos, datos, claves, índices, relaciones y
+   consultas (apoyadas en la fase 1), con informe de lo que no se pudo traer.
+3. **Formularios, informes y macros de Access.** Solo en un equipo con Access instalado: se extraen como texto por
+   automatización y se convierten a los diseñadores de Nova. **Es la fase de mayor riesgo y está sin medir**; empieza
+   con una prueba de qué se puede convertir.
+4. **Hoja de datos y tablas.** Selección de rangos, subhojas, formato condicional, relaciones de varios campos.
+5. **Formularios.** Vista Presentación, navegación, modales y emergentes, controles que faltan.
+6. **Informes.** Asistente, vistas Informe y Presentación, agrupar por periodos, eventos, PDF directo.
+7. **Plantillas e inicio.** Plantillas (contactos, inventario, tareas, facturación…), formulario de inicio, `AutoExec`,
+   importaciones guardadas.
+8. **Cierre.** Menús del botón derecho, cinta y atajos contra Access, accesibilidad, rendimiento con 100 000 registros,
+   exportar a `.accdb` (solo con Access instalado), documentación y versión.
+
+Cada fase se cierra con pruebas, comparación con Access real, capturas revisadas y `docs/LIMITACIONES.md`, y se pide
+permiso antes del commit. `LIMITACIONES.md` tiene además frases antiguas (dice que no hay moneda, hipervínculo ni datos
+adjuntos, que ya existen): se corrigen en la fase 1.
+
+## 5. Bitácora
+
+### Fase 1 — SQL de Access (2026-12-14)
+
+- **Traductor** (`base-core/src/access-sql.ts`) en el camino de todo lo que escribe la persona; el SQL que genera la
+  propia aplicación (hoja de datos) no pasa por él. Las funciones son las de Nova Basic (`access-fns.ts`), también en
+  las expresiones de formularios e informes, que ganan `Like` y `Mod`.
+- **Comparado con Access 16** (mismos datos, 78 sentencias): 74 iguales; las otras 4, solo de representación.
+- **Corregidos**, además de lo medido: `7/2` daba 3; `InStr`, `Replace` y las comparaciones distinguían mayúsculas;
+  `Round(2.5)` daba 3 (Access, 2), **también en expresiones de informes**; `'a' + 'b'` daba 0; `= -1` en un Sí/No no
+  encontraba nada; el valor predeterminado «hoy» era el día UTC.
+- Pruebas: `access-sql.test.ts` y `scripts/e2e-base-access.mjs`. Lo que queda está en `LIMITACIONES.md`.

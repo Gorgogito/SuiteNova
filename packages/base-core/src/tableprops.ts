@@ -269,7 +269,7 @@ export function applyMask(maskText: string, input: string): string | null {
 
 // ------------------------------------------------------------------------------------------------ validation rules → SQL
 
-const WORD: Record<string, string> = { y: 'AND', and: 'AND', o: 'OR', or: 'OR', no: 'NOT', not: 'NOT', es: 'IS', is: 'IS', nulo: 'NULL', null: 'NULL', como: 'LIKE', like: 'LIKE', entre: 'BETWEEN', between: 'BETWEEN', en: 'IN', in: 'IN', verdadero: '1', true: '1', falso: '0', false: '0', sí: '1', si: '1', date: "date('now')", fecha: "date('now')", now: "datetime('now')", ahora: "datetime('now')" };
+const WORD: Record<string, string> = { y: 'AND', and: 'AND', o: 'OR', or: 'OR', no: 'NOT', not: 'NOT', es: 'IS', is: 'IS', nulo: 'NULL', null: 'NULL', como: 'LIKE', like: 'LIKE', entre: 'BETWEEN', between: 'BETWEEN', en: 'IN', in: 'IN', verdadero: '1', true: '1', falso: '0', false: '0', sí: '1', si: '1', date: "date('now','localtime')", fecha: "date('now','localtime')", now: "datetime('now','localtime')", ahora: "datetime('now','localtime')" };
 const FUNC: Record<string, string> = { len: 'length', largo: 'length', nz: 'IFNULL', iif: 'iif', ucase: 'upper', lcase: 'lower', trim: 'trim', ltrim: 'ltrim', rtrim: 'rtrim', mid: 'substr', abs: 'abs', round: 'round' };
 
 /**
@@ -324,7 +324,7 @@ export function ruleToSql(rule: string, subject: string | null, field: (name: st
     atStart = !usedSubject && (piece === 'AND' || piece === 'OR' || piece === 'NOT' || piece === '(');
   }
   // `Fecha()` / `Ahora()` map to date('now') / datetime('now'): the empty parentheses of the Access call are not repeated
-  const sql = out.join(' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/\s+,/g, ',').replace(/(\('now'\))\s*\(\)/g, '$1').trim();
+  const sql = out.join(' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/\s+,/g, ',').replace(/('localtime'\))\s*\(\)/g, '$1').trim();
   return sql || null;
 }
 

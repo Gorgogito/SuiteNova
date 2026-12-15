@@ -470,7 +470,8 @@ export class BaseCtl {
     if (depth > 12) throw new Error('Las consultas se usan unas a otras en círculo.');
     const def = this.db!.getObject<{ mode: 'sql' | 'design'; sql: string; design: QueryDesign }>('query', name);
     if (!def) throw new Error(`No existe la consulta "${name}".`);
-    if (def.mode !== 'design') return def.sql;
+    // already as SQLite runs it, so that it can be put inside another query (TOP, PARAMETERS…)
+    if (def.mode !== 'design') return this.db!.toSqlite(def.sql).sql.replace(/[;\s]+$/, '');
     return this.db!.designSql(def.design, { resolveQuery: (n) => this.sqlOfQuery(n, depth + 1) }).sql;
   }
 

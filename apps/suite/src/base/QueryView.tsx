@@ -22,7 +22,14 @@ export function QueryView({ ctl, tab }: { ctl: BaseCtl; tab: Tab }) {
   const values = q.values ?? {};
 
   const compiled: Compiled = useMemo(() => {
-    if (q.mode === 'sql') return { sql: q.sql, params: sqlParams(q.sql), error: null };
+    if (q.mode === 'sql') {
+      try {
+        // PARAMETERS of Access become :names
+        return { sql: q.sql, params: sqlParams(db.toSqlite(q.sql).sql), error: null };
+      } catch (e) {
+        return { sql: q.sql, params: [], error: (e as Error).message };
+      }
+    }
     if (!q.design.tables.length && q.design.kind !== 'union') return { sql: '', params: [], error: null };
     try {
       const c = db.designSql(q.design, { resolveQuery: (n) => ctl.sqlOfQuery(n) }, values);

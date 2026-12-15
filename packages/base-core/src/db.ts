@@ -2,6 +2,8 @@ import type { Database, SqlJsStatic } from 'sql.js';
 import { DATA_MACRO_FUNCTION, MAX_DATA_MACRO_FIELDS, cleanMeta, dataMacroTriggers, validationTriggerPrefix, validationTriggers, type TableMeta } from './tableprops';
 import { aggregateSql, filtersClause, findCondition, matches, orderClause, replaceIn, type AggFn, type ColumnFilter, type FindOptions, type SortKey } from './datasheet';
 import { bindParams, compileDesign, lit, q, sqlParams, type CompileContext, type QueryDesign } from './design';
+import { registerAccessAggregates, registerAccessFunctions } from './access-fns';
+import { translateAccessSql, type Translated } from './access-sql';
 
 export type FieldType = 'TEXT' | 'INTEGER' | 'REAL' | 'BOOLEAN' | 'DATE' | 'DATETIME';
 export const FIELD_TYPES: FieldType[] = ['TEXT', 'INTEGER', 'REAL', 'BOOLEAN', 'DATE', 'DATETIME'];
@@ -91,6 +93,14 @@ function castTo(expr: string, type: string): string {
 const refSql = (r: { table: string; column: string; onDelete?: RefAction; onUpdate?: RefAction }): string =>
   `REFERENCES ${q(r.table)}${r.column ? ` (${q(r.column)})` : ''}${r.onDelete && r.onDelete !== 'NO ACTION' ? ` ON DELETE ${r.onDelete}` : ''}${r.onUpdate && r.onUpdate !== 'NO ACTION' ? ` ON UPDATE ${r.onUpdate}` : ''}`;
 
+/** A default as SQL: today and now are the ones of this computer (SQLite's own are UTC), and a call needs parentheses. */
+const defaultSql = (value: string): string => {
+  const v = value.trim();
+  if (/^(current_date|date\(\)|fecha\(\))$/i.test(v)) return "(date('now','localtime'))";
+  if (/^(current_timestamp|now\(\)|ahora\(\))$/i.test(v)) return "(datetime('now','localtime'))";
+  return /^[a-z_]\w*\s*\(/i.test(v) ? `(${v})` : v;
+};
+
 export function createTableSql(name: string, cols: ColumnDef[], extra: string[] = []): string {
   const pks = cols.filter((c) => c.primaryKey);
   const single = pks.length === 1 ? pks[0]! : null;
@@ -103,7 +113,7 @@ export function createTableSql(name: string, cols: ColumnDef[], extra: string[] 
     }
     if (c.notNull && single !== c) s += ' NOT NULL';
     if (c.unique && single !== c) s += ' UNIQUE';
-    if (c.defaultValue !== null && c.defaultValue !== '') s += ` DEFAULT ${c.defaultValue}`;
+    if (c.defaultValue !== null && c.defaultValue !== '') s += ` DEFAULT ${defaultSql(c.defaultValue)}`;
     return s;
   });
   if (pks.length > 1) parts.push(`PRIMARY KEY (${pks.map((c) => q(c.name)).join(', ')})`);
@@ -206,6 +216,9 @@ export class BaseDb {
   private dmActive = 0;
   private dmColumns = new Map<string, string[]>();
   private registerFunctions(db: Database): void {
+    registerAccessFunctions(db as never);
+    registerAccessAggregates(db as never);
+    this.registerDomainFunctions(db);
     // sql.js registers a function with the number of arguments it declares, so there is one for each table width (3 + 2 per field)
     const run = (...a: unknown[]) => {
       const hook = this.dataMacroHook;
@@ -238,6 +251,38 @@ export class BaseDb {
       db.create_function(DATA_MACRO_FUNCTION, f);
     }
   }
+  /** DLookup, DCount… : a query inside a query. */
+  private registerDomainFunctions(db: Database): void {
+    const aggregate: Record<string, (e: string) => string> = { dlookup: (e) => e, dcount: (e) => (e === '*' ? 'count(*)' : `count(${e})`), dsum: (e) => `sum(${e})`, davg: (e) => `avg(${e})`, dmin: (e) => `min(${e})`, dmax: (e) => `max(${e})` };
+    for (const [name, build] of Object.entries(aggregate)) {
+      for (const arity of [2, 3]) {
+        const f = (...a: unknown[]) => {
+          try {
+            const [expr, domain, crit] = a.map((v) => (v === null || v === undefined ? '' : String(v)));
+            const column = (s: string) => (/^\[.*\]$/.test(s) || s === '*' || /[()'"+\-*/&]/.test(s) ? s : q(s));
+            const from = column(domain!.replace(/^\[|\]$/g, ''));
+            const sql = this.toSqlite(`SELECT ${build(column(expr!))} FROM ${from}${crit ? ` WHERE ${crit}` : ''}${name === 'dlookup' ? ' LIMIT 1' : ''}`).sql;
+            return (this.db.exec(sql)[0]?.values[0]?.[0] ?? (name === 'dcount' ? 0 : null)) as never;
+          } catch (e) {
+            throw e instanceof Error ? e.message : String(e);
+          }
+        };
+        Object.defineProperty(f, 'length', { value: arity });
+        db.create_function(name, f);
+      }
+    }
+  }
+
+  /** What SQLite runs for a statement written as in Access. */
+  toSqlite(sql: string): Translated {
+    const column = (s: string) => (this.db.exec(s)[0]?.values ?? []).map((r) => r[0]);
+    let booleans: Set<string> | null = null;
+    return translateAccessSql(sql, {
+      distinct: column,
+      booleans: () => (booleans ??= new Set(column("SELECT lower(p.name) FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' AND upper(p.type) = 'BOOLEAN'").map(String))),
+    });
+  }
+
   dirty = false;
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
@@ -703,7 +748,11 @@ export class BaseDb {
     const where = this.searchClause(cols, opts.search, opts.filter, opts.filters);
     const order = opts.sorts?.length ? orderClause(opts.sorts, new Set(cols.map((c) => c.name))) : opts.orderBy && cols.some((c) => c.name === opts.orderBy) ? ` ORDER BY ${q(opts.orderBy)} ${opts.desc ? 'DESC' : 'ASC'}` : '';
     const sql = `SELECT rowid AS "__rid", * FROM ${q(table)}${where}${order} LIMIT ${Math.max(1, opts.limit ?? 200)} OFFSET ${Math.max(0, opts.offset ?? 0)}`;
-    return this.execute(sql);
+    // written by the program itself, not by a person: it runs as it is
+    const t0 = performance.now();
+    const r = this.run(sql, 100_000, undefined, () => {});
+    r.elapsedMs = performance.now() - t0;
+    return r;
   }
 
   count(table: string, search?: string, filter?: string, filters?: ColumnFilter[]): number {
@@ -851,7 +900,8 @@ export class BaseDb {
       const like = lit(`%${s.replace(/[\\%_]/g, (m) => '\\' + m)}%`);
       parts.push(`(${cols.map((c) => `CAST(${q(c.name)} AS TEXT) LIKE ${like} ESCAPE '\\'`).join(' OR ')})`);
     }
-    if (filter?.trim()) parts.push(`(${filter})`);
+    // the condition is written by a person (a form opened with a WHERE): as in Access
+    if (filter?.trim()) parts.push(`(${this.toSqlite(`SELECT 1 WHERE ${filter}`).sql.slice('SELECT 1 WHERE '.length)})`);
     return parts.length ? ` WHERE ${parts.join(' AND ')}` : '';
   }
 
@@ -917,11 +967,18 @@ export class BaseDb {
     const t0 = performance.now();
     let last: QueryResult = { columns: [], rows: [], changes: 0, elapsedMs: 0, truncated: false };
     let writes = false;
+    const translated = this.toSqlite(sql);
+    sql = translated.sql;
     const mayWrite = WRITES.test(stripLiterals(sql));
     if (mayWrite) this.checkpoint('Ejecutar una consulta de acción');
     const before = mayWrite ? this.undoStack.length : 0;
     try {
       last = this.run(sql, maxRows, params, (w) => (writes = w));
+      for (const hint of translated.fields) {
+        const meta = this.getMeta(hint.table);
+        meta.fields[hint.column] = { ...meta.fields[hint.column], kind: hint.kind };
+        this.setMeta(hint.table, meta, false);
+      }
     } catch (e) {
       if (mayWrite && this.undoStack.length === before) this.discardCheckpoint();
       throw e;
