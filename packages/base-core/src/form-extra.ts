@@ -82,6 +82,9 @@ export function validateFormSettings(layout: FormLayout, db: BaseDb, table: stri
     }
   }
   for (const o of layout.orderBy ?? []) if (!cols.includes(o.field.toLowerCase())) out.push(`Orden del formulario: el campo "${o.field}" no existe en "${table}".`);
+  if (layout.dataEntry && layout.allowAdditions === false) out.push('Entrada de datos: el formulario no permite agregar registros, así que no se podría escribir nada.');
+  if (layout.closeButton === false && !(layout.popup || layout.modal)) out.push('«Botón de cerrar» solo cuenta en un formulario emergente o modal.');
+  if (layout.closeButton === false && !layout.controls.some((c) => c.type === 'button' && (c.action === 'close' || c.action === 'run'))) out.push('El formulario no tiene botón de cerrar y no tiene ningún botón que lo cierre: no se podría cerrar.');
   const seen = new Set<string>();
   for (const k of layout.keys ?? []) {
     const n = normalizeKey(k.key);

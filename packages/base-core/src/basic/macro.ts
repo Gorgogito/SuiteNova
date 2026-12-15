@@ -43,7 +43,7 @@ const WHERE_HINT = 'Condición con los campos de la tabla entre corchetes; los v
 const record = (extra: ArgSpec[] = []): ArgSpec[] => [{ name: 'table', label: 'Tabla', kind: 'table' }, { name: 'where', label: 'Condición', kind: 'text', optional: true, hint: WHERE_HINT }, ...extra];
 
 export const MACRO_ACTIONS: ActionSpec[] = [
-  { id: 'OpenForm', group: 'objects', label: 'Abrir formulario', description: 'Abre un formulario, con un filtro opcional.', args: [{ name: 'form', label: 'Formulario', kind: 'form' }, { name: 'where', label: 'Condición WHERE', kind: 'text', optional: true, hint: 'Filtro SQL, por ejemplo id = 3' }] },
+  { id: 'OpenForm', group: 'objects', label: 'Abrir formulario', description: 'Abre un formulario, con un filtro opcional.', args: [{ name: 'form', label: 'Formulario', kind: 'form' }, { name: 'where', label: 'Condición WHERE', kind: 'text', optional: true, hint: 'Filtro SQL, por ejemplo id = 3' }, { name: 'mode', label: 'Ventana', kind: 'choice', optional: true, choices: [{ value: 'normal', label: 'Normal' }, { value: 'dialog', label: 'Cuadro de diálogo (modal)' }] }] },
   { id: 'OpenReport', group: 'objects', label: 'Abrir informe', description: 'Abre un informe.', args: [{ name: 'report', label: 'Informe', kind: 'report' }] },
   { id: 'OpenTable', group: 'objects', label: 'Abrir tabla', description: 'Abre una tabla en hoja de datos.', args: [{ name: 'table', label: 'Tabla', kind: 'table' }] },
   { id: 'OpenQuery', group: 'objects', label: 'Abrir consulta', description: 'Abre una consulta guardada.', args: [{ name: 'query', label: 'Consulta', kind: 'query' }] },
@@ -480,7 +480,7 @@ function step(s: MacroStep, c: Ctx, name: string, depth: number, path: string, w
   c.ran++;
   switch (s.action) {
     case 'OpenForm':
-      host.openForm(a.form ?? '', a.where?.trim() ? textArg(a.where, c) : undefined);
+      host.openForm(a.form ?? '', a.where?.trim() ? textArg(a.where, c) : undefined, a.mode === 'dialog');
       break;
     case 'OpenReport':
       host.openReport(a.report ?? '');

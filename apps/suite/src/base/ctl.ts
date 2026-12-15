@@ -1,4 +1,4 @@
-import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type CellRange, type SheetRule, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
+import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, fitLayout, newControl, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type CellRange, type SheetRule, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
 import { BaseRuntime, type ModuleDef } from './runtime';
 
 type MacroDef = basic.MacroDef;
@@ -17,6 +17,10 @@ export interface Tab {
   name: string;
   /** The object has not been saved yet. */
   isNew?: boolean;
+  /** A form that opens in a window over the workspace: it has no tab (`popup` leaves the rest usable, `modal` does not). */
+  float?: 'popup' | 'modal';
+  /** A form that opens in design view. */
+  design?: boolean;
 }
 
 export interface QueryState {
@@ -348,8 +352,11 @@ export class BaseCtl {
   }
 
   private open(tab: Tab): void {
-    if (!this.tabs.some((t) => t.id === tab.id)) this.tabs = [...this.tabs, tab];
-    this.active = tab.id;
+    const known = this.tabs.find((t) => t.id === tab.id);
+    if (!known) this.tabs = [...this.tabs, tab];
+    else if (known.float !== tab.float || known.design !== tab.design) this.tabs = this.tabs.map((t) => (t.id === tab.id ? tab : t));
+    // a window over the workspace does not take the place of the object that is open under it
+    if (!tab.float) this.active = tab.id;
     this.touch();
   }
 
@@ -370,7 +377,10 @@ export class BaseCtl {
     this.reports.delete(id);
     this.macros.delete(id);
     this.formFilters.delete(id);
-    if (this.active === id) this.active = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? null;
+    if (this.active === id) {
+      const rest = this.tabs.filter((x) => !x.float);
+      this.active = rest[Math.min(i, rest.length - 1)]?.id ?? null;
+    }
     this.touch();
   }
 
@@ -464,14 +474,30 @@ export class BaseCtl {
     this.touch();
   }
 
-  openForm(name: string): void {
+  /** Opens a form: in a tab, or (when the form is a popup or modal one, or `dialog` is asked) in a window over the workspace. `design` always opens it in a tab, in design view. */
+  openForm(name: string, opts: { design?: boolean; dialog?: boolean } = {}): void {
     const id = this.id('form', name);
     if (!this.forms.has(id)) {
       const def = this.db!.getObject<FormDef>('form', name);
       if (!def) return;
       this.forms.set(id, def);
     }
-    this.open({ id, kind: 'form', name });
+    const l = this.forms.get(id)!.layout;
+    const float = opts.design ? undefined : opts.dialog || l?.modal ? 'modal' : l?.popup ? 'popup' : undefined;
+    this.open({ id, kind: 'form', name, ...(float ? { float } : {}), ...(opts.design ? { design: true } : {}) });
+  }
+
+  /** A new navigation form: unbound, with a navigation control that has one button for each form that already exists. */
+  newNavigationForm(): void {
+    const db = this.db!;
+    const name = this.freeName('Navegación', db.objects('form'));
+    const forms = db.objects('form');
+    const layout = fitLayout({ width: 880, height: 520, controls: [], caption: name });
+    const nav = newControl(layout, 'navigation', { items: forms.map((f) => ({ caption: f, form: f })), orient: 'top', x: 8, y: 8, w: 856, h: 496 });
+    const def: FormDef = { table: '', fields: null, layout: { ...layout, controls: [nav], navButtons: false } };
+    db.saveObject('form', name, def);
+    this.forms.set(this.id('form', name), def);
+    this.open({ id: this.id('form', name), kind: 'form', name });
   }
 
   newForm(table: string): void {

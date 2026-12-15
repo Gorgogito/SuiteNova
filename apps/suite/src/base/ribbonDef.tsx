@@ -137,7 +137,7 @@ export function baseTabs(): RibbonTab[] {
         id: 'forms',
         label: 'Formularios',
         icon: 'forms',
-        items: [{ kind: 'button', command: 'base.form.new', size: 'large', keytip: 'FO' }, { kind: 'button', command: 'base.form.wizard', size: 'large', keytip: 'FA' }],
+        items: [{ kind: 'button', command: 'base.form.new', size: 'large', keytip: 'FO' }, { kind: 'button', command: 'base.form.wizard', size: 'large', keytip: 'FA' }, { kind: 'button', command: 'base.form.navigation', size: 'large', keytip: 'FN' }],
       },
       {
         id: 'code',

@@ -21,7 +21,8 @@ export interface DbHostApi {
   form(name: string): FormLike | null;
   /** The form whose event is running (`Me`). */
   me(): FormLike | null;
-  openForm(name: string, where?: string): void;
+  /** `dialog`: the form opens as a modal window (DoCmd.OpenForm's acDialog). */
+  openForm(name: string, where?: string, dialog?: boolean): void;
   openReport(name: string): void;
   openTable(name: string): void;
   openQuery(name: string): void;
@@ -534,7 +535,7 @@ function doCmd(api: DbHostApi): BObject {
     get(member, a) {
       switch (member.toLowerCase()) {
         case 'openform':
-          api.openForm(toStr(a[0]), a[3] === undefined || a[3] === null ? (a[2] === undefined || a[2] === null ? undefined : toStr(a[2])) : toStr(a[3]));
+          api.openForm(toStr(a[0]), a[3] === undefined || a[3] === null ? (a[2] === undefined || a[2] === null ? undefined : toStr(a[2])) : toStr(a[3]), Number(a[5]) === 3);
           return undefined;
         case 'openreport':
           api.openReport(toStr(a[0]));

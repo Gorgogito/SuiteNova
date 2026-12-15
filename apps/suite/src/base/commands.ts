@@ -84,6 +84,7 @@ function baseCommands0(ui: BaseUI): CommandDef[] {
     enabled: () => ready() && c.db!.tableNames().length > 0,
     run: () => c.newForm(selectedTable() ?? tableOfTab() ?? c.db!.tableNames()[0]!),
   });
+  add({ id: 'base.form.navigation', label: 'Formulario de navegación', icon: 'forms', description: 'Crea un formulario sin tabla con un control de navegación: un botón por cada formulario y, debajo, el formulario elegido.', enabled: () => ready() && c.db!.objects('form').length > 0, run: () => c.newNavigationForm() });
   add({
     id: 'base.report.new',
     label: 'Informe',
@@ -134,7 +135,7 @@ function baseCommands0(ui: BaseUI): CommandDef[] {
       else c.openReport(s.name);
     },
   });
-  add({ id: 'base.object.design', label: 'Diseño de la tabla', icon: 'settings', enabled: () => ui.selected()?.kind === 'table', run: () => c.openDesign(ui.selected()!.name) });
+  add({ id: 'base.object.design', label: 'Diseño de la tabla', icon: 'settings', description: 'Abre el diseño de la tabla o del formulario seleccionado (un formulario emergente o modal se abre así en una pestaña, no en su ventana).', enabled: () => ui.selected()?.kind === 'table' || ui.selected()?.kind === 'form', run: () => (ui.selected()!.kind === 'form' ? c.openForm(ui.selected()!.name, { design: true }) : c.openDesign(ui.selected()!.name)) });
   add({ id: 'base.object.rename', label: 'Cambiar nombre', icon: 'edit', enabled: () => !!ui.selected(), hint: 'F2', run: () => ui.startRename() });
   add({
     id: 'base.object.delete',

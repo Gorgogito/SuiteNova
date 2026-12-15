@@ -12,10 +12,10 @@ import type { BaseCtl, Tab } from './ctl';
 export function FormView({ ctl, tab }: { ctl: BaseCtl; tab: Tab }) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const def = ctl.forms.get(tab.id)!;
-  const [design, setDesign] = useState(false);
+  const [design, setDesign] = useState(!!tab.design);
   if (def.layout) {
     const withLayout = def as typeof def & { layout: NonNullable<typeof def.layout> };
-    return design ? <FormDesigner ctl={ctl} tab={tab} def={withLayout} onClose={() => setDesign(false)} /> : <FormRun ctl={ctl} tab={tab} def={withLayout} onDesign={() => setDesign(true)} />;
+    return design ? <FormDesigner ctl={ctl} tab={tab} def={withLayout} onClose={() => setDesign(false)} /> : <FormRun ctl={ctl} tab={tab} def={withLayout} embedded={!!tab.float} onDesign={() => setDesign(true)} />;
   }
   const convert = () => {
     const db = ctl.db!;

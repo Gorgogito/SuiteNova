@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1, 2, 3 y 4 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 5 hechas.
 
 ## 1. Cómo se comparó
 
@@ -161,3 +161,10 @@ adjuntos, que ya existen): se corrigen en la fase 1.
   registros y ventana de relaciones.
 - **Sin hacer:** subhojas anidadas, barras de datos y escalas de color, tipo de combinación guardado en la relación, y comparar
   el aspecto con una captura de Access (solo se comparó el comportamiento).
+
+### Fase 5 — Formularios (2026-12-15)
+
+- **Comparado con Access 16 real:** propiedades `PopUp`, `Modal`, `DataEntry`, `CloseButton`, `ControlBox`, `AutoCenter`, `BorderStyle` y los controles 122 (alternar), 133 (gráfico moderno) y 129 (navegación); el 160 (gráfico clásico) ya no se crea.
+- **Qué se hizo:** `FormLayout` gana `popup`, `modal`, `dataEntry` y `closeButton`; controles `toggle`, `chart` y `navigation`; acción de botón `close`; `DoCmd.OpenForm` con `acDialog` y el paso OpenForm con ventana «dialog». `ctl.openForm(name, {design, dialog})` y `Tab.float` dejan los formularios emergentes y modales en una ventana sobre el área de trabajo (`FloatForm.tsx`, sin pestaña); la Vista Presentación está en `FormDesigner.tsx`; `FormRun.tsx` dibuja el botón de alternar, el gráfico (`chartRows` + el `chartSvg` de los informes) y el control de navegación (que incrusta otro `FormRun`, con tope de tres niveles). Formularios sin tabla para la navegación. Error corregido: la capa «no hay registros» tapaba los botones de desplazamiento.
+- **Pruebas:** `form-windows.test.ts` (4) y `scripts/e2e-base-forms3.mjs` (12: ventana emergente sin pestaña y usable, cierre con botón propio y con el de la ventana, modal sin botón de cerrar, macro en modo diálogo, diseño en pestaña, botón de alternar, gráfico por registro, Vista Presentación con edición, propiedades de ventana y aviso de formulario imposible de cerrar, entrada de datos, formulario de navegación y creación desde la cinta). Capturas revisadas: emergente, modal, gráfico, Vista Presentación, entrada de datos y navegación.
+- **Sin hacer:** arrastrar y redimensionar las ventanas, anclaje de controles, diseños de pila y tabla, series múltiples en el gráfico, y comparar el aspecto con una captura de Access (solo se comparó qué propiedades y controles existen).

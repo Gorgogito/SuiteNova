@@ -12,8 +12,8 @@ export interface Box {
 
 export type ComboSource = { kind: 'values'; values: string[] } | { kind: 'table'; table: string; valueField: string; displayField: string };
 
-export type FormAction = 'new' | 'delete' | 'first' | 'previous' | 'next' | 'last' | 'run';
-export const FORM_ACTIONS: FormAction[] = ['new', 'delete', 'first', 'previous', 'next', 'last', 'run'];
+export type FormAction = 'new' | 'delete' | 'first' | 'previous' | 'next' | 'last' | 'run' | 'close';
+export const FORM_ACTIONS: FormAction[] = ['new', 'delete', 'first', 'previous', 'next', 'last', 'run', 'close'];
 
 /** What runs on an event: a saved macro, a procedure (`Sub`) of a module, or a macro that lives inside the form (`embedded`). */
 export interface Handler {
@@ -74,6 +74,12 @@ export type FormControl = Common &
     /** A text box: bound to `field`, or a calculated box when `calc` holds an expression (read only). */
     | { type: 'text'; field: string; calc?: string; readOnly?: boolean; afterUpdate?: Handler; multiline?: boolean }
     | { type: 'check'; field: string; caption?: string; afterUpdate?: Handler }
+    /** A Yes/No field shown as a button that stays pressed (Access's toggle button). */
+    | { type: 'toggle'; field: string; caption?: string; afterUpdate?: Handler }
+    /** A chart of the records of a table (grouped by a category field); with the link fields it plots only the records that belong to the current one. */
+    | { type: 'chart'; table?: string; kind: 'bar' | 'line' | 'pie'; category: string; value: string; fn: 'sum' | 'count' | 'avg'; title?: string; childField?: string; parentField?: string }
+    /** A navigation control: one button for each form, and the chosen form shows below (or beside) the buttons. */
+    | { type: 'navigation'; items: { caption: string; form: string }[]; orient: 'top' | 'left' }
     | { type: 'combo'; field: string; source: ComboSource; limitToList?: boolean; afterUpdate?: Handler }
     /** `run` executes `handler`; the other actions move through the records. */
     | { type: 'button'; caption: string; action: FormAction; handler?: Handler }
@@ -109,7 +115,7 @@ export type ControlType = FormControl['type'];
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** What distinguishes a control from the box every control has. */
 export type ControlBody = DistOmit<FormControl, keyof Common>;
-export const CONTROL_TYPES: ControlType[] = ['label', 'text', 'check', 'combo', 'list', 'option', 'button', 'subform', 'tabs', 'image', 'attachment', 'hyperlink', 'line', 'rect'];
+export const CONTROL_TYPES: ControlType[] = ['label', 'text', 'check', 'toggle', 'chart', 'navigation', 'combo', 'list', 'option', 'button', 'subform', 'tabs', 'image', 'attachment', 'hyperlink', 'line', 'rect'];
 
 export interface FormLayout {
   width: number;
@@ -139,6 +145,14 @@ export interface FormLayout {
   navButtons?: boolean;
   /** Colour of the background of the form. */
   background?: string;
+  /** The form opens in a window of its own over the workspace, and the rest of the program can still be used. */
+  popup?: boolean;
+  /** The form opens in a window that must be closed before anything else can be used (a dialog). */
+  modal?: boolean;
+  /** Data entry: the form opens at a new blank record and shows only the records added while it is open. */
+  dataEntry?: boolean;
+  /** A popup or modal form has the close button in its title bar (default yes). */
+  closeButton?: boolean;
 }
 
 export const GRID = 8;
@@ -150,6 +164,9 @@ const DEFAULT_SIZE: Record<ControlType, { w: number; h: number }> = {
   label: { w: 144, h: 24 },
   text: { w: 256, h: 28 },
   check: { w: 160, h: 24 },
+  toggle: { w: 120, h: 32 },
+  chart: { w: 360, h: 220 },
+  navigation: { w: 640, h: 360 },
   combo: { w: 256, h: 28 },
   button: { w: 120, h: 32 },
   subform: { w: 480, h: 160 },
@@ -162,7 +179,7 @@ const DEFAULT_SIZE: Record<ControlType, { w: number; h: number }> = {
   tabs: { w: 480, h: 240 },
   attachment: { w: 200, h: 28 },
 };
-const PREFIX: Record<ControlType, string> = { label: 'Etiqueta', text: 'Texto', check: 'Casilla', combo: 'Lista', button: 'Boton', subform: 'Subformulario', option: 'Grupo', list: 'Cuadro', image: 'Imagen', line: 'Linea', rect: 'Rectangulo', hyperlink: 'Vinculo', tabs: 'Pestanas', attachment: 'Adjuntos' };
+const PREFIX: Record<ControlType, string> = { label: 'Etiqueta', text: 'Texto', check: 'Casilla', toggle: 'Alternar', chart: 'Grafico', navigation: 'Navegacion', combo: 'Lista', button: 'Boton', subform: 'Subformulario', option: 'Grupo', list: 'Cuadro', image: 'Imagen', line: 'Linea', rect: 'Rectangulo', hyperlink: 'Vinculo', tabs: 'Pestanas', attachment: 'Adjuntos' };
 
 /** A free name: Texto1, Texto2… */
 export function freeControlName(layout: FormLayout, type: ControlType): string {
@@ -210,6 +227,9 @@ export function newControl(layout: FormLayout, type: ControlType, init: Record<s
     label: { text: 'Etiqueta' },
     text: { field: '' },
     check: { field: '', caption: '' },
+    toggle: { field: '', caption: 'Alternar' },
+    chart: { kind: 'bar', category: '', value: '', fn: 'sum', title: '' },
+    navigation: { items: [], orient: 'top' },
     combo: { field: '', source: { kind: 'values', values: ['Opción 1', 'Opción 2'] }, limitToList: true },
     button: { caption: 'Botón', action: 'next' },
     subform: { table: '', childField: '', parentField: '', columns: undefined },
@@ -283,8 +303,28 @@ export function validateLayout(layout: FormLayout, db: BaseDb, table: string): s
     }
     if (c.type === 'image' && !c.src) out.push(`${c.name}: no tiene imagen.`);
     if (c.type === 'option' && !c.options.length) out.push(`${c.name}: no tiene opciones.`);
+    if (c.type === 'navigation') {
+      if (!c.items.length) out.push(`${c.name}: no tiene formularios.`);
+      const forms = db.objects('form');
+      for (const it of c.items) if (!forms.some((f) => f.toLowerCase() === it.form.toLowerCase())) out.push(`${c.name}: el formulario "${it.form}" no existe.`);
+    }
+    if (c.type === 'chart') {
+      const src = c.table || table;
+      if (!tables.includes(src)) out.push(`${c.name}: la tabla "${src}" no existe.`);
+      else {
+        const cc = db.columns(src).map((x) => x.name.toLowerCase());
+        if (!c.category) out.push(`${c.name}: indique el campo de las categorías.`);
+        else if (!cc.includes(c.category.toLowerCase())) out.push(`${c.name}: el campo "${c.category}" no existe en "${src}".`);
+        if (c.fn !== 'count') {
+          if (!c.value) out.push(`${c.name}: indique el campo de los valores.`);
+          else if (!cc.includes(c.value.toLowerCase())) out.push(`${c.name}: el campo "${c.value}" no existe en "${src}".`);
+        }
+        if (c.childField && !cc.includes(c.childField.toLowerCase())) out.push(`${c.name}: el campo "${c.childField}" no existe en "${src}".`);
+        if (c.parentField && !cols.includes(c.parentField.toLowerCase())) out.push(`${c.name}: el campo "${c.parentField}" no existe en "${table}".`);
+      }
+    }
     if (c.type === 'hyperlink' && !c.url && !c.field) out.push(`${c.name}: no tiene dirección.`);
-    if ((c.type === 'text' && !c.calc) || c.type === 'check' || c.type === 'combo' || c.type === 'option' || c.type === 'list' || c.type === 'attachment') {
+    if ((c.type === 'text' && !c.calc) || c.type === 'check' || c.type === 'toggle' || c.type === 'combo' || c.type === 'option' || c.type === 'list' || c.type === 'attachment') {
       if (!c.field) out.push(`${c.name}: no tiene campo asignado.`);
       else if (!cols.includes(c.field.toLowerCase())) out.push(`${c.name}: el campo "${c.field}" no existe en "${table}".`);
     }
@@ -351,6 +391,22 @@ export function recordObject(columns: string[], row: unknown[]): Row {
 }
 
 /** Value of a calculated text box for a record. */
+/** The records a chart plots: those of its table, or only the ones that belong to the current record when it has link fields. */
+export function chartRows(db: BaseDb, c: Extract<FormControl, { type: 'chart' }>, table: string, parent: Row | null): Row[] {
+  const src = c.table || table;
+  if (!db.tableNames().includes(src)) return [];
+  const cols = db.columns(src).map((x) => x.name);
+  let where = '';
+  if (c.childField && c.parentField) {
+    const key = parent ? Object.keys(parent).find((k) => k.toLowerCase() === c.parentField!.toLowerCase()) : undefined;
+    const v = key === undefined ? null : parent![key];
+    if (v === null || v === undefined || v === '') return [];
+    where = ` WHERE ${q(c.childField)} = ${typeof v === 'number' ? String(v) : "'" + String(v).replace(/'/g, "''") + "'"}`;
+  }
+  const r = db.execute(`SELECT ${cols.map(q).join(', ')} FROM ${q(src)}${where} LIMIT 20000`, 20000);
+  return r.rows.map((row) => recordObject(cols, row));
+}
+
 export function calcValue(expr: string, record: Row): Value {
   return evalSafe(expr, { row: record });
 }

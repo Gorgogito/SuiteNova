@@ -119,8 +119,8 @@ export class BaseRuntime {
       appVersion: () => VERSION,
       form: (n) => asLike(ctl.formHandles.get(n)),
       me: () => asLike(this.form ? ctl.formHandles.get(this.form) : undefined),
-      openForm: (n, where) => {
-        ctl.openForm(n);
+      openForm: (n, where, dialog) => {
+        ctl.openForm(n, { dialog });
         if (where) ctl.setFormFilter(n, where);
         ctl.touch();
       },

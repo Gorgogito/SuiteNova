@@ -13,6 +13,10 @@ import {
   tabOrder,
   type ColumnDef,
   type CondRule,
+  chartData,
+  chartRows,
+  chartSvg,
+  recordObject,
   type ControlType,
   type FormAction,
   type FormControl,
@@ -28,8 +32,8 @@ import { Dlg } from './dlg-sheet';
 import { MacroStepsEditor } from './MacroStepsEditor';
 import type { BaseCtl, FormDef, Tab } from './ctl';
 
-const TYPE_LABEL: Record<ControlType, string> = { label: 'Etiqueta', text: 'Cuadro de texto', check: 'Casilla', combo: 'Lista desplegable', list: 'Cuadro de lista', option: 'Grupo de opciones', button: 'Botón', subform: 'Subformulario', tabs: 'Pestañas', image: 'Imagen', hyperlink: 'Hipervínculo', line: 'Línea', rect: 'Rectángulo', attachment: 'Datos adjuntos' };
-const ACTION_LABEL: Record<FormAction, string> = { new: 'Registro nuevo', delete: 'Eliminar registro', first: 'Primer registro', previous: 'Registro anterior', next: 'Registro siguiente', last: 'Último registro', run: 'Ejecutar macro o procedimiento' };
+const TYPE_LABEL: Record<ControlType, string> = { label: 'Etiqueta', text: 'Cuadro de texto', check: 'Casilla', combo: 'Lista desplegable', list: 'Cuadro de lista', option: 'Grupo de opciones', button: 'Botón', subform: 'Subformulario', tabs: 'Pestañas', image: 'Imagen', hyperlink: 'Hipervínculo', line: 'Línea', rect: 'Rectángulo', attachment: 'Datos adjuntos', toggle: 'Botón de alternar', chart: 'Gráfico', navigation: 'Navegación' };
+const ACTION_LABEL: Record<FormAction, string> = { new: 'Registro nuevo', delete: 'Eliminar registro', first: 'Primer registro', previous: 'Registro anterior', next: 'Registro siguiente', last: 'Último registro', run: 'Ejecutar macro o procedimiento', close: 'Cerrar el formulario' };
 
 /** Handler as one string for a select: `macro:Name`, `proc:Name` or `embedded:`. */
 const hv = (h?: Handler) => (h ? `${h.kind}:${h.kind === 'embedded' ? '' : h.name}` : '');
@@ -94,6 +98,9 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
   const [sel, setSel] = useState<string | null>(null);
   const [past, setPast] = useState<FormLayout[]>([]);
   const [future, setFuture] = useState<FormLayout[]>([]);
+  // Layout view: the design surface shows the data of a real record while the controls can still be moved and resized
+  const [live, setLive] = useState(false);
+  const [liveIdx, setLiveIdx] = useState(0);
   const exists = db.tableNames().includes(def.table);
   const cols: ColumnDef[] = exists ? db.columns(def.table) : [];
   const tables = db.tableNames();
@@ -154,10 +161,42 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
     setSel(null);
   };
 
+  const liveCount = live && exists && def.table ? db.count(def.table) : 0;
+  const liveAt = Math.min(liveIdx, Math.max(0, liveCount - 1));
+  const liveRec = live && liveCount ? recordObject(cols.map((x) => x.name), db.browse(def.table, { offset: liveAt, limit: 1 }).rows[0]!.slice(1)) : null;
+  const liveVal = (field: string): string => {
+    const k = liveRec ? Object.keys(liveRec).find((x) => x.toLowerCase() === field.toLowerCase()) : undefined;
+    const v = k ? liveRec![k] : null;
+    return v === null || v === undefined ? '' : String(v);
+  };
   const items: CanvasItem[] = layout.controls.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h, label: `${t(TYPE_LABEL[c.type])} ${c.name}` }));
   const preview = (it: CanvasItem) => {
     const c = layout.controls.find((x) => x.id === it.id)!;
+    if (live && liveRec) {
+      if (c.type === 'text') return <span className="bs-cv-field">{c.calc ? t('(calculado)') : liveVal(c.field)}</span>;
+      if (c.type === 'check' || c.type === 'toggle') return <span>{Number(liveVal(c.field)) ? '☑' : '☐'} {c.caption || c.field}</span>;
+      if (c.type === 'combo' || c.type === 'list' || c.type === 'option') return <span className="bs-cv-field">{liveVal(c.field)}{c.type === 'combo' ? ' ▾' : ''}</span>;
+      if (c.type === 'hyperlink') return <span className="bs-link">{c.field ? liveVal(c.field) : c.text}</span>;
+    }
     switch (c.type) {
+      case 'toggle':
+        return <span className="bs-cv-btn">⏻ {c.caption || c.field || t('(sin campo)')}</span>;
+      case 'chart': {
+        let svg = '';
+        try {
+          const rows = live && liveRec ? chartRows(db, c, def.table, liveRec) : chartRows(db, c, def.table, null);
+          svg = chartSvg(c.kind, chartData({ type: 'chart', kind: c.kind, category: c.category, value: c.value, fn: c.fn } as never, rows), c.w, c.h, c.title ?? '');
+        } catch {
+          svg = '';
+        }
+        return svg ? <span style={{ display: 'block', width: '100%', height: '100%' }} dangerouslySetInnerHTML={{ __html: svg }} /> : <span className="bs-cv-field">📊 {c.title || t('Gráfico')}</span>;
+      }
+      case 'navigation':
+        return (
+          <span className="bs-cv-tabs">
+            {c.items.length ? c.items.map((p, k) => <i key={k}>{p.caption || p.form}</i>) : <i>{t('(sin formularios)')}</i>}
+          </span>
+        );
       case 'label':
         return <span style={{ fontWeight: c.bold ? 700 : undefined, fontSize: c.size }}>{c.text}</span>;
       case 'button':
@@ -236,6 +275,18 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
         <button type="button" className="bs-btn" onClick={onClose}>
           {t('Vista Formulario')}
         </button>
+        {def.table && (
+          <button type="button" className="bs-btn" aria-pressed={live} onClick={() => setLive(!live)} title={t('Muestra los datos de un registro real mientras se diseña')}>
+            {t('Vista Presentación')}
+          </button>
+        )}
+        {live && (
+          <span className="bs-nav" role="group" aria-label={t('Registro de muestra')}>
+            <button type="button" className="bs-btn" disabled={liveAt <= 0} aria-label={t('Registro de muestra anterior')} onClick={() => setLiveIdx(liveAt - 1)}>◀</button>
+            <span data-testid="live-info" aria-live="polite">{liveCount ? t('Registro {n} de {total}', { n: liveAt + 1, total: liveCount }) : t('Sin registros')}</span>
+            <button type="button" className="bs-btn" disabled={liveAt >= liveCount - 1} aria-label={t('Registro de muestra siguiente')} onClick={() => setLiveIdx(liveAt + 1)}>▶</button>
+          </span>
+        )}
         <button type="button" className="bs-btn" disabled={!past.length} onClick={undo}>
           {t('Deshacer el diseño')}
         </button>
@@ -316,6 +367,22 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
               <label>
                 {t('Color de fondo')}
                 <input type="color" aria-label={t('Color de fondo del formulario')} value={layout.background || '#ffffff'} onChange={(e) => commit({ ...layout, background: e.target.value })} />
+              </label>
+              <label>
+                {t('Ventana')}
+                <select aria-label={t('Tipo de ventana del formulario')} value={layout.modal ? 'modal' : layout.popup ? 'popup' : 'tab'} onChange={(e) => commit({ ...layout, popup: e.target.value === 'popup' ? true : undefined, modal: e.target.value === 'modal' ? true : undefined })}>
+                  <option value="tab">{t('En una pestaña')}</option>
+                  <option value="popup">{t('Emergente (ventana propia)')}</option>
+                  <option value="modal">{t('Modal (hay que cerrarla antes)')}</option>
+                </select>
+              </label>
+              {(layout.popup || layout.modal) && (
+                <label className="bs-row">
+                  <input type="checkbox" aria-label={t('Botón de cerrar de la ventana')} checked={layout.closeButton !== false} onChange={(e) => commit({ ...layout, closeButton: e.target.checked ? undefined : false })} /> {t('Botón de cerrar de la ventana')}
+                </label>
+              )}
+              <label className="bs-row">
+                <input type="checkbox" aria-label={t('Entrada de datos')} checked={!!layout.dataEntry} onChange={(e) => commit({ ...layout, dataEntry: e.target.checked ? true : undefined })} /> {t('Entrada de datos (solo registros nuevos)')}
               </label>
               {([['allowEdits', 'Permitir modificaciones'], ['allowAdditions', 'Permitir agregar'], ['allowDeletions', 'Permitir eliminar'], ['navButtons', 'Botones de desplazamiento']] as const).map(([k, label]) => (
                 <label key={k} className="bs-row">
@@ -438,6 +505,108 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
                     {t('Título')}
                     <input aria-label={t('Título del botón de adjuntos')} value={control.caption ?? ''} onChange={(e) => patch({ caption: e.target.value })} />
                   </label>
+                </>
+              )}
+              {control.type === 'toggle' && (
+                <>
+                  {fieldSelect(control)}
+                  <label>
+                    {t('Título')}
+                    <input aria-label={t('Título del botón de alternar')} value={control.caption ?? ''} onChange={(e) => patch({ caption: e.target.value })} />
+                  </label>
+                  <HandlerSelect ctl={ctl} label={t('Después de actualizar')} value={control.afterUpdate} onChange={(h) => patch({ afterUpdate: h })} />
+                </>
+              )}
+              {control.type === 'chart' && (
+                <>
+                  <label>
+                    {t('Título del gráfico')}
+                    <input aria-label={t('Título del gráfico')} value={control.title ?? ''} onChange={(e) => patch({ title: e.target.value })} />
+                  </label>
+                  <label>
+                    {t('Tipo')}
+                    <select aria-label={t('Tipo de gráfico')} value={control.kind} onChange={(e) => patch({ kind: e.target.value })}>
+                      <option value="bar">{t('Barras')}</option>
+                      <option value="line">{t('Líneas')}</option>
+                      <option value="pie">{t('Circular')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('Tabla de los datos')}
+                    <select aria-label={t('Tabla de los datos del gráfico')} value={control.table ?? ''} onChange={(e) => patch({ table: e.target.value || undefined, category: '', value: '', childField: undefined, parentField: undefined })}>
+                      <option value="">{t('(la del formulario)')}</option>
+                      {tables.map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {(() => {
+                    const src = control.table || def.table;
+                    const sc = tables.includes(src) ? db.columns(src) : [];
+                    const sel = (label: string, key: 'category' | 'value' | 'childField', allowNone = false) => (
+                      <label>
+                        {label}
+                        <select aria-label={label} value={control[key] ?? ''} onChange={(e) => patch({ [key]: e.target.value || (allowNone ? undefined : '') })}>
+                          <option value="" />
+                          {sc.map((x) => (
+                            <option key={x.name}>{x.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                    return (
+                      <>
+                        {sel(t('Campo de las categorías'), 'category')}
+                        <label>
+                          {t('Operación')}
+                          <select aria-label={t('Operación del gráfico')} value={control.fn} onChange={(e) => patch({ fn: e.target.value })}>
+                            <option value="sum">{t('Suma')}</option>
+                            <option value="count">{t('Recuento')}</option>
+                            <option value="avg">{t('Promedio')}</option>
+                          </select>
+                        </label>
+                        {control.fn !== 'count' && sel(t('Campo de los valores'), 'value')}
+                        {sel(t('Campo vinculado (secundario)'), 'childField', true)}
+                        <label>
+                          {t('Campo vinculado (principal)')}
+                          <select aria-label={t('Campo vinculado principal del gráfico')} value={control.parentField ?? ''} onChange={(e) => patch({ parentField: e.target.value || undefined })}>
+                            <option value="" />
+                            {cols.map((x) => (
+                              <option key={x.name}>{x.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </>
+                    );
+                  })()}
+                </>
+              )}
+              {control.type === 'navigation' && (
+                <>
+                  <label>
+                    {t('Botones')}
+                    <select aria-label={t('Posición de los botones')} value={control.orient} onChange={(e) => patch({ orient: e.target.value })}>
+                      <option value="top">{t('Arriba')}</option>
+                      <option value="left">{t('A la izquierda')}</option>
+                    </select>
+                  </label>
+                  {control.items.map((it, k) => (
+                    <div key={k} className="bs-grouprow">
+                      <input aria-label={t('Título del botón {n}', { n: k + 1 })} value={it.caption} onChange={(e) => patch({ items: control.items.map((x, j) => (j === k ? { ...x, caption: e.target.value } : x)) })} />
+                      <select aria-label={t('Formulario del botón {n}', { n: k + 1 })} value={it.form} onChange={(e) => patch({ items: control.items.map((x, j) => (j === k ? { ...x, form: e.target.value, caption: x.caption === x.form || !x.caption ? e.target.value : x.caption } : x)) })}>
+                        {!db.objects('form').includes(it.form) && <option value={it.form}>{`${it.form} ${t('(no existe)')}`}</option>}
+                        {db.objects('form').filter((f) => f !== tab.name).map((f) => (
+                          <option key={f}>{f}</option>
+                        ))}
+                      </select>
+                      <button type="button" className="bs-btn" aria-label={t('Quitar el botón {n}', { n: k + 1 })} onClick={() => patch({ items: control.items.filter((_, j) => j !== k) })}>
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <button type="button" className="bs-btn" disabled={!db.objects('form').some((f) => f !== tab.name)} onClick={() => { const f = db.objects('form').find((x) => x !== tab.name); if (f) patch({ items: [...control.items, { caption: f, form: f }] }); }}>
+                    {t('Agregar botón')}
+                  </button>
                 </>
               )}
               {control.type === 'check' && (
@@ -778,7 +947,7 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
                 <label className="bs-chk">
                   <input type="checkbox" aria-label={t('Punto de tabulación')} checked={control.tabStop !== false} onChange={(e) => patch({ tabStop: e.target.checked ? undefined : false })} /> {t('Punto de tabulación')}
                 </label>
-                {(control.type === 'text' || control.type === 'check' || control.type === 'combo' || control.type === 'list' || control.type === 'option') && !(control.type === 'text' && control.calc) && (
+                {(control.type === 'text' || control.type === 'check' || control.type === 'toggle' || control.type === 'combo' || control.type === 'list' || control.type === 'option') && !(control.type === 'text' && control.calc) && (
                   <label>
                     {t('Valor predeterminado')}
                     <input aria-label={t('Valor predeterminado')} value={control.defaultValue ?? ''} placeholder="=Date()" onChange={(e) => patch({ defaultValue: e.target.value || undefined })} />

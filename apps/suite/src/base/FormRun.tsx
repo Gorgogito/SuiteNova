@@ -1,4 +1,4 @@
-import { parseAttachments, calcValue, comboOptions, condLook, formFilterSql, formSorts, keyMatches, nestedData, newRecordDefaults, recordObject, subformData, type BaseDb, type ColumnDef, type FormControl, type FormLayout, type Handler, type SortKey, type Value } from '@suitenova/base-core';
+import { chartData, chartRows, chartSvg, parseAttachments, calcValue, comboOptions, condLook, formFilterSql, formSorts, keyMatches, nestedData, newRecordDefaults, recordObject, subformData, type BaseDb, type ColumnDef, type FormControl, type FormLayout, type Handler, type SortKey, type Value } from '@suitenova/base-core';
 import { t } from '@suitenova/core-ui';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BaseCtl, FormDef, Tab } from './ctl';
@@ -8,12 +8,14 @@ import { ProofMemo } from '../spell';
 type Ctl<T extends FormControl['type']> = Extract<FormControl, { type: T }>;
 
 /** A form with a free layout, in form view: record navigation and the controls where the designer put them. */
-export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; def: FormDef & { layout: FormLayout }; onDesign: () => void }) {
+export function FormRun({ ctl, tab, def, onDesign, embedded = false, depth = 0 }: { ctl: BaseCtl; tab: Tab; def: FormDef & { layout: FormLayout }; onDesign: () => void; embedded?: boolean; depth?: number }) {
   useSyncExternalStore(ctl.subscribe, ctl.getVersion);
   const db = ctl.db!;
   const layout = def.layout;
-  const exists = db.tableNames().includes(def.table);
-  const cols: ColumnDef[] = exists ? db.columns(def.table) : [];
+  // a form without a table (a navigation form) has no records
+  const unbound = !def.table;
+  const exists = unbound || db.tableNames().includes(def.table);
+  const cols: ColumnDef[] = exists && !unbound ? db.columns(def.table) : [];
   const names = cols.map((c) => c.name);
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState<string | null>(null);
@@ -35,10 +37,14 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
   } catch (e) {
     filterErr = (e as Error).message;
   }
+  // data entry: only the records added since the form opened are shown
+  const startRid = useRef<number | null>(null);
+  if (startRid.current === null) startRid.current = layout.dataEntry && !unbound && exists ? Number(db.execute(`SELECT coalesce(max(rowid), 0) FROM "${def.table.replace(/"/g, '""')}"`).rows[0]?.[0] ?? 0) : 0;
+  if (layout.dataEntry && !unbound) filter = [filter, `rowid > ${startRid.current}`].filter(Boolean).join(' AND ');
   const sorts = formSorts(layout, userSort).filter((k) => names.some((n) => n === k.col));
-  const count = exists ? db.count(def.table, undefined, filter) : 0;
+  const count = exists && !unbound ? db.count(def.table, undefined, filter) : 0;
   const i = Math.min(idx, Math.max(0, count - 1));
-  const rec = exists && count ? db.browse(def.table, { offset: i, limit: 1, filter, sorts }) : null;
+  const rec = exists && !unbound && count ? db.browse(def.table, { offset: i, limit: 1, filter, sorts }) : null;
   const row = rec?.rows[0] ?? null;
   const rid = row ? Number(row[0]) : null;
   const record = row ? recordObject(names, row.slice(1)) : null;
@@ -198,6 +204,8 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
       case 'run':
         if (!c.handler) return setErr(t('El botón no tiene macro ni procedimiento asignado.'));
         return run(c.handler);
+      case 'close':
+        return ctl.tabs.some((x) => x.id === tab.id) ? ctl.close(tab.id) : undefined;
     }
   };
 
@@ -246,6 +254,17 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
           {c.caption}
         </button>
       );
+    if (c.type === 'toggle') {
+      const k = Object.keys(record ?? {}).find((x) => x.toLowerCase() === c.field.toLowerCase());
+      const on = !!Number(k && record ? record[k] : 0);
+      return (
+        <button key={key} type="button" className={`bs-fc bs-btn bs-toggle${on ? ' is-on' : ''}`} style={style} title={tip} aria-pressed={on} disabled={rid === null || !editable || dis || !!c.locked || !k} {...ti} onClick={() => k && void commit(rid, k, on ? '0' : '1', c.afterUpdate)}>
+          {c.caption || c.field}
+        </button>
+      );
+    }
+    if (c.type === 'chart') return <FormChart key={key} db={db} c={c} table={def.table} record={record} style={style} />;
+    if (c.type === 'navigation') return <NavControl key={key} ctl={ctl} c={c} style={style} depth={depth} />;
     if (c.type === 'subform') return <Subform key={key} ctl={ctl} c={c} record={record} style={style} onError={setErr} />;
     if (c.type === 'image')
       return c.src ? <img key={key} className="bs-fc bs-fc-img" style={{ ...style, objectFit: c.mode === 'stretch' ? 'fill' : c.mode === 'clip' ? 'none' : 'contain', objectPosition: 'left top' }} src={c.src} alt={c.alt ?? c.name} title={tip} /> : null;
@@ -373,17 +392,18 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
   const CONT_MAX = 200;
   const cont = view === 'continuous';
   const shown: Rc[] = cont
-    ? (exists && count ? db.browse(def.table, { offset: 0, limit: CONT_MAX, filter, sorts }).rows : []).map((r, k) => ({ row: r, rid: Number(r[0]), record: recordObject(names, r.slice(1)), k }))
+    ? (exists && !unbound && count ? db.browse(def.table, { offset: 0, limit: CONT_MAX, filter, sorts }).rows : []).map((r, k) => ({ row: r, rid: Number(r[0]), record: recordObject(names, r.slice(1)), k }))
     : [{ row, rid, record, k: 0 }];
 
   if (!exists) return <div className="bs-empty">{t('La tabla ya no existe.')}</div>;
   return (
     <div className="bs-form">
+      {!embedded && (
       <div className="bs-toolbar" role="toolbar" aria-label={t('Formulario')}>
         <button type="button" className="bs-btn" onClick={onDesign}>
           {t('Vista Diseño')}
         </button>
-        <label>
+        {!unbound && (<label>
           {t('Vista')}
           <select aria-label={t('Vista de registros')} value={view} onChange={(e) => setView(e.target.value as typeof view)}>
             <option value="single">{t('Un registro')}</option>
@@ -391,10 +411,13 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
             <option value="datasheet">{t('Hoja de datos')}</option>
             <option value="split">{t('Formulario dividido')}</option>
           </select>
-        </label>
+        </label>)}
         {layout.caption && <strong>{layout.caption}</strong>}
-        <span className="bs-hint">{t('Tabla')}: {def.table}</span>
+        {!unbound && <span className="bs-hint">{t('Tabla')}: {def.table}</span>}
+        {layout.dataEntry && <span className="bs-hint">{t('Entrada de datos')}</span>}
       </div>
+      )}
+      {!embedded && !unbound && (
       <div className="bs-formfilter" role="toolbar" aria-label={t('Filtro y orden')}>
         <label>
           {t('Filtro')}
@@ -425,7 +448,8 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
           {t('Descendente')}
         </button>
       </div>
-      {layout.navButtons !== false && (
+      )}
+      {layout.navButtons !== false && !unbound && (
         <div className="bs-nav" role="toolbar" aria-label={t('Navegación de registros')}>
           <button type="button" className="bs-btn" disabled={i <= 0} onClick={() => setIdx(0)} aria-label={t('Primer registro')}>
             ⏮
@@ -472,8 +496,52 @@ export function FormRun({ ctl, tab, def, onDesign }: { ctl: BaseCtl; tab: Tab; d
         {view === 'datasheet' || view === 'split' ? (
           <FormSheet db={db} table={def.table} columns={sheetColumns(layout, names)} filter={filter} sorts={sorts} current={i} editable={editable} bump={bump} onSelect={setIdx} onCommit={(r, f, v) => void commit(r, f, v)} split={view === 'split'} />
         ) : null}
-        {!row && view !== 'datasheet' && <div className="bs-formempty">{t('Esta tabla no tiene registros.')}</div>}
+        {!row && view !== 'datasheet' && !unbound && <div className="bs-formempty">{layout.dataEntry ? t('Entrada de datos: pulse «Nuevo registro» para escribir uno.') : t('Esta tabla no tiene registros.')}</div>}
         {cont && count > CONT_MAX && <p className="bs-hint">{t('Se muestran los primeros {n} registros; use la vista de un registro para el resto.', { n: CONT_MAX })}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** A chart of the records of a table (or of the ones that belong to the current record). */
+function FormChart({ db, c, table, record, style }: { db: BaseDb; c: Ctl<'chart'>; table: string; record: ReturnType<typeof recordObject> | null; style: React.CSSProperties }) {
+  let svg = '';
+  try {
+    const data = chartData({ type: 'chart', kind: c.kind, category: c.category, value: c.value, fn: c.fn, title: c.title } as never, chartRows(db, c, table, record));
+    svg = chartSvg(c.kind, data, c.w, c.h, c.title ?? '');
+  } catch {
+    svg = '';
+  }
+  if (!svg) return <div className="bs-fc bs-fc-missing" style={style} role="img" aria-label={c.name}>{t('(el gráfico no se puede dibujar)')}</div>;
+  return <div className="bs-fc bs-fchart" style={style} role="img" aria-label={c.title || c.name} dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+/** A navigation control: one button for each form, and the chosen form shows in the area below (or beside) them. */
+function NavControl({ ctl, c, style, depth }: { ctl: BaseCtl; c: Ctl<'navigation'>; style: React.CSSProperties; depth: number }) {
+  const [sel, setSel] = useState(0);
+  const item = c.items[Math.min(sel, c.items.length - 1)];
+  const def = item ? ctl.db!.getObject<FormDef>('form', item.form) : null;
+  const left = c.orient === 'left';
+  const synth: Tab = { id: `nav:${c.id}:${item?.form ?? ''}`, kind: 'form', name: item?.form ?? '' };
+  return (
+    <div className={`bs-fc bs-navctl${left ? ' is-left' : ''}`} style={style} role="group" aria-label={c.name}>
+      <div role="tablist" aria-orientation={left ? 'vertical' : 'horizontal'} className="bs-navbtns">
+        {c.items.map((it, n) => (
+          <button key={n} type="button" role="tab" aria-selected={n === Math.min(sel, c.items.length - 1)} className={n === Math.min(sel, c.items.length - 1) ? 'is-on' : ''} onClick={() => setSel(n)}>
+            {it.caption || it.form}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" className="bs-navtarget">
+        {!item ? (
+          <p className="bs-hint">{t('El control de navegación no tiene formularios.')}</p>
+        ) : depth >= 3 ? (
+          <p className="bs-hint">{t('Demasiados formularios dentro de otros.')}</p>
+        ) : !def?.layout ? (
+          <p className="bs-hint">{t('El formulario «{f}» no existe o no tiene diseño libre.', { f: item.form })}</p>
+        ) : (
+          <FormRun key={synth.id} ctl={ctl} tab={synth} def={def as FormDef & { layout: FormLayout }} embedded depth={depth + 1} onDesign={() => undefined} />
+        )}
       </div>
     </div>
   );

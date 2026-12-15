@@ -1,3 +1,4 @@
+import { FloatForm } from './FloatForm';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
 import { Workbook, formatValue, isDateFormat, type Scalar } from '@suitenova/calc-engine';
@@ -549,7 +550,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
         <NavPane run={(id) => registry.run(id)} ctl={ctl} selected={selected} setSelected={setSelected} renaming={renaming} setRenaming={setRenaming} />
         <div className="bs-main">
           <div className="bs-tabs" role="tablist" aria-label={t('Objetos abiertos')}>
-            {ctl.tabs.map((x) => (
+            {ctl.tabs.filter((x) => !x.float).map((x) => (
               <div key={x.id} role="tab" aria-selected={x.id === ctl.active} className={`bs-tab${x.id === ctl.active ? ' is-active' : ''}`} onClick={() => ctl.activate(x.id)}>
                 <span aria-hidden="true">{kindIcon[x.kind]}</span> {x.kind === 'relations' ? t(x.name) : x.name}
                 <button type="button" aria-label={t('Cerrar {name}', { name: x.name })} onClick={(e) => { e.stopPropagation(); ctl.close(x.id); }}>
@@ -567,6 +568,9 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
             </div>
           )}
           <div className="bs-content">{content()}</div>
+          {ctl.tabs.filter((x) => x.float).map((x) => (
+            <FloatForm key={x.id} ctl={ctl} tab={x} />
+          ))}
         </div>
         {ctl.xDialog?.kind === 'import' && <ImportDialog ctl={ctl} start={ctl.xDialog.arg?.start} />}
         {ctl.xDialog?.kind === 'export' && <ExportDialog ctl={ctl} format={ctl.xDialog.arg?.format} />}
