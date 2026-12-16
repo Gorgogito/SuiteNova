@@ -1,8 +1,11 @@
 import { registerIcon, type RibbonTab } from '@suitenova/core-ui';
-import { AArrowDown, AArrowUp, ArrowDownAZ, BoxSelect, ChevronsDownUp, ChevronsUpDown, ListTree, Paintbrush, ArrowRightToLine, ArrowUpZA, Code2, Columns3, EyeOff, FileDown, FileSpreadsheet, FileText, Filter, FilterX, Grid3X3, Link2, MoveHorizontal, Pencil, Pin, PinOff, Play, Plus, RefreshCw, Replace, Rows2, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
+import { WandSparkles, Tags, PanelLeft, AArrowDown, AArrowUp, ArrowDownAZ, BoxSelect, ChevronsDownUp, ChevronsUpDown, ListTree, Paintbrush, ArrowRightToLine, ArrowUpZA, Code2, Columns3, EyeOff, FileDown, FileSpreadsheet, FileText, Filter, FilterX, Grid3X3, Link2, MoveHorizontal, Pencil, Pin, PinOff, Play, Plus, RefreshCw, Replace, Rows2, Rows3, Search, Sigma, Trash2 } from 'lucide-react';
 import { helpTab, viewTab } from '../common';
 
 registerIcon('edit', Pencil);
+registerIcon('wizard', WandSparkles);
+registerIcon('labels', Tags);
+registerIcon('navForm', PanelLeft);
 registerIcon('play', Play);
 registerIcon('spreadsheet', FileSpreadsheet);
 registerIcon('exportFile', FileDown);
@@ -137,7 +140,7 @@ export function baseTabs(): RibbonTab[] {
         id: 'forms',
         label: 'Formularios',
         icon: 'forms',
-        items: [{ kind: 'button', command: 'base.form.new', size: 'large', keytip: 'FO' }, { kind: 'button', command: 'base.form.wizard', size: 'large', keytip: 'FA' }, { kind: 'button', command: 'base.form.navigation', size: 'large', keytip: 'FN' }],
+        items: [{ kind: 'button', command: 'base.form.new', size: 'large', keytip: 'FO' }, ib('base.form.wizard', 'FA'), ib('base.form.navigation', 'FN')],
       },
       {
         id: 'code',
@@ -157,7 +160,8 @@ export function baseTabs(): RibbonTab[] {
         items: [
           { kind: 'button', command: 'base.report.design', size: 'large', keytip: 'DN' },
           { kind: 'button', command: 'base.report.new', size: 'large', keytip: 'IN' },
-          { kind: 'button', command: 'base.report.labels', size: 'large', keytip: 'ET' },
+          ib('base.report.wizard', 'IA'),
+          ib('base.report.labels', 'ET'),
         ],
       },
     ],

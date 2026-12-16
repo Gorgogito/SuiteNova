@@ -1,6 +1,7 @@
 import { evalSafe, fieldsOf, parseExpr, type Row, type Value } from './expr';
-import { snap, type Box } from './form';
+import { snap, type Box, type Handler } from './form';
 import { escapeHtml, type ReportDef } from './report';
+import { periodKey, periodLabel, type GroupPeriod } from './report-period';
 
 // ------------------------------------------------------------------------------------------------ model
 
@@ -25,6 +26,8 @@ export interface Band {
   level?: number;
   /** The section is only as tall as its controls (empty growing text takes no room). */
   canShrink?: boolean;
+  /** Start a new page before the section, after it, or both (Access's `ForceNewPage`). Not for page headers and footers. */
+  forceNewPage?: 'before' | 'after' | 'both';
 }
 export interface GroupDef {
   field: string;
@@ -33,6 +36,9 @@ export interface GroupDef {
   keepTogether?: boolean;
   /** Group by the first N characters of the value (a date: 4 = year, 7 = month, 10 = day). */
   prefix?: number;
+  /** Group dates by year, quarter, month, week, day, hour or minute (Access's `GroupOn`); `interval` joins several periods in one group. */
+  period?: GroupPeriod;
+  interval?: number;
 }
 
 export type Format = '' | 'int' | 'dec1' | 'dec2' | 'dec3' | 'percent' | 'date' | 'datetime';
@@ -127,6 +133,8 @@ export interface ReportLayout {
   filter?: string;
   /** Text shown when there are no records. */
   noData?: string;
+  /** Events of the report: when it opens, when it has no records, and when it closes. A macro that cancels closes the report. */
+  events?: { onOpen?: Handler; onNoData?: Handler; onClose?: Handler };
 }
 /** `notFirst`: not on the page of the report header; `notLast`: not on the page of the report footer. */
 export type PageBandMode = 'all' | 'notFirst' | 'notLast' | 'notFirstLast';
@@ -432,6 +440,10 @@ export interface RenderOptions {
   /** Records for a subreport control: the rows linked to `parent`. The first column of each row is not shown (a row id). */
   fetchSub?: (c: Extract<ReportControl, { type: 'subreport' }>, parent: Row) => SubData;
   title?: string;
+  /** Report view: everything on one long page (no page breaks), with the page header at the top and the page footer at the end. */
+  continuous?: boolean;
+  /** The groups of the layout (set by the layout itself: a group header shows the period of a date group). */
+  groups?: GroupDef[];
 }
 
 export interface Block {
@@ -475,6 +487,7 @@ const get = (r: Row, f: string): Value => {
 const val = (r: Row, f: string, now?: Date): Value => (f.startsWith('=') ? evalSafe(f, { row: r, now }) : get(r, f));
 const gval = (g: GroupDef, r: Row): Value => {
   const v = val(r, g.field);
+  if (g.period && v !== null && v !== undefined && v !== '') return periodKey(v, g.period, g.interval);
   return g.prefix && g.prefix > 0 && v !== null && v !== undefined ? String(v).slice(0, g.prefix) : v;
 };
 export const isTrue = (v: Value): boolean => v === true || (typeof v === 'number' && v !== 0) || (typeof v === 'string' && /^(true|verdadero|s[ií])$/i.test(v));
@@ -507,11 +520,12 @@ const SUB_HEAD = 18;
 const subHeight = (c: Extract<ReportControl, { type: 'subreport' }>, n: number): number => c.y + SUB_HEAD + n * (c.rowHeight ?? 18) + 4;
 
 /** Lay the records out on pages. Band heights are fixed, except where a subreport has more rows than its control can hold. */
-export function paginate(l: ReportLayout, data: DataSet, opts: RenderOptions = {}): Page[] {
+export function paginate(l: ReportLayout, data: DataSet, o: RenderOptions = {}): Page[] {
+  const opts: RenderOptions = { ...o, groups: l.groups };
   const rows = sortRows(l, filterRows(l, data.rows, opts.now));
   if (l.labels) return paginateLabels(l, rows);
   const ps = pageSize(l);
-  const contentH = ps.h - l.margins.top - l.margins.bottom;
+  const contentH = opts.continuous ? 1_000_000 : ps.h - l.margins.top - l.margins.bottom;
   const ph = bandOf(l, 'pageHeader')?.height ?? 0;
   const pf = bandOf(l, 'pageFooter')?.height ?? 0;
   // the first page gets back the room of a header or footer that is not shown with the report header
@@ -638,6 +652,7 @@ export function paginate(l: ReportLayout, data: DataSet, opts: RenderOptions = {
       if (k < run.length) newPage();
     }
   };
+  let pendingBreak = false;
   for (let i = 0; i < items.length; i++) {
     const it = items[i]!;
     if (cols > 1 && it.block.band.kind === 'detail') {
@@ -647,6 +662,10 @@ export function paginate(l: ReportLayout, data: DataSet, opts: RenderOptions = {
       i = j - 1;
       continue;
     }
+    if (pendingBreak && y > 0) newPage();
+    pendingBreak = false;
+    const fnp = opts.continuous ? undefined : it.block.band.forceNewPage;
+    if ((fnp === 'before' || fnp === 'both') && y > 0) newPage();
     let need = it.block.h;
     if (it.keepNext) {
       // a header never ends a page: it travels with what follows (other headers, then the first record)
@@ -661,6 +680,7 @@ export function paginate(l: ReportLayout, data: DataSet, opts: RenderOptions = {
     lastPage().blocks.push({ ...it.block, y });
     if (it.block.band.kind === 'detail' && it.block.row) lastPage().rows.push(it.block.row);
     y += it.block.h;
+    if (fnp === 'after' || fnp === 'both') pendingBreak = true;
   }
   return pages;
 }
@@ -833,6 +853,9 @@ function evalControl(c: ReportControl, b: Block, where: Where, opts: RenderOptio
     case 'field': {
       if (!b.row) return formatValue(null, c.format);
       const v = val(b.row, c.field, opts.now);
+      // the header or footer of a group of dates shows the period ("marzo 2025"), not the date of its first record
+      const grp = (b.band.kind === 'groupHeader' || b.band.kind === 'groupFooter') && !c.format ? opts.groups?.[b.band.level ?? 0] : undefined;
+      if (grp?.period && grp.field === c.field && v !== null && v !== undefined && v !== '') return periodLabel(periodKey(v, grp.period, grp.interval), grp.period, grp.interval);
       if (c.hideDup && b.run && b.run.ri > b.run.gs && pageRows[0] !== b.row) {
         const prev = val(b.run.rows[b.run.ri - 1]!, c.field, opts.now);
         if (keyOf(prev) === keyOf(v)) return '';
@@ -894,14 +917,18 @@ const CSS = `*{box-sizing:border-box}body{margin:0;font-family:'Segoe UI',Calibr
 @media screen{body{background:#e6e6e6;padding:12px}.pg{margin:0 auto 12px;box-shadow:0 1px 6px rgba(0,0,0,.35)}}`;
 
 /** The report as a standalone HTML document: one `section.pg` per page, ready to be shown or printed. */
-export function renderReportLayout(l: ReportLayout, data: DataSet, opts: RenderOptions = {}): string {
+export function renderReportLayout(l: ReportLayout, data: DataSet, o: RenderOptions = {}): string {
+  const opts: RenderOptions = { ...o, groups: l.groups };
   const pages = paginate(l, data, opts);
-  const ps = pageSize(l);
+  const ps0 = pageSize(l);
   const total = pages.length;
   const m = l.margins;
-  const contentH = ps.h - m.top - m.bottom;
   const ph = bandOf(l, 'pageHeader');
   const pf = bandOf(l, 'pageFooter');
+  // Report view: one page as tall as everything on it
+  const flowH = opts.continuous ? Math.max(120, m.top + (ph?.height ?? 0) + pages[0]!.blocks.reduce((mx, b) => Math.max(mx, b.y + b.h), 0) + (pf?.height ?? 0) + m.bottom + 8) : 0;
+  const ps = opts.continuous ? { w: ps0.w, h: flowH } : ps0;
+  const contentH = ps.h - m.top - m.bottom;
   const bandControls = (id: string) => l.controls.filter((c) => c.band === id);
   const html: string[] = [];
   pages.forEach((p, i) => {

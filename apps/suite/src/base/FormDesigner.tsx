@@ -42,7 +42,7 @@ const parseH = (v: string): Handler | undefined => {
   return v ? { kind: v.slice(0, i) as Handler['kind'], name: v.slice(i + 1) } : undefined;
 };
 
-function HandlerSelect({ ctl, label, value, onChange }: { ctl: BaseCtl; label: string; value?: Handler; onChange: (h: Handler | undefined) => void }) {
+export function HandlerSelect({ ctl, label, value, onChange }: { ctl: BaseCtl; label: string; value?: Handler; onChange: (h: Handler | undefined) => void }) {
   const macros = ctl.db!.objects('macro');
   const procs = ctl.procedureNames();
   const cur = hv(value);

@@ -1,7 +1,10 @@
-import { defaultFormLayout, escapeHtml, layoutFromLegacy, newReport, renderReport, renderReportLayout, type ReportDef, type ReportLayout } from '@suitenova/base-core';
+import { defaultFormLayout, escapeHtml, filterRows, layoutFromLegacy, parseExpr, newReport, renderReport, renderReportLayout, type ReportDef, type ReportLayout } from '@suitenova/base-core';
 import { t } from '@suitenova/core-ui';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { saveBytes } from '../fileio';
+import { isTauri } from '../platform';
 import { TableDatasheet } from './Datasheet';
+import { mountReportPrintCopy, printWindowToPdf } from './report-pdf';
 import { FormDesigner } from './FormDesigner';
 import { FormRun } from './FormRun';
 import { ReportDesigner } from './ReportDesigner';
@@ -199,10 +202,21 @@ export function ReportView({ ctl, tab }: { ctl: BaseCtl; tab: Tab }) {
   return def.layout ? <LayoutReport ctl={ctl} tab={tab} def={def as ReportDef & { layout: ReportLayout }} /> : <QuickReport ctl={ctl} tab={tab} />;
 }
 
+type ReportMode = 'report' | 'print';
+
 function LayoutReport({ ctl, tab, def }: { ctl: BaseCtl; tab: Tab; def: ReportDef & { layout: ReportLayout } }) {
   const db = ctl.db!;
   const [design, setDesign] = useState(false);
+  const [mode, setMode] = useState<ReportMode>('report');
+  const [extra, setExtra] = useState('');
+  const [extraText, setExtraText] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const events = def.layout.events;
+  // the "on open" event runs before the report is drawn (a macro that cancels closes the report)
+  const [opened, setOpened] = useState(!events?.onOpen);
   const frame = useRef<HTMLIFrameElement>(null);
+  const latest = useRef(def);
+  latest.current = def;
   const fields = useMemo(() => {
     try {
       return ctl.reportColumns(def);
@@ -211,24 +225,113 @@ function LayoutReport({ ctl, tab, def }: { ctl: BaseCtl; tab: Tab; def: ReportDe
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.source.kind, def.source.name, ctl.getVersion()]);
-  const result = useMemo(() => {
-    if (design) return { html: '', error: null as string | null };
-    try {
-      return { html: reportHtml(ctl, def), error: null };
-    } catch (e) {
-      return { html: '', error: (e as Error).message };
-    }
+  useEffect(() => {
+    const h = events?.onOpen;
+    if (!h) return;
+    let live = true;
+    void ctl.runHandler(h).then((r) => {
+      if (!live) return;
+      if (r.error) setNote(r.error);
+      if (r.cancel) ctl.close(tab.id);
+      else setOpened(true);
+    });
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [def, design, ctl.getVersion()]);
+  }, []);
+  // closing the tab (not switching to the design view) fires the "on close" event
+  useEffect(
+    () => () => {
+      const h = latest.current.layout.events?.onClose;
+      if (h && !ctl.tabs.some((x) => x.id === tab.id)) void ctl.runHandler(h);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const build = (continuous: boolean, withExtra: boolean): { html: string; rows: number; error: string | null } => {
+    try {
+      const { data, truncated } = ctl.reportDataset(def);
+      let rows = data.rows;
+      if (withExtra && extra.trim()) rows = filterRows({ filter: extra } as ReportLayout, rows);
+      const n = filterRows(def.layout, rows).length;
+      const html = renderReportLayout(def.layout, { columns: data.columns, rows }, { title: def.title, continuous, fetchSub: (c, parent) => ctl.subreportRows(c, parent) }).replace('</body>', truncated ? `<p style="font:12px sans-serif;color:#a00;text-align:center">${escapeHtml(`Se muestran los primeros ${data.rows.length} registros.`)}</p></body>` : '</body>');
+      return { html, rows: n, error: null };
+    } catch (e) {
+      return { html: '', rows: -1, error: (e as Error).message };
+    }
+  };
+  const result = useMemo(() => (design || !opened ? { html: '', rows: -1, error: null as string | null } : build(mode === 'report', mode === 'report')), [def, design, opened, mode, extra, ctl.getVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (frame.current && !design) frame.current.srcdoc = result.html || '<!doctype html><body></body>';
   }, [result.html, design]);
+  // the "no data" event: once for each time the report is drawn with no records
+  const noDataFor = useRef('');
+  useEffect(() => {
+    const h = events?.onNoData;
+    if (!h || result.rows !== 0 || noDataFor.current === result.html) return;
+    noDataFor.current = result.html;
+    void ctl.runHandler(h).then((r) => {
+      if (r.error) setNote(r.error);
+      if (r.cancel) ctl.close(tab.id);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result.html, result.rows]);
+
+  const exportPdf = async () => {
+    if (!isTauri()) {
+      setNote(t('La exportación directa a PDF está en la aplicación de Windows. Aquí use «Imprimir» y elija «Guardar como PDF».'));
+      return;
+    }
+    const paged = build(false, false);
+    if (paged.error) return setNote(paged.error);
+    const unmount = mountReportPrintCopy(paged.html);
+    try {
+      const raw = await printWindowToPdf().finally(unmount);
+      const name = tab.name.replace(/[\\/:*?"<>|]+/g, '_') || 'Informe';
+      await saveBytes(`${name}.pdf`, raw, [{ name: 'PDF', extensions: ['pdf'] }]);
+      setNote(null);
+    } catch (e) {
+      setNote(t('No se pudo exportar a PDF: {error}', { error: (e as Error).message ?? String(e) }));
+    }
+  };
+  /** Prints the paginated report (the Report view is one long page, which is not what goes on paper). */
+  const printPaged = () => {
+    if (mode === 'print') return void (frame.current?.contentWindow?.focus(), frame.current?.contentWindow?.print());
+    const paged = build(false, false);
+    if (paged.error) return setNote(paged.error);
+    const f = document.createElement('iframe');
+    f.setAttribute('aria-hidden', 'true');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    f.srcdoc = paged.html;
+    f.onload = () => {
+      f.contentWindow?.focus();
+      f.contentWindow?.print();
+      setTimeout(() => f.remove(), 60_000);
+    };
+    document.body.appendChild(f);
+  };
+  const applyExtra = () => {
+    try {
+      if (extraText.trim()) parseExpr(extraText);
+      setNote(null);
+      setExtra(extraText);
+    } catch (e) {
+      setNote(t('El filtro no es válido: {error}', { error: (e as Error).message }));
+    }
+  };
 
   if (design) return <ReportDesigner ctl={ctl} tab={tab} def={def} fields={fields} onClose={() => setDesign(false)} />;
   const queries = db.objects('query');
   return (
     <div className="bs-reportprev">
       <div className="bs-toolbar" role="toolbar" aria-label={t('Informe')}>
+        <button type="button" className="bs-btn" aria-pressed={mode === 'report'} onClick={() => setMode('report')} title={t('El informe en pantalla, sin saltos de página y con filtro')}>
+          {t('Vista Informe')}
+        </button>
+        <button type="button" className="bs-btn" aria-pressed={mode === 'print'} onClick={() => setMode('print')} title={t('Las páginas tal como saldrán impresas')}>
+          {t('Vista preliminar')}
+        </button>
         <button type="button" className="bs-btn" onClick={() => setDesign(true)}>
           {t('Vista Diseño')}
         </button>
@@ -254,13 +357,32 @@ function LayoutReport({ ctl, tab, def }: { ctl: BaseCtl; tab: Tab; def: ReportDe
             ))}
           </select>
         </label>
-        <button type="button" className="bs-btn bs-btn--primary" onClick={() => (frame.current?.contentWindow?.focus(), frame.current?.contentWindow?.print())}>
+        <button type="button" className="bs-btn bs-btn--primary" onClick={printPaged}>
           {t('Imprimir / guardar como PDF…')}
         </button>
+        <button type="button" className="bs-btn" onClick={() => void exportPdf()}>
+          {t('Exportar a PDF')}
+        </button>
+        {result.rows >= 0 && <span className="bs-hint" data-testid="report-count">{t('{n} registros', { n: result.rows })}</span>}
       </div>
-      {result.error && (
+      {mode === 'report' && (
+        <div className="bs-formfilter" role="toolbar" aria-label={t('Filtro del informe en pantalla')}>
+          <label>
+            {t('Filtro')}
+            <input aria-label={t('Filtro de la vista Informe')} value={extraText} placeholder='[Total] > 100' onChange={(e) => setExtraText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && applyExtra()} />
+          </label>
+          <button type="button" className="bs-btn" onClick={applyExtra}>
+            {t('Aplicar filtro')}
+          </button>
+          <button type="button" className="bs-btn" disabled={!extra && !extraText} onClick={() => (setExtra(''), setExtraText(''), setNote(null))}>
+            {t('Quitar filtro')}
+          </button>
+          <span className="bs-hint">{t('El filtro solo vale mientras se mira el informe; no se guarda ni cambia lo que se imprime.')}</span>
+        </div>
+      )}
+      {(result.error || note) && (
         <div className="bs-error" role="alert">
-          {result.error}
+          {result.error ?? note}
         </div>
       )}
       <iframe ref={frame} className="bs-reportframe" title={t('Vista previa del informe')} sandbox="allow-same-origin allow-modals" />

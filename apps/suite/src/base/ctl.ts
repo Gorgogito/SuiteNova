@@ -108,7 +108,7 @@ export interface SheetDialog {
 
 /** Dialogs for importing, exporting, copying tables and documenting the database. */
 export interface ExchangeDialog {
-  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'files' | 'compact' | 'password' | 'accessReport';
+  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'wizReport' | 'files' | 'compact' | 'password' | 'accessReport';
   arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string; objects?: AccessObjectsReport; objectsBusy?: boolean; objectsError?: string };
 }
 
@@ -683,6 +683,11 @@ export class BaseCtl {
     return def.source.kind === 'table' ? `SELECT * FROM "${def.source.name.replace(/"/g, '""')}"` : this.sqlOfQuery(def.source.name).replace(/[;\s]+$/, '');
   }
   /** Field names of the data source of a report. */
+  /** The first rows of the source of a report (to tell numbers and dates apart). */
+  reportSample(def: ReportDef, limit = 50): { columns: string[]; rows: unknown[][] } {
+    const r = this.db!.execute(`SELECT * FROM (${this.sourceSql(def)}) LIMIT ${Math.max(1, Math.floor(limit))}`);
+    return { columns: r.columns, rows: r.rows };
+  }
   reportColumns(def: ReportDef): string[] {
     if (def.source.kind === 'table') return this.db!.columns(def.source.name).map((c) => c.name);
     return this.db!.execute(`SELECT * FROM (${this.sourceSql(def)}) LIMIT 0`).columns;

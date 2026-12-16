@@ -1344,3 +1344,11 @@ select.bs-fc {
   min-height: 0;
   overflow: auto;
 }
+
+/* reports, phase 5 of round 2: the band heads and the group settings need more room */
+.bs-bandhead { flex-wrap: wrap; row-gap: 2px; }
+.bs-rdbody .bs-fields-pane { width: 210px; }
+.bs-rdbody .bs-fields-pane .bs-grouprow { flex-direction: column; align-items: stretch; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--colorNeutralStroke2); }
+.bs-rdbody .bs-fields-pane .bs-grouprow label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.bs-rdbody .bs-fields-pane .bs-grouprow label.bs-row { position: static; flex-direction: row; align-items: center; border: 0; }
+.bs-rdbody .bs-fields-pane .bs-grouprow input[type='number'] { width: 100%; box-sizing: border-box; }

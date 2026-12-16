@@ -1,6 +1,7 @@
 import {
   BAND_NAMES,
   FORMATS,
+  formatValue,
   LABEL_PRESETS,
   PAPERS,
   REPORT_CONTROL_TYPES,
@@ -18,6 +19,10 @@ import {
   setBandHeight,
   updateReportControl,
   validateReportLayout,
+  GROUP_PERIODS,
+  PERIOD_NAMES,
+  evalSafe,
+  type GroupPeriod,
   type Band,
   type Format,
   type ReportControl,
@@ -30,6 +35,7 @@ import {
 import { t } from '@suitenova/core-ui';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { DesignCanvas, pushHistory, type CanvasItem } from './DesignCanvas';
+import { HandlerSelect } from './FormDesigner';
 import { ExprBuilderButton } from './ExprBuilder';
 import type { BaseCtl, Tab } from './ctl';
 
@@ -73,6 +79,16 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
   const [activeBand, setActiveBand] = useState<string | null>(null);
   const [past, setPast] = useState<ReportLayout[]>([]);
   const [future, setFuture] = useState<ReportLayout[]>([]);
+  // Layout view: the design shows the values of the first record instead of the names of the fields
+  const [live, setLive] = useState(false);
+  const liveRow = useMemo(() => {
+    if (!live) return null;
+    try {
+      return ctl.reportDataset(def).data.rows[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [live, def.source.kind, def.source.name, ctl.getVersion()]); // eslint-disable-line react-hooks/exhaustive-deps
   const bands = orderedBands(layout);
   const control = layout.controls.find((c) => c.id === sel) ?? null;
   const tables = db.tableNames();
@@ -125,9 +141,15 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
     switch (c.type) {
       case 'label':
         return <span style={st}>{c.text}</span>;
-      case 'field':
+      case 'field': {
+        if (live && liveRow && c.field) {
+          const k = Object.keys(liveRow).find((x) => x.toLowerCase() === c.field.toLowerCase());
+          return <span style={st}>{formatValue(k === undefined ? null : liveRow[k]!, c.format)}</span>;
+        }
         return <span style={st}>[{c.field || t('(sin campo)')}]</span>;
+      }
       case 'calc':
+        if (live && liveRow) return <span style={st}>{formatValue(evalSafe(c.expr, { row: liveRow, scope: [liveRow] }), c.format)}</span>;
         return <span style={st}>{c.expr}</span>;
       case 'pageNumber':
         return <span style={st}>{c.text}</span>;
@@ -174,6 +196,9 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
       <div className="bs-toolbar" role="toolbar" aria-label={t('Diseño del informe')}>
         <button type="button" className="bs-btn" onClick={onClose}>
           {t('Vista previa')}
+        </button>
+        <button type="button" className="bs-btn" aria-pressed={live} onClick={() => setLive(!live)} title={t('Muestra los datos del primer registro mientras se diseña')}>
+          {t('Vista Presentación')}
         </button>
         <button type="button" className="bs-btn" disabled={!past.length} onClick={undo}>
           {t('Deshacer el diseño')}
@@ -223,6 +248,25 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
                     {t('Agrupar por los primeros caracteres')}
                     <input type="number" min={0} max={30} aria-label={t('Caracteres de la agrupación {f}', { f: g.field })} value={g.prefix ?? 0} onChange={(e) => setPage({ groups: layout.groups.map((x, j) => (j === i ? { ...x, prefix: Math.max(0, Math.min(30, Number(e.target.value) || 0)) || undefined } : x)) })} />
                   </label>
+                  {!g.field.startsWith('=') && (
+                    <label>
+                      {t('Agrupar fechas por')}
+                      <select aria-label={t('Periodo de la agrupación {f}', { f: g.field })} value={g.period ?? ''} onChange={(e) => setPage({ groups: layout.groups.map((x, j) => (j === i ? { ...x, period: (e.target.value || undefined) as GroupPeriod | undefined, interval: e.target.value ? x.interval : undefined, prefix: e.target.value ? undefined : x.prefix } : x)) })}>
+                        <option value="">{t('Cada valor')}</option>
+                        {GROUP_PERIODS.map((p) => (
+                          <option key={p} value={p}>
+                            {t(PERIOD_NAMES[p])}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {g.period && (
+                    <label>
+                      {t('Intervalo')}
+                      <input type="number" min={1} max={60} aria-label={t('Intervalo de la agrupación {f}', { f: g.field })} value={g.interval ?? 1} onChange={(e) => setPage({ groups: layout.groups.map((x, j) => (j === i ? { ...x, interval: Math.max(1, Number(e.target.value) || 1) || undefined } : x)) })} />
+                    </label>
+                  )}
                   <button type="button" className="bs-btn" aria-label={t('Quitar la agrupación por {f}', { f: g.field })} onClick={() => commit(removeGroup(layout, i))}>
                     ×
                   </button>
@@ -254,6 +298,17 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
                       {t('Alto')}{' '}
                       <input type="number" aria-label={t('Alto de {b}', { b: bandName(b) })} min={0} value={b.height} onChange={(e) => commit(setBandHeight(layout, b.id, Number(e.target.value) || 0))} />
                     </label>
+                    {!layout.labels && b.kind !== 'pageHeader' && b.kind !== 'pageFooter' && (
+                      <label>
+                        {t('Salto de página')}{' '}
+                        <select aria-label={t('Salto de página de {b}', { b: bandName(b) })} value={b.forceNewPage ?? ''} onChange={(e) => commit({ ...layout, bands: layout.bands.map((x) => (x.id === b.id ? { ...x, forceNewPage: (e.target.value || undefined) as Band['forceNewPage'] } : x)) })}>
+                          <option value="">{t('Ninguno')}</option>
+                          <option value="before">{t('Antes de la sección')}</option>
+                          <option value="after">{t('Después de la sección')}</option>
+                          <option value="both">{t('Antes y después')}</option>
+                        </select>
+                      </label>
+                    )}
                     {!layout.labels && (
                       <label className="bs-chk">
                         <input type="checkbox" aria-label={t('Reducir {b}', { b: bandName(b) })} checked={!!b.canShrink} onChange={(e) => commit({ ...layout, bands: layout.bands.map((x) => (x.id === b.id ? { ...x, canShrink: e.target.checked } : x)) })} /> {t('Puede reducirse')}
@@ -381,6 +436,9 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
                       {t('Filtro')}
                       <input aria-label={t('Filtro del informe')} value={layout.filter ?? ''} placeholder="[Importe]>100" onChange={(e) => setPage({ filter: e.target.value || undefined })} />
                     </label>
+                    <HandlerSelect ctl={ctl} label={t('Al abrir el informe')} value={layout.events?.onOpen} onChange={(h) => setPage({ events: { ...layout.events, onOpen: h } })} />
+                    <HandlerSelect ctl={ctl} label={t('Si no hay datos')} value={layout.events?.onNoData} onChange={(h) => setPage({ events: { ...layout.events, onNoData: h } })} />
+                    <HandlerSelect ctl={ctl} label={t('Al cerrar el informe')} value={layout.events?.onClose} onChange={(h) => setPage({ events: { ...layout.events, onClose: h } })} />
                     <label>
                       {t('Texto si no hay registros')}
                       <input aria-label={t('Texto si no hay registros')} value={layout.noData ?? ''} onChange={(e) => setPage({ noData: e.target.value || undefined })} />

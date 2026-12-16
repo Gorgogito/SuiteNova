@@ -253,6 +253,8 @@ await check('a long report paginates and numbers its pages', async () => {
     c.touch();
   });
   await settle();
+  await page.getByRole('button', { name: 'Vista preliminar' }).click(); // the report opens in Report view (one long page); the pages are in the print preview
+  await settle();
   const pages = await page.frameLocator('.bs-reportframe').locator('section.pg').count();
   assert.ok(pages >= 4, `pages: ${pages}`);
   assert.match(await page.frameLocator('.bs-reportframe').locator('section.pg').nth(1).innerText(), new RegExp(`Página 2 de ${pages}`));

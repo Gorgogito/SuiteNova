@@ -1,4 +1,5 @@
 import { FloatForm } from './FloatForm';
+import { ReportWizardDialog } from './dlg-rwiz';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
 import { Workbook, formatValue, isDateFormat, type Scalar } from '@suitenova/calc-engine';
@@ -577,6 +578,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
         {ctl.xDialog?.kind === 'copyTable' && ctl.xDialog.arg?.table && <CopyTableDialog ctl={ctl} table={ctl.xDialog.arg.table} />}
         {ctl.xDialog?.kind === 'document' && <DocumenterDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'wizForm' && <FormWizardDialog ctl={ctl} />}
+        {ctl.xDialog?.kind === 'wizReport' && <ReportWizardDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'compact' && ctl.xDialog.arg?.report && <CompactDialog ctl={ctl} report={ctl.xDialog.arg.report} />}
         {ctl.xDialog?.kind === 'password' && (
           <PasswordDialog

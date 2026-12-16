@@ -84,7 +84,7 @@ function baseCommands0(ui: BaseUI): CommandDef[] {
     enabled: () => ready() && c.db!.tableNames().length > 0,
     run: () => c.newForm(selectedTable() ?? tableOfTab() ?? c.db!.tableNames()[0]!),
   });
-  add({ id: 'base.form.navigation', label: 'Formulario de navegación', icon: 'forms', description: 'Crea un formulario sin tabla con un control de navegación: un botón por cada formulario y, debajo, el formulario elegido.', enabled: () => ready() && c.db!.objects('form').length > 0, run: () => c.newNavigationForm() });
+  add({ id: 'base.form.navigation', label: 'Formulario de navegación', icon: 'navForm', description: 'Crea un formulario sin tabla con un control de navegación: un botón por cada formulario y, debajo, el formulario elegido.', enabled: () => ready() && c.db!.objects('form').length > 0, run: () => c.newNavigationForm() });
   add({
     id: 'base.report.new',
     label: 'Informe',
@@ -107,7 +107,7 @@ function baseCommands0(ui: BaseUI): CommandDef[] {
   add({
     id: 'base.report.labels',
     label: 'Etiquetas',
-    icon: 'document',
+    icon: 'labels',
     description: 'Hoja de etiquetas (direcciones, productos…) con un registro por etiqueta.',
     enabled: () => ready() && c.db!.tableNames().length > 0,
     run: () => c.newLabelReport(selectedTable() ?? tableOfTab() ?? c.db!.tableNames()[0]!),

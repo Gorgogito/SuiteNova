@@ -10,6 +10,8 @@ export * from './expr';
 export * from './form';
 export * from './form-extra';
 export * from './report-layout';
+export * from './report-period';
+export * from './report-wizard';
 export * as basic from './basic';
 export * from './report';
 export * from './sql';
