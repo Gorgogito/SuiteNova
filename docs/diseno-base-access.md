@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 7 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 8 hechas: **Base frente a Access, ronda 2, terminada.**
 
 ## 1. Cómo se comparó
 
@@ -182,3 +182,10 @@ adjuntos, que ya existen): se corrigen en la fase 1.
 - **Qué se hizo:** `templates.ts` (4 plantillas y `applyTemplate`/`templateConflicts`), `startup.ts` (opciones y `AutoExec`), `import-spec.ts` (importaciones guardadas) y `importRows(..., {append})`; en la aplicación `dlg-app.tsx` (plantillas, inicio, importaciones guardadas), `import-run.ts`, `ctl.runStartup()`/`navVisible`/`autoExecPending`, y los comandos `base.template`, `base.startup`, `base.import.saved` y F11.
 - **Pruebas:** `templates.test.ts` (9), `import-spec.test.ts` (5) y `scripts/e2e-base-app.mjs` (9: plantilla y formulario de inicio, F11, informe y consulta de la plantilla, conflicto de nombres, opciones guardadas y aviso de formulario perdido, AutoExec con y sin contenido habilitado, fallo de AutoExec, inicio desactivado, importación guardada anexando y ejecutada de nuevo, y su borrado).
 - **Sin hacer:** ver LIMITACIONES («Plantillas, inicio y importaciones guardadas»).
+
+### Fase 8 — Cierre (2026-12-15)
+
+- **Comparado con Access 16 real:** el archivo `.accdb` que crea la exportación (tipos, claves, índices, relaciones, valores e identificadores de Autonumeración, leídos con DAO). Los atajos se compararon con la lista documentada por Microsoft, no con Access en ejecución.
+- **Qué se hizo:** menús del botón derecho (hoja de datos, pestañas, controles de formularios e informes) con `CellMenu` y `PopMenu` en `dlg-sheet.tsx`; atajos nuevos (Ctrl++, Ctrl+−, Mayús+F9, Ctrl+;, Ctrl+Tab/F6) y eliminar sin selección; pestañas accesibles con teclado; `access-export.ts` (`buildAccessExport`), `access_export.ps1` y el comando `access_export` de Tauri, y `dlg-access-export.tsx`; versión 0.0.22.
+- **Pruebas:** `access-export.test.ts` (4), la prueba de Rust `exports_when_a_spec_is_given` contra Access real, y `scripts/e2e-base-menus.mjs` (6), `e2e-base-a11y.mjs` (9) y `e2e-base-perf.mjs` (14 pasos con 100 000 registros).
+- **Sin hacer:** ver LIMITACIONES («Cierre de Base…»).

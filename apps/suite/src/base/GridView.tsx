@@ -57,6 +57,8 @@ export interface GridProps {
   onResize?: (col: string, width: number) => void;
   /** The small arrow of a column header was pressed. */
   onHeaderMenu?: (col: string, anchor: DOMRect) => void;
+  /** Right-click: on a cell or a row header (x, y of the pointer), the selection is already set. */
+  onContextMenu?: (x: number, y: number) => void;
   /** Columns that have a filter (they show a mark). */
   filtered?: Set<string>;
   /** The active cell changed. */
@@ -272,7 +274,12 @@ export function GridView(p: GridProps) {
       else if ((e.key === 'a' || e.key === 'A') && rowCount > 0) block({ r: 0, c: 0 }, { r: rowCount - 1, c: columns.length - 1 });
       else if (e.key === ' ' && rowCount > 0) block({ r: 0, c }, { r: rowCount - 1, c });
       else if (e.key === "'" && p.onDitto) p.onDitto(r, c);
-      else return;
+      else if (e.key === ';' || e.key === ':') {
+        // Ctrl+; the date and Ctrl+Shift+; the time (as Access does), written the way the table stores them
+        const d = new Date();
+        const two = (n: number) => String(n).padStart(2, '0');
+        begin(r, c, e.key === ';' ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` : `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`);
+      } else return;
       e.preventDefault();
       return;
     }
@@ -331,6 +338,20 @@ export function GridView(p: GridProps) {
           role="rowheader"
           className="bs-rh"
           style={{ transform: `translateX(${left}px)` }}
+          onContextMenu={(e) => {
+            if (!p.onContextMenu) return;
+            e.preventDefault();
+            if (!selected.has(r)) {
+              rangeFrom.current = null;
+              rangeHead.current = null;
+              setRange(null);
+              p.onSelect(new Set([r]));
+              setAnchor(r);
+            }
+            const x = e.clientX;
+            const y = e.clientY;
+            setTimeout(() => p.onContextMenu!(x, y), 0);
+          }}
           onClick={(e) => {
             rangeFrom.current = null;
             rangeHead.current = null;
@@ -403,6 +424,21 @@ export function GridView(p: GridProps) {
                 rangeHead.current = { r, c };
                 setRange({ r1: from.r, c1: from.c, r2: r, c2: c });
                 if (selected.size) p.onSelect(new Set());
+              }}
+              onContextMenu={(e) => {
+                if (!p.onContextMenu || edit) return;
+                e.preventDefault();
+                const inRange = range && r >= Math.min(range.r1, range.r2) && r <= Math.max(range.r1, range.r2) && c >= Math.min(range.c1, range.c2) && c <= Math.max(range.c1, range.c2);
+                if (!inRange && !selected.has(r)) {
+                  rangeFrom.current = { r, c };
+                  rangeHead.current = { r, c };
+                  setRange(null);
+                  setCell({ r, c });
+                  if (selected.size) p.onSelect(new Set());
+                }
+                const x = e.clientX;
+                const y = e.clientY;
+                setTimeout(() => p.onContextMenu!(x, y), 0);
               }}
               onDoubleClick={() => begin(r, c)}
             >
@@ -520,7 +556,7 @@ export function GridView(p: GridProps) {
       >
         <div className="bs-inner" style={{ height: (rowCount + 1) * RH + extraTotal + (readOnly ? 0 : RH), width: total }}>
           <div role="row" className="bs-head" style={{ width: total, height: RH }}>
-            <div className="bs-rh" role="columnheader" style={{ transform: `translateX(${left}px)` }} />
+            <div className="bs-rh" role="columnheader" aria-label={t('Selector de registros')} style={{ transform: `translateX(${left}px)` }} />
             {columns.map((c, i) => (
               <div key={i} className={`bs-chwrap${i < frozen ? ' is-frozen' : ''}`} style={{ width: widths[i], left: lefts[i], ...fz(i) }}>
                 <button
@@ -530,6 +566,11 @@ export function GridView(p: GridProps) {
                   className="bs-ch"
                   style={{ width: '100%', left: 0 }}
                   onClick={(e) => p.onSort?.(c.name, e.shiftKey)}
+                  onContextMenu={(e) => {
+                    if (!p.onHeaderMenu) return;
+                    e.preventDefault();
+                    p.onHeaderMenu(c.name, e.currentTarget.getBoundingClientRect());
+                  }}
                   title={c.title ?? (c.type ? `${c.name} (${c.type})` : c.name)}
                 >
                   <span>{c.caption ?? c.name}</span>

@@ -153,6 +153,12 @@ function baseCommands0(ui: BaseUI): CommandDef[] {
       }
     },
   });
+  const step = (d: number) => {
+    const i = c.tabs.findIndex((x) => x.id === c.active);
+    if (c.tabs.length > 1 && i >= 0) c.activate(c.tabs[(i + d + c.tabs.length) % c.tabs.length]!.id);
+  };
+  add({ id: 'base.tab.next', label: 'Pestaña siguiente', icon: 'forward', shortcut: ['Ctrl+F6', 'Ctrl+Tab'], enabled: () => c.tabs.length > 1, run: () => step(1) });
+  add({ id: 'base.tab.prev', label: 'Pestaña anterior', icon: 'back', shortcut: ['Ctrl+Shift+F6', 'Ctrl+Shift+Tab'], enabled: () => c.tabs.length > 1, run: () => step(-1) });
   add({ id: 'base.tab.close', label: 'Cerrar pestaña', icon: 'close', shortcut: 'Ctrl+W', enabled: () => !!tab(), run: () => c.close(tab()!.id) });
 
   // external data

@@ -52,10 +52,10 @@ export function sheetCommands(c: BaseCtl): CommandDef[] {
   add({ id: 'base.sheet.filterClear', label: 'Quitar todos los filtros', icon: 'filterOff', enabled: () => on() && sheet().filters.length > 0, run: () => set({ filters: [], filterOn: true }) });
 
   // records
-  add({ id: 'base.sheet.new', label: 'Nuevo', icon: 'rowAdd', description: 'Agrega un registro al final de la tabla.', enabled: on, run: () => c.sheetApi!.newRecord() });
-  add({ id: 'base.sheet.delete', label: 'Eliminar', icon: 'trash', description: 'Elimina los registros seleccionados (se pueden recuperar con Deshacer).', enabled: () => on() && c.sheetApi!.selectedRows.length > 0, run: () => c.sheetApi!.deleteSelected() });
+  add({ id: 'base.sheet.new', shortcut: 'Ctrl++', yieldsToTyping: true, label: 'Nuevo', icon: 'rowAdd', description: 'Agrega un registro al final de la tabla.', enabled: on, run: () => c.sheetApi!.newRecord() });
+  add({ id: 'base.sheet.delete', shortcut: 'Ctrl+-', yieldsToTyping: true, label: 'Eliminar', icon: 'trash', description: 'Elimina los registros seleccionados, o el registro de la celda activa (se pueden recuperar con Deshacer).', enabled: () => on() && (c.sheetApi!.selectedRows.length > 0 || c.sheetApi!.activeRow !== null), run: () => c.sheetApi!.deleteSelected() });
   add({ id: 'base.sheet.totals', label: 'Totales', icon: 'sigma', description: 'Muestra u oculta la fila de totales (suma, promedio, cuenta, mínimo y máximo por columna).', enabled: on, checked: () => on() && sheet().showTotals, run: () => set({ showTotals: !sheet().showTotals }) });
-  add({ id: 'base.sheet.refresh', label: 'Actualizar todo', icon: 'refresh', enabled: on, run: () => c.sheetApi!.refresh() });
+  add({ id: 'base.sheet.refresh', shortcut: 'Shift+F9', label: 'Actualizar todo', icon: 'refresh', enabled: on, run: () => c.sheetApi!.refresh() });
 
   // find and go to
   add({ id: 'base.sheet.find', label: 'Buscar…', icon: 'find', shortcut: 'Ctrl+F', description: 'Busca texto en las celdas, en el orden y con el filtro de la hoja.', enabled: on, run: () => dialog('find') });

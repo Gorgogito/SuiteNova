@@ -191,7 +191,7 @@ export function baseTabs(): RibbonTab[] {
         items: [
           { kind: 'button', command: 'base.export.csv', size: 'large', keytip: 'EC' },
           { kind: 'button', command: 'base.print', size: 'large', keytip: 'EP' },
-          { kind: 'dropdown', id: 'exportTo', label: 'Exportar a', icon: 'exportFile', size: 'large', keytip: 'EA', entries: ['base.export.xlsx', 'base.export.json', 'base.export.xml', 'base.export.html', 'base.export.sql', 'base.export.tsv'].map((command) => ({ kind: 'command' as const, command })) },
+          { kind: 'dropdown', id: 'exportTo', label: 'Exportar a', icon: 'exportFile', size: 'large', keytip: 'EA', entries: ['base.export.xlsx', 'base.export.json', 'base.export.xml', 'base.export.html', 'base.export.sql', 'base.export.tsv', 'base.export.access'].map((command) => ({ kind: 'command' as const, command })) },
           { kind: 'button', command: 'base.export.dialog', size: 'large', keytip: 'EX' },
         ],
       },

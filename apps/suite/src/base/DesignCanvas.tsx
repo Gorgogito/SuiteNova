@@ -19,6 +19,8 @@ interface Props {
   /** A move or a resize ended (one call per gesture, or per key press). */
   onChange: (id: string, box: Box) => void;
   onDelete?: (id: string) => void;
+  /** Right button (or the menu key) on a box: the caller shows the menu at the pointer. */
+  onContextMenu?: (id: string, x: number, y: number) => void;
   render: (item: CanvasItem) => ReactNode;
   className?: string;
   ariaLabel: string;
@@ -30,7 +32,7 @@ type Gesture = { id: string; mode: 'move' | 'resize'; sx: number; sy: number; st
  * A canvas of boxes that can be dragged and resized with the mouse, and moved with the arrow keys
  * (Shift+arrows resize, Delete removes). Positions snap to a grid. Every box is also reachable through the property panel.
  */
-export function DesignCanvas({ width, height, items, selected, onSelect, onChange, onDelete, render, className, ariaLabel }: Props) {
+export function DesignCanvas({ width, height, items, selected, onSelect, onChange, onDelete, onContextMenu, render, className, ariaLabel }: Props) {
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const ref = useRef<Gesture | null>(null);
 
@@ -74,6 +76,11 @@ export function DesignCanvas({ width, height, items, selected, onSelect, onChang
       e.preventDefault();
       e.stopPropagation();
       onDelete(item.id);
+    } else if (onContextMenu && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+      e.preventDefault();
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      onContextMenu(item.id, r.left + 8, r.bottom);
     } else if (e.key === 'Escape') onSelect(null);
   };
 
@@ -102,6 +109,13 @@ export function DesignCanvas({ width, height, items, selected, onSelect, onChang
             style={{ left: g.x, top: g.y, width: g.w, height: it.thin ? Math.max(g.h, 6) : g.h }}
             onPointerDown={(e) => begin(e, it, 'move')}
             onFocus={() => onSelect(it.id)}
+            onContextMenu={(e) => {
+              if (!onContextMenu) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onSelect(it.id);
+              onContextMenu(it.id, e.clientX, e.clientY);
+            }}
             onKeyDown={(e) => onKey(e, it)}
           >
             <div className="bs-cv-body">{render(it)}</div>

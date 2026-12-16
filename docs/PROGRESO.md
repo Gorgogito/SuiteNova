@@ -264,3 +264,4 @@ Comparación, fallos encontrados y plan de 8 fases en `docs/diseno-plan-project.
 - [x] 0.0.19 (2026-12-05), Writer: pegar varias líneas ya no crea un cuadro de texto; toda la hoja sirve para escribir (clic en márgenes o bajo el texto, cursor al abrir, esquinas que marcan el área); pegar un `<pre>` conserva líneas y sangría.
 - [x] 0.0.20 (2026-12-14), Writer: ronda 3 frente a Word cerrada (8 fases; ver `docs/diseno-writer-word.md`).
 - [x] 0.0.21 (2026-12-14), Slides: ronda 3 frente a PowerPoint cerrada (8 fases; ver `docs/diseno-slides-powerpoint.md`).
+- [x] 0.0.22 (2026-12-15), Base: ronda 2 frente a Access cerrada (8 fases; ver `docs/diseno-base-access.md`).

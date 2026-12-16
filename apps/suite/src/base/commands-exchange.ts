@@ -21,6 +21,7 @@ export function exchangeCommands(c: BaseCtl, selectedTable: () => string | null)
   add({ id: 'base.export.dialog', label: 'Exportar…', icon: 'exportFile', description: 'Exporta una tabla o el resultado de una consulta a Excel, texto, JSON, XML, HTML o SQL.', enabled: ready, run: () => open('export') });
   const fmts: [ExportFormat, string][] = [['xlsx', 'Excel'], ['json', 'JSON'], ['xml', 'XML'], ['html', 'HTML'], ['sql', 'Script SQL'], ['tsv', 'Texto con tabuladores']];
   for (const [f, label] of fmts) add({ id: `base.export.${f}`, label, icon: 'exportFile', enabled: ready, run: () => open('export', { format: f }) });
+  add({ id: 'base.export.access', label: 'Archivo de Access (.accdb)…', icon: 'exportFile', description: 'Crea un archivo de Access con las tablas, datos, relaciones y consultas. Solo funciona en un equipo con Access instalado.', enabled: () => ready() && c.accessInstalled === true, run: () => open('exportAccess') });
   add({ id: 'base.copyTable', label: 'Copiar tabla…', icon: 'copy', description: 'Copia la tabla seleccionada: estructura y datos, solo estructura, o anexa sus registros a otra tabla.', enabled: () => ready() && !!(selectedTable() ?? (c.tab && (c.tab.kind === 'table' || c.tab.kind === 'design') ? c.tab.name : null)), run: () => open('copyTable', { table: selectedTable() ?? c.tab!.name }) });
   add({
     id: 'base.backup',

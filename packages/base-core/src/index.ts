@@ -14,6 +14,7 @@ export * from './report-period';
 export * from './report-wizard';
 export * from './startup';
 export * from './import-spec';
+export * from './access-export';
 export * from './templates';
 export * as basic from './basic';
 export * from './report';

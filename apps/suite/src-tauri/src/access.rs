@@ -7,8 +7,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("access_extract.ps1");
+const EXPORT_SCRIPT: &str = include_str!("access_export.ps1");
 /// Tiempo máximo de la extracción; pasado, se para lo que se inició.
 const LIMIT: Duration = Duration::from_secs(240);
+/// Tiempo máximo de la exportación (unos 2 500 registros por segundo: 100 000 registros, unos 40 s).
+const EXPORT_LIMIT: Duration = Duration::from_secs(900);
 
 #[cfg(windows)]
 fn quiet(c: &mut Command) -> &mut Command {
@@ -108,6 +111,72 @@ fn extract(path: &Path, password: &str) -> Result<String, String> {
     }
 }
 
+/// Crea un `.accdb` con las tablas, datos, relaciones y consultas de `spec` (JSON de `buildAccessExport`) usando DAO, el motor de Access.
+/// Se construye en una carpeta temporal y se devuelve `[4 bytes: largo del informe][informe JSON][bytes del .accdb]`; no se escribe nada fuera.
+fn export(spec: &str) -> Result<Vec<u8>, String> {
+    if !cfg!(windows) {
+        return Err("Solo se puede con Access instalado en Windows.".into());
+    }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("nova-access-x-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _guard = Scratch(dir.clone());
+    let script = dir.join("exportar.ps1");
+    std::fs::write(&script, format!("\u{feff}{EXPORT_SCRIPT}")).map_err(|e| e.to_string())?;
+    let spec_file = dir.join("datos.json");
+    std::fs::write(&spec_file, spec).map_err(|e| e.to_string())?;
+    let out = dir.join("salida.json");
+    let db = dir.join("base.accdb");
+    let mut c = Command::new("powershell.exe");
+    c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .env("NOVA_ACCESS_SPEC", &spec_file)
+        .env("NOVA_ACCESS_DB", &db)
+        .env("NOVA_ACCESS_OUT", &out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = quiet(&mut c).spawn().map_err(|e| format!("No se pudo iniciar PowerShell: {e}"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if started.elapsed() > EXPORT_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("La exportación tardó demasiado y se detuvo.".into());
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let report = match std::fs::read_to_string(&out) {
+        Ok(s) => s.trim_start_matches('\u{feff}').to_string(),
+        Err(_) => {
+            let mut err = String::new();
+            if let Some(mut e) = child.stderr.take() {
+                use std::io::Read;
+                let _ = e.read_to_string(&mut err);
+            }
+            return Err(format!("No se obtuvo resultado de la exportación. {}", err.trim()));
+        }
+    };
+    let bytes = std::fs::read(&db).map_err(|_| format!("No se creó el archivo de Access. {report}"))?;
+    let mut all = Vec::with_capacity(4 + report.len() + bytes.len());
+    all.extend_from_slice(&(report.len() as u32).to_le_bytes());
+    all.extend_from_slice(report.as_bytes());
+    all.extend_from_slice(&bytes);
+    Ok(all)
+}
+
+/// Crea un archivo de Access con los datos de la base abierta (ver `export`).
+#[tauri::command]
+pub async fn access_export(spec: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || export(&spec)).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// Exporta como texto los formularios, informes, macros y módulos de la base `path`. Devuelve un JSON
 /// `{forms, reports, macros, modules: {nombre: texto}, errors: [..]}`.
 #[tauri::command]
@@ -128,6 +197,18 @@ mod tests {
         let json = extract(Path::new(&db), &pwd).expect("extraction");
         assert!(json.contains("\"forms\""), "{json}");
         assert!(json.contains("\"errors\":[]"), "{json}");
+    }
+
+    /// Con `NOVA_ACCESS_TEST_SPEC=<json de buildAccessExport>` (y Access instalado) crea de verdad el .accdb.
+    #[test]
+    fn exports_when_a_spec_is_given() {
+        let Some(p) = std::env::var_os("NOVA_ACCESS_TEST_SPEC") else { return };
+        let spec = std::fs::read_to_string(p).unwrap();
+        let all = export(&spec).expect("export");
+        let n = u32::from_le_bytes(all[..4].try_into().unwrap()) as usize;
+        let report = std::str::from_utf8(&all[4..4 + n]).unwrap();
+        assert!(report.contains("\"tables\":"), "{report}");
+        assert!(all.len() > 4 + n + 1000, "el .accdb está vacío");
     }
 
     #[test]

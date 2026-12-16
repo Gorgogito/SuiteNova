@@ -1227,6 +1227,12 @@ export class BaseDb {
   }
 
   /** SQL text that recreates the tables (structure, indexes, triggers of those tables and, optionally, the data). */
+  /** Every row of a table as stored (no limit, no formatting): for exporting. */
+  readAllRows(table: string): { columns: string[]; rows: unknown[][] } {
+    const res = this.db.exec(`SELECT * FROM ${q(table)}`)[0];
+    return { columns: res?.columns ?? [], rows: (res?.values ?? []) as unknown[][] };
+  }
+
   dumpSql(tables: string[], withData = true): string {
     const out: string[] = ['PRAGMA foreign_keys = OFF;', 'BEGIN TRANSACTION;'];
     for (const name of tables) {

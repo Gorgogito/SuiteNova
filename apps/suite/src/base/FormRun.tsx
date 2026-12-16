@@ -316,7 +316,7 @@ export function FormRun({ ctl, tab, def, onDesign, embedded = false, depth = 0 }
     if (c.type === 'check')
       return (
         <label key={key} className="bs-fc bs-fc-check" style={style} title={tip}>
-          <input id={single ? idOf(c) : undefined} type="checkbox" disabled={disabled} {...ti} checked={!!Number(v)} onChange={(e) => void commit(rid, col.name, e.target.checked ? '1' : '0', c.afterUpdate)} /> {c.caption}
+          <input id={single ? idOf(c) : undefined} type="checkbox" aria-label={c.caption || c.field} disabled={disabled} {...ti} checked={!!Number(v)} onChange={(e) => void commit(rid, col.name, e.target.checked ? '1' : '0', c.afterUpdate)} /> {c.caption}
         </label>
       );
     if (c.type === 'combo') return <Combo key={`${key}:${bump}`} tabStop={c.tabStop !== false} db={db} id={single ? idOf(c) : undefined} c={c} value={v as Value} style={style} disabled={disabled} onPick={(val) => void commit(rid, col.name, val, c.afterUpdate)} />;

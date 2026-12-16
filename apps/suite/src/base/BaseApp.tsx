@@ -1,6 +1,7 @@
 import { FloatForm } from './FloatForm';
 import { ReportWizardDialog } from './dlg-rwiz';
 import { SavedImportsDialog, StartupDialog, TemplateDialog } from './dlg-app';
+import { ExportAccessDialog } from './dlg-access-export';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
 import { Workbook, formatValue, isDateFormat, type Scalar } from '@suitenova/calc-engine';
@@ -19,7 +20,7 @@ import { BaseCtl, type ObjKind } from './ctl';
 import { MacroEditor } from './MacroEditor';
 import { ModuleEditor } from './ModuleEditor';
 import { TableDatasheet } from './Datasheet';
-import { useRestorePage } from './dlg-sheet';
+import { PopMenu, useRestorePage } from './dlg-sheet';
 import { FilesDialog } from './dlg-files';
 import { AccessReportDialog } from './dlg-access';
 import { CompactDialog, PasswordDialog } from './dlg-tools';
@@ -303,6 +304,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
   const [dialog, setDialog] = useState<BaseDialog | null>(null);
   const [selected, setSelected] = useState<{ kind: NavKind; name: string } | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [saveState, setSaveState] = useState('');
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -457,6 +459,8 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
   useEffect(() => {
     const offs = [registry.registerAll(coreCommands), registry.registerAll(baseCommands(ui))];
     fileCommands(registry);
+    ctl.run = (id) => registry.run(id);
+    ctl.can = (id) => registry.isEnabled(id);
     const unsub = ctl.subscribe(() => registry.invalidate());
     return () => {
       offs.forEach((o) => o());
@@ -470,6 +474,11 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
     if (!path || !isTauri() || ctl.loading) return;
     readPath(path).then(loadFile, (e) => window.alert(t('No se pudo abrir "{name}": {error}', { name: path, error: String(e) })));
   }, [loadFile, ctl.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    import('@tauri-apps/api/core').then(({ invoke }) => invoke<boolean>('access_installed')).then((v) => ((ctl.accessInstalled = v), ctl.touch()), () => undefined);
+  }, [ctl]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -555,7 +564,41 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
         <div className="bs-main">
           <div className="bs-tabs" role="tablist" aria-label={t('Objetos abiertos')}>
             {ctl.tabs.filter((x) => !x.float).map((x) => (
-              <div key={x.id} role="tab" aria-selected={x.id === ctl.active} className={`bs-tab${x.id === ctl.active ? ' is-active' : ''}`} onClick={() => ctl.activate(x.id)}>
+              <div
+                key={x.id}
+                role="tab"
+                aria-selected={x.id === ctl.active}
+                tabIndex={x.id === ctl.active ? 0 : -1}
+                className={`bs-tab${x.id === ctl.active ? ' is-active' : ''}`}
+                onClick={() => ctl.activate(x.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  ctl.activate(x.id);
+                  setTabMenu({ x: e.clientX, y: e.clientY, id: x.id });
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  const shown = ctl.tabs.filter((t2) => !t2.float);
+                  const i = shown.findIndex((t2) => t2.id === x.id);
+                  const go = (j: number) => {
+                    const to = shown[(j + shown.length) % shown.length];
+                    if (!to) return;
+                    ctl.activate(to.id);
+                    setTimeout(() => document.getElementById(`bs-tab-${to.id}`)?.focus(), 0);
+                  };
+                  if (e.key === 'ArrowRight') (e.preventDefault(), go(i + 1));
+                  else if (e.key === 'ArrowLeft') (e.preventDefault(), go(i - 1));
+                  else if (e.key === 'Home') (e.preventDefault(), go(0));
+                  else if (e.key === 'End') (e.preventDefault(), go(shown.length - 1));
+                  else if (e.key === 'Delete') (e.preventDefault(), ctl.close(x.id));
+                  else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setTabMenu({ x: r.left, y: r.bottom, id: x.id });
+                  }
+                }}
+                id={`bs-tab-${x.id}`}
+              >
                 <span aria-hidden="true">{kindIcon[x.kind]}</span> {x.kind === 'relations' ? t(x.name) : x.name}
                 <button type="button" aria-label={t('Cerrar {name}', { name: x.name })} onClick={(e) => { e.stopPropagation(); ctl.close(x.id); }}>
                   ×
@@ -563,6 +606,21 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
               </div>
             ))}
           </div>
+          {tabMenu && (
+            <PopMenu
+              x={tabMenu.x}
+              y={tabMenu.y}
+              label={t('Menú de la pestaña')}
+              onClose={() => setTabMenu(null)}
+              items={[
+                { label: t('Guardar'), run: () => ctl.run('base.save') },
+                'sep',
+                { label: t('Cerrar'), run: () => ctl.close(tabMenu.id) },
+                { label: t('Cerrar las demás'), disabled: ctl.tabs.filter((x) => !x.float).length < 2, run: () => ctl.closeOthers(tabMenu.id) },
+                { label: t('Cerrar todas'), run: () => ctl.closeAll() },
+              ]}
+            />
+          )}
           {ctl.startupNote && (
             <div className="bs-error" role="alert">
               {ctl.startupNote}
@@ -587,6 +645,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
         {ctl.xDialog?.kind === 'document' && <DocumenterDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'wizForm' && <FormWizardDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'wizReport' && <ReportWizardDialog ctl={ctl} />}
+        {ctl.xDialog?.kind === 'exportAccess' && <ExportAccessDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'template' && <TemplateDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'startup' && <StartupDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'savedImports' && <SavedImportsDialog ctl={ctl} />}

@@ -34,6 +34,7 @@ import {
 } from '@suitenova/base-core';
 import { t } from '@suitenova/core-ui';
 import { useMemo, useState, useSyncExternalStore } from 'react';
+import { PopMenu } from './dlg-sheet';
 import { DesignCanvas, pushHistory, type CanvasItem } from './DesignCanvas';
 import { HandlerSelect } from './FormDesigner';
 import { ExprBuilderButton } from './ExprBuilder';
@@ -134,6 +135,7 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
     commit(removeReportControl(layout, id));
     setSel(null);
   };
+  const [ctlMenu, setCtl] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const preview = (it: CanvasItem) => {
     const c = layout.controls.find((x) => x.id === it.id)!;
@@ -193,6 +195,7 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
 
   return (
     <div className="bs-rdesign">
+      {ctlMenu && <PopMenu x={ctlMenu.x} y={ctlMenu.y} label={t('Menú del control')} onClose={() => setCtl(null)} items={[{ label: t('Eliminar'), run: () => remove(ctlMenu.id) }]} />}
       <div className="bs-toolbar" role="toolbar" aria-label={t('Diseño del informe')}>
         <button type="button" className="bs-btn" onClick={onClose}>
           {t('Vista previa')}
@@ -328,6 +331,7 @@ export function ReportDesigner({ ctl, tab, def, fields, onClose }: { ctl: BaseCt
                       }}
                       onChange={(id, box) => commit(updateReportControl(layout, id, box))}
                       onDelete={remove}
+                      onContextMenu={(id, x, y) => setCtl({ id, x, y })}
                       render={preview}
                     />
                   )}

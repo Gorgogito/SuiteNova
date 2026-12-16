@@ -6,6 +6,7 @@ import {
   newControl,
   normalizeBox,
   removeControl,
+  moveInTabOrder,
   sendToBack,
   updateControl,
   validateFormSettings,
@@ -28,7 +29,7 @@ import { t } from '@suitenova/core-ui';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { DesignCanvas, pushHistory, type CanvasItem } from './DesignCanvas';
 import { ExprBuilderButton } from './ExprBuilder';
-import { Dlg } from './dlg-sheet';
+import { Dlg, PopMenu } from './dlg-sheet';
 import { MacroStepsEditor } from './MacroStepsEditor';
 import type { BaseCtl, FormDef, Tab } from './ctl';
 
@@ -160,6 +161,8 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
     commit(removeControl(layout, id));
     setSel(null);
   };
+  const [ctlMenu, setCtl] = useState<{ id: string; x: number; y: number } | null>(null);
+  const tabAt = layout.controls.findIndex((c) => c.id === ctlMenu?.id);
 
   const liveCount = live && exists && def.table ? db.count(def.table) : 0;
   const liveAt = Math.min(liveIdx, Math.max(0, liveCount - 1));
@@ -339,9 +342,25 @@ export function FormDesigner({ ctl, tab, def, onClose }: { ctl: BaseCtl; tab: Ta
             ))}
           </ul>
         </aside>
+        {ctlMenu && (
+          <PopMenu
+            x={ctlMenu.x}
+            y={ctlMenu.y}
+            label={t('Menú del control')}
+            onClose={() => setCtl(null)}
+            items={[
+              { label: t('Eliminar'), run: () => remove(ctlMenu.id) },
+              'sep',
+              { label: t('Traer al frente'), run: () => commit(bringToFront(layout, ctlMenu.id)) },
+              { label: t('Enviar al fondo'), run: () => commit(sendToBack(layout, ctlMenu.id)) },
+              { label: t('Antes en el orden de tabulación'), disabled: tabAt <= 0, run: () => commit(moveInTabOrder(layout, ctlMenu.id, -1)) },
+              { label: t('Después en el orden de tabulación'), disabled: tabAt < 0 || tabAt >= layout.controls.length - 1, run: () => commit(moveInTabOrder(layout, ctlMenu.id, 1)) },
+            ]}
+          />
+        )}
         <div className="bs-fdscroll">
           <div className="bs-fdcanvas" style={{ width: layout.width, height: layout.height }}>
-            <DesignCanvas ariaLabel={t('Superficie del formulario')} width={layout.width} height={layout.height} items={items} selected={sel} onSelect={setSel} onChange={(id, box) => commit(updateControl(layout, id, box))} onDelete={remove} render={preview} />
+            <DesignCanvas ariaLabel={t('Superficie del formulario')} width={layout.width} height={layout.height} items={items} selected={sel} onSelect={setSel} onChange={(id, box) => commit(updateControl(layout, id, box))} onDelete={remove} onContextMenu={(id, x, y) => setCtl({ id, x, y })} render={preview} />
           </div>
         </div>
         <aside className="bs-props nv-panel" aria-label={t('Propiedades')}>

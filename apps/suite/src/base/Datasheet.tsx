@@ -2,7 +2,7 @@ import { t } from '@suitenova/core-ui';
 import { MAX_RANGE_CELLS, aggregatesFor, applyMask, cellLook as lookOf, formatField, normRange, pickSub, rangeToText, subLinks, type AggFn, type CellRange, type ColumnFilter, type QueryResult } from '@suitenova/base-core';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { BaseCtl, SheetApi } from './ctl';
-import { ColumnMenu, FilterDialog, FindReplaceDialog, NumberDialog, ColumnsDialog } from './dlg-sheet';
+import { CellMenu, ColumnMenu, FilterDialog, FindReplaceDialog, NumberDialog, ColumnsDialog } from './dlg-sheet';
 import { AttachmentsDialog } from './dlg-attach';
 import { ConditionalDialog, SubDialog } from './dlg-sheet2';
 import { SubSheet, subBlank, subFilters, subPanelHeight } from './SubSheet';
@@ -40,6 +40,7 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
   const rowObjs = useRef(new Map<number, Record<string, unknown>>());
   const subCounts = useRef(new Map<number, number>());
   const [menu, setMenu] = useState<{ col: string; rect: DOMRect } | null>(null);
+  const [cellMenu, setCellMenu] = useState<{ x: number; y: number } | null>(null);
   const cache = useRef(new Map<number, QueryResult>());
   const filters: ColumnFilter[] = sheet.filterOn ? sheet.filters : [];
   const key = `${table}|${JSON.stringify(sheet.sorts)}|${JSON.stringify(filters)}|${search}|${rev}|${ctl.getVersion()}`;
@@ -200,9 +201,11 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
     }
   };
   const deleteSelected = () => {
-    const rids = [...selected].map(ridOf).filter((x): x is number => x !== null);
+    // with no record selected, Access deletes the current record (the one of the active cell)
+    const rows = selected.size ? [...selected] : active.row !== null ? [active.row] : [];
+    const rids = rows.map(ridOf).filter((x): x is number => x !== null);
     if (!rids.length) return;
-    if (!window.confirm(t('¿Eliminar {n} registros? Podrá deshacerlo con Ctrl+Z.', { n: rids.length }))) return;
+    if (!window.confirm(rids.length === 1 ? t('¿Eliminar el registro? Podrá deshacerlo con Ctrl+Z.') : t('¿Eliminar {n} registros? Podrá deshacerlo con Ctrl+Z.', { n: rids.length }))) return;
     try {
       db.deleteRows(table, rids);
       setSelected(new Set());
@@ -496,6 +499,7 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
         frozen={sheet.frozen}
         onResize={(c, w) => patch({ widths: { ...sheet.widths, [c]: w } })}
         onHeaderMenu={(col, rect) => setMenu({ col, rect })}
+        onContextMenu={(x, y) => setCellMenu({ x, y })}
         filtered={new Set(sheet.filters.map((f) => f.col))}
         onActive={(row, col) => setActive((a) => (a.row === row && a.col === col ? a : { row, col }))}
         onAttach={(r, col) => {
@@ -541,6 +545,7 @@ export function TableDatasheet({ ctl, table }: { ctl: BaseCtl; table: string }) 
         rowLabel={(i) => String(i + 1)}
       />
       {pk && <div className="bs-hint">{t('Clave principal: {pk}', { pk })}</div>}
+      {cellMenu && <CellMenu ctl={ctl} x={cellMenu.x} y={cellMenu.y} onClose={() => setCellMenu(null)} />}
       {menu && <ColumnMenu ctl={ctl} tab={tab} sheet={sheet} table={table} col={menu.col} rect={menu.rect} search={search} filters={filters} onClose={() => setMenu(null)} />}
       {ctl.sheetDialog?.kind === 'filter' && ctl.sheetDialog.col && <FilterDialog ctl={ctl} tab={tab} sheet={sheet} col={ctl.sheetDialog.col} type={cols.find((c) => c.name === ctl.sheetDialog!.col)?.type ?? 'TEXT'} />}
       {(ctl.sheetDialog?.kind === 'find' || ctl.sheetDialog?.kind === 'replace') && (

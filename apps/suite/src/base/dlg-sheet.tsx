@@ -280,3 +280,111 @@ export function NumberDialog({ ctl, title, label, value, min, max, onOk }: { ctl
     </Dlg>
   );
 }
+
+// ------------------------------------------------------------------------------------------------ right-click menu of a cell or record
+
+/** The menu of the right button on a cell or a record selector: the same commands as the ribbon, on what is selected. */
+export function CellMenu({ ctl, x, y, onClose }: { ctl: BaseCtl; x: number; y: number; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('mousedown', down, true);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down, true);
+      document.removeEventListener('keydown', key);
+    };
+  }, [onClose]);
+  useEffect(() => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ left: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) });
+    ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [x, y]);
+  const api = ctl.sheetApi;
+  const value = api?.activeValue() ?? null;
+  const shown = value === null ? '' : value.length > 24 ? `${value.slice(0, 24)}…` : value;
+  const item = (id: string, label: string, shortcut?: string) => (
+    <button key={id} type="button" role="menuitem" className="bs-mi" disabled={!ctl.can(id)} onClick={() => (onClose(), setTimeout(() => ctl.run(id), 0))}>
+      <span>{label}</span>
+      {shortcut && <kbd className="bs-mikey">{shortcut}</kbd>}
+    </button>
+  );
+  const by = (id: string, label: string) => item(`base.sheet.filterBy.${id}`, `${t(label)} «${shown}»`);
+  const onMove = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+  };
+  return (
+    <div ref={ref} role="menu" aria-label={t('Menú de la hoja de datos')} className="bs-colmenu" style={pos} onKeyDown={onMove}>
+      {item('base.sheet.cut', t('Cortar'), 'Ctrl+X')}
+      {item('base.sheet.copy', t('Copiar'), 'Ctrl+C')}
+      {item('base.sheet.paste', t('Pegar'), 'Ctrl+V')}
+      <hr />
+      {item('base.sheet.sortAsc', t('Ordenar de A a Z'))}
+      {item('base.sheet.sortDesc', t('Ordenar de Z a A'))}
+      {item('base.sheet.sortClear', t('Quitar orden'))}
+      <hr />
+      {by('eq', 'Es igual a')}
+      {by('ne', 'No es igual a')}
+      {by('contains', 'Contiene')}
+      {by('notcontains', 'No contiene')}
+      {item('base.sheet.filter', t('Filtro…'))}
+      {item('base.sheet.filterClear', t('Quitar todos los filtros'))}
+      <hr />
+      {item('base.sheet.new', t('Nuevo registro'), 'Ctrl++')}
+      {item('base.sheet.delete', t('Eliminar registro'), 'Ctrl+−')}
+      <hr />
+      {item('base.sheet.find', t('Buscar…'), 'Ctrl+F')}
+    </div>
+  );
+}
+
+/** A small menu opened with the right button: a list of commands, with arrow keys, Escape and focus on the first one. */
+export function PopMenu({ x, y, label, items, onClose }: { x: number; y: number; label: string; items: ({ label: string; run: () => void; disabled?: boolean } | 'sep')[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('mousedown', down, true);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down, true);
+      document.removeEventListener('keydown', key);
+    };
+  }, [onClose]);
+  useEffect(() => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ left: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) });
+    ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [x, y]);
+  const onMove = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+  };
+  return (
+    <div ref={ref} role="menu" aria-label={label} className="bs-colmenu" style={pos} onKeyDown={onMove}>
+      {items.map((it, i) =>
+        it === 'sep' ? (
+          <hr key={i} />
+        ) : (
+          <button key={i} type="button" role="menuitem" className="bs-mi" disabled={it.disabled} onClick={() => (onClose(), setTimeout(it.run, 0))}>
+            {it.label}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}

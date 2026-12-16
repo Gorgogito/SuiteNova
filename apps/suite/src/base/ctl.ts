@@ -108,7 +108,7 @@ export interface SheetDialog {
 
 /** Dialogs for importing, exporting, copying tables and documenting the database. */
 export interface ExchangeDialog {
-  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'wizReport' | 'template' | 'startup' | 'savedImports' | 'files' | 'compact' | 'password' | 'accessReport';
+  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'wizReport' | 'exportAccess' | 'template' | 'startup' | 'savedImports' | 'files' | 'compact' | 'password' | 'accessReport';
   arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string; objects?: AccessObjectsReport; objectsBusy?: boolean; objectsError?: string };
 }
 
@@ -182,7 +182,12 @@ export class BaseCtl {
   }
 
   /** The navigation pane is shown (the startup options can hide it; F11 brings it back). */
+  /** Access is installed in this computer (only the desktop app can tell); null while not known. */
+  accessInstalled: boolean | null = null;
   navVisible = true;
+  /** Run a command of the ribbon and ask whether it can run (set by the window; menus use them). */
+  run: (id: string) => void = () => undefined;
+  can: (id: string) => boolean = () => false;
   /** The AutoExec macro waits for «Habilitar contenido». */
   autoExecPending = false;
   /** What went wrong when the database started (the startup form or the AutoExec macro). */
@@ -429,6 +434,16 @@ export class BaseCtl {
       this.active = rest[Math.min(i, rest.length - 1)]?.id ?? null;
     }
     this.touch();
+  }
+
+  closeOthers(id: string): void {
+    for (const t of [...this.tabs]) if (t.id !== id && !t.float) this.close(t.id);
+    this.active = id;
+    this.touch();
+  }
+
+  closeAll(): void {
+    for (const t of [...this.tabs]) if (!t.float) this.close(t.id);
   }
 
   /** The state of the datasheet of a tab (read from the file the first time). */

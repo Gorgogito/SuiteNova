@@ -1072,7 +1072,7 @@ select.bs-fc {
 .bs-totsel { width: 22px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--colorNeutralForeground2); font-size: 11px; cursor: pointer; }
 .bs-colmenu { position: fixed; z-index: 1000; min-width: 230px; max-width: 280px; max-height: 80vh; overflow: auto; background: var(--colorNeutralBackground1); border: 1px solid var(--colorNeutralStroke1); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.22); padding: 4px; }
 .bs-colmenu hr { border: 0; border-top: 1px solid var(--colorNeutralStroke2); margin: 4px 0; }
-.bs-mi { display: block; width: 100%; text-align: left; padding: 5px 10px; border: 0; background: none; font: inherit; color: var(--colorNeutralForeground1); cursor: pointer; border-radius: 4px; }
+.bs-mi { display: flex; justify-content: space-between; gap: 18px; align-items: baseline; width: 100%; text-align: left; padding: 5px 10px; border: 0; background: none; font: inherit; color: var(--colorNeutralForeground1); cursor: pointer; border-radius: 4px; }
 .bs-mi:hover:not(:disabled) { background: var(--colorNeutralBackground1Hover, #eee); }
 .bs-mi:disabled { color: var(--colorNeutralForegroundDisabled, #999); cursor: default; }
 .bs-valist { padding: 4px 6px; display: flex; flex-direction: column; gap: 4px; }
@@ -1352,3 +1352,4 @@ select.bs-fc {
 .bs-rdbody .bs-fields-pane .bs-grouprow label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .bs-rdbody .bs-fields-pane .bs-grouprow label.bs-row { position: static; flex-direction: row; align-items: center; border: 0; }
 .bs-rdbody .bs-fields-pane .bs-grouprow input[type='number'] { width: 100%; box-sizing: border-box; }
+.bs-mikey { font: inherit; font-size: 11px; color: var(--colorNeutralForeground3); }

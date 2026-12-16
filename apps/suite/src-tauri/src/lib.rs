@@ -105,6 +105,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             access::access_installed,
             access::access_extract,
+            access::access_export,
             clip::clip_monitors,
             clip::clip_capture,
             clip::clip_pick,
