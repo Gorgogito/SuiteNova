@@ -1,4 +1,4 @@
-import { BaseDb, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, fitLayout, newControl, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type CellRange, type SheetRule, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
+import { BaseDb, autoExecName, getStartup, applyFieldKinds, basic, encryptDb, importAccess, importAccessObjects, type AccessObjectsReport, type AccessReport, type ExtractedObjects, type CompactReport, type AggFn, type ColumnFilter, type SortKey, defaultFormLayout, fitLayout, newControl, defaultLabelLayout, defaultReportLayout, loadSql, recordObject, subformData, newColumn, newDesign, type ColumnDef, type CellRange, type SheetRule, type DataSet, type FormLayout, type Handler, type ReportControl, type Row, type QueryDesign, type QueryResult, type ReportDef, type Value } from '@suitenova/base-core';
 import { BaseRuntime, type ModuleDef } from './runtime';
 
 type MacroDef = basic.MacroDef;
@@ -108,7 +108,7 @@ export interface SheetDialog {
 
 /** Dialogs for importing, exporting, copying tables and documenting the database. */
 export interface ExchangeDialog {
-  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'wizReport' | 'files' | 'compact' | 'password' | 'accessReport';
+  kind: 'import' | 'export' | 'copyTable' | 'document' | 'wizDups' | 'wizUnmatched' | 'wizForm' | 'wizReport' | 'template' | 'startup' | 'savedImports' | 'files' | 'compact' | 'password' | 'accessReport';
   arg?: { start?: 'file' | 'paste'; format?: 'xlsx' | 'csv' | 'tsv' | 'json' | 'xml' | 'html' | 'sql'; table?: string; report?: CompactReport; access?: AccessReport; from?: string; objects?: AccessObjectsReport; objectsBusy?: boolean; objectsError?: string };
 }
 
@@ -177,7 +177,47 @@ export class BaseCtl {
   }
 
   get docTitle(): string {
-    return (this.fileName ?? 'Base de datos1') + (this.dirty ? ' •' : '');
+    const title = this.db ? getStartup(this.db).title : undefined;
+    return (title || (this.fileName ?? 'Base de datos1')) + (this.dirty ? ' •' : '');
+  }
+
+  /** The navigation pane is shown (the startup options can hide it; F11 brings it back). */
+  navVisible = true;
+  /** The AutoExec macro waits for «Habilitar contenido». */
+  autoExecPending = false;
+  /** What went wrong when the database started (the startup form or the AutoExec macro). */
+  startupNote: string | null = null;
+
+  /** The startup of the database: the navigation pane, the startup form and the AutoExec macro (as Access does when it opens a file). */
+  runStartup(): void {
+    const db = this.db;
+    if (!db) return;
+    const o = getStartup(db);
+    this.startupNote = null;
+    this.autoExecPending = false;
+    this.navVisible = true;
+    if (o.enabled === false) return;
+    this.navVisible = o.showNav !== false;
+    if (o.form) {
+      if (db.objects('form').includes(o.form)) this.openForm(o.form);
+      else this.startupNote = `El formulario de inicio «${o.form}» no existe.`;
+    }
+    const auto = autoExecName(db);
+    if (!auto) return;
+    if (!this.contentEnabled) {
+      this.autoExecPending = true;
+      return;
+    }
+    this.runAutoExec(auto);
+  }
+  private runAutoExec(name: string): void {
+    const r = this.runtime.runMacro(name);
+    if (!r.ok) this.startupNote = `La macro ${name} falló: ${r.error ?? ''}`;
+    this.touch();
+  }
+  toggleNav(): void {
+    this.navVisible = !this.navVisible;
+    this.touch();
   }
   get tab(): Tab | null {
     return this.tabs.find((t) => t.id === this.active) ?? null;
@@ -217,6 +257,9 @@ export class BaseCtl {
     this.formHandles.clear();
     this.runtime.reset();
     this.contentEnabled = true;
+    this.navVisible = true;
+    this.autoExecPending = false;
+    this.startupNote = null;
     this.dirty = false;
     db.dirty = false;
     this.touch();
@@ -274,6 +317,7 @@ export class BaseCtl {
     this.reset(BaseDb.open(this.db!.SQL, bytes), name, path);
     // a file with macros, modules or events starts with them switched off
     this.contentEnabled = !this.hasActiveContent();
+    this.runStartup();
     if (!this.contentEnabled) this.touch();
   }
 
@@ -292,6 +336,9 @@ export class BaseCtl {
 
   enableContent(): void {
     this.contentEnabled = true;
+    const auto = this.autoExecPending && this.db ? autoExecName(this.db) : null;
+    this.autoExecPending = false;
+    if (auto) this.runAutoExec(auto);
     this.touch();
   }
 

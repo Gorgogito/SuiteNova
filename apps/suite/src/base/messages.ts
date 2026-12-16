@@ -13,6 +13,7 @@ import './messages-sheet';
 import './messages-sheet2';
 import './messages-forms3';
 import './messages-reports3';
+import './messages-templates';
 import './messages-table';
 import './messages-exchange';
 import './messages-forms';

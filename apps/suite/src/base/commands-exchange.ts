@@ -13,6 +13,10 @@ export function exchangeCommands(c: BaseCtl, selectedTable: () => string | null)
     c.touch();
   };
   add({ id: 'base.import.file', label: 'Otros orígenes…', icon: 'open', description: 'Importa un archivo JSON, de texto con separadores o una base de datos SQLite (sus tablas).', enabled: ready, run: () => open('import', { start: 'file' }) });
+  add({ id: 'base.template', label: 'Nuevo desde plantilla…', icon: 'new', description: 'Crea en la base de datos abierta las tablas, formularios, informes y consultas de una plantilla (contactos, inventario, tareas, facturación) y abre su formulario de inicio.', enabled: ready, run: () => open('template') });
+  add({ id: 'base.startup', label: 'Opciones de inicio…', icon: 'settings', description: 'Formulario que se abre primero, título de la aplicación, panel de navegación y macro AutoExec.', enabled: ready, run: () => open('startup') });
+  add({ id: 'base.import.saved', label: 'Importaciones guardadas…', icon: 'refresh', description: 'Vuelve a ejecutar los pasos de una importación que se guardó.', enabled: ready, run: () => open('savedImports') });
+  add({ id: 'base.nav.toggle', label: 'Mostrar u ocultar el panel de navegación', icon: 'forms', shortcut: 'F11', enabled: ready, run: () => c.toggleNav() });
   add({ id: 'base.import.paste', label: 'Pegar como tabla…', icon: 'paste', description: 'Crea una tabla con el texto del portapapeles (por ejemplo, celdas copiadas de Excel).', enabled: ready, run: () => open('import', { start: 'paste' }) });
   add({ id: 'base.export.dialog', label: 'Exportar…', icon: 'exportFile', description: 'Exporta una tabla o el resultado de una consulta a Excel, texto, JSON, XML, HTML o SQL.', enabled: ready, run: () => open('export') });
   const fmts: [ExportFormat, string][] = [['xlsx', 'Excel'], ['json', 'JSON'], ['xml', 'XML'], ['html', 'HTML'], ['sql', 'Script SQL'], ['tsv', 'Texto con tabuladores']];

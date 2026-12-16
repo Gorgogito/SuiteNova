@@ -1,5 +1,6 @@
 import { FloatForm } from './FloatForm';
 import { ReportWizardDialog } from './dlg-rwiz';
+import { SavedImportsDialog, StartupDialog, TemplateDialog } from './dlg-app';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { AppFrame, CommandRegistry, coreCommands, t, useLocale, type BackstageEntry } from '@suitenova/core-ui';
 import { Workbook, formatValue, isDateFormat, type Scalar } from '@suitenova/calc-engine';
@@ -490,11 +491,13 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
     const pages = backstageEntries(module.name).filter((e) => e.kind === 'page');
     return [
       { kind: 'command', command: 'base.new' },
+      { kind: 'command', command: 'base.template' },
       { kind: 'command', command: 'base.open' },
       { kind: 'separator' },
       { kind: 'command', command: 'base.save' },
       { kind: 'command', command: 'base.saveAs' },
       { kind: 'command', command: 'base.print' },
+      { kind: 'command', command: 'base.startup' },
       { kind: 'separator' },
       ...pages,
       { kind: 'command', command: 'base.about' },
@@ -548,7 +551,7 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
       contentFill
     >
       <div className="bs-app nv-work">
-        <NavPane run={(id) => registry.run(id)} ctl={ctl} selected={selected} setSelected={setSelected} renaming={renaming} setRenaming={setRenaming} />
+        {ctl.navVisible && <NavPane run={(id) => registry.run(id)} ctl={ctl} selected={selected} setSelected={setSelected} renaming={renaming} setRenaming={setRenaming} />}
         <div className="bs-main">
           <div className="bs-tabs" role="tablist" aria-label={t('Objetos abiertos')}>
             {ctl.tabs.filter((x) => !x.float).map((x) => (
@@ -560,6 +563,11 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
               </div>
             ))}
           </div>
+          {ctl.startupNote && (
+            <div className="bs-error" role="alert">
+              {ctl.startupNote}
+            </div>
+          )}
           {!ctl.contentEnabled && (
             <div className="bs-secbar" role="alert">
               <span>{t('ADVERTENCIA DE SEGURIDAD: se deshabilitó el contenido activo (macros, código y eventos de formularios) de este archivo.')}</span>
@@ -579,6 +587,9 @@ export function BaseApp({ module }: { module: ModuleInfo }) {
         {ctl.xDialog?.kind === 'document' && <DocumenterDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'wizForm' && <FormWizardDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'wizReport' && <ReportWizardDialog ctl={ctl} />}
+        {ctl.xDialog?.kind === 'template' && <TemplateDialog ctl={ctl} />}
+        {ctl.xDialog?.kind === 'startup' && <StartupDialog ctl={ctl} />}
+        {ctl.xDialog?.kind === 'savedImports' && <SavedImportsDialog ctl={ctl} />}
         {ctl.xDialog?.kind === 'compact' && ctl.xDialog.arg?.report && <CompactDialog ctl={ctl} report={ctl.xDialog.arg.report} />}
         {ctl.xDialog?.kind === 'password' && (
           <PasswordDialog

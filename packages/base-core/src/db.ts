@@ -75,7 +75,7 @@ export interface QueryResult {
   truncated: boolean;
 }
 
-export type ObjectKind = 'query' | 'form' | 'report' | 'macro' | 'module' | 'sheet' | 'tableprops' | 'file' | 'navgroups';
+export type ObjectKind = 'startup' | 'importspec' | 'query' | 'form' | 'report' | 'macro' | 'module' | 'sheet' | 'tableprops' | 'file' | 'navgroups';
 export const OBJECTS_TABLE = '__nova_objects';
 const HIDDEN = (n: string) => n.startsWith('sqlite_') || n.startsWith('__nova_');
 
@@ -1366,9 +1366,10 @@ export class BaseDb {
   }
 
   /** Create a table from text rows. The first row is the header when `header` is true. Returns the table name. */
-  importRows(baseName: string, rows: string[][], opts: { header?: boolean } = {}): { table: string; rows: number } {
+  importRows(baseName: string, rows: string[][], opts: { header?: boolean; append?: boolean } = {}): { table: string; rows: number; ignored?: string[] } {
     if (!rows.length) throw new Error('No hay datos que importar.');
     const header = opts.header !== false;
+    if (opts.append) return this.appendRows(baseName, rows, header);
     const width = Math.max(...rows.map((r) => r.length));
     const names: string[] = [];
     for (let i = 0; i < width; i++) {
@@ -1395,6 +1396,38 @@ export class BaseDb {
     }
     this.dirty = true;
     return { table, rows: body.length };
+  }
+
+  /** Adds the rows to a table that already exists (Access's «Anexar una copia de los registros»): fields are matched by name (or by position without a header row). */
+  private appendRows(tableName: string, rows: string[][], header: boolean): { table: string; rows: number; ignored?: string[] } {
+    const table = this.tableNames().find((n) => n.toLowerCase() === tableName.trim().toLowerCase());
+    if (!table) throw new Error(`No existe la tabla «${tableName}» donde anexar los registros.`);
+    const cols = this.columns(table);
+    const body = header ? rows.slice(1) : rows;
+    const width = Math.max(...rows.map((r) => r.length));
+    const map: { from: number; col: ColumnDef }[] = [];
+    const ignored: string[] = [];
+    for (let i = 0; i < width; i++) {
+      const raw = header ? (rows[0]![i] ?? '').trim() : '';
+      const col = header ? cols.find((c) => c.name.toLowerCase() === raw.toLowerCase()) : cols.filter((c) => !c.primaryKey)[i];
+      if (col && !map.some((m) => m.col === col)) map.push({ from: i, col });
+      else ignored.push(raw || `columna ${i + 1}`);
+    }
+    if (!map.length) throw new Error(`Ningún campo del archivo coincide con los de «${table}».`);
+    this.checkpoint(`Anexar a ${table}`);
+    this.db.run('BEGIN');
+    try {
+      const stmt = this.db.prepare(`INSERT INTO ${q(table)} (${map.map((m) => q(m.col.name)).join(', ')}) VALUES (${map.map(() => '?').join(', ')})`);
+      for (const r of body) stmt.run(map.map((m) => coerceImport((r[m.from] ?? '').trim(), m.col.type)) as never[]);
+      stmt.free();
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      this.discardCheckpoint();
+      throw e;
+    }
+    this.dirty = true;
+    return { table, rows: body.length, ...(ignored.length ? { ignored } : {}) };
   }
 }
 

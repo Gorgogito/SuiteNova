@@ -1,6 +1,6 @@
 # Nova Base frente a Microsoft Access, ronda 2
 
-**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 6 hechas.
+**Estado: aprobado** (2026-12-14): las 8 fases en este orden. Fases 1 a 7 hechas.
 
 ## 1. Cómo se comparó
 
@@ -175,3 +175,10 @@ adjuntos, que ya existen): se corrigen en la fase 1.
 - **Qué se hizo:** `report-period.ts` (claves y rótulos de periodo), `GroupDef.period/interval`, `Band.forceNewPage`, `RenderOptions.continuous` (vista Informe), `ReportLayout.events`; `report-wizard.ts` (`buildReportLayout`) y `dlg-rwiz.tsx`; `LayoutReport` en `Views.tsx` con las vistas Informe y preliminar, filtro de pantalla, eventos y «Exportar a PDF» (`report-pdf.ts`); en `ReportDesigner.tsx`, periodo e intervalo, salto de página, eventos y Vista Presentación. Textos en inglés en `messages-reports3.ts`. Ajuste de CSS: la clase `.bs-row` (posición absoluta, de la hoja de datos) rompía las casillas del panel de grupos.
 - **Pruebas:** `report-period.test.ts` (12), `report-wizard.test.ts` (4) y `scripts/e2e-base-reports2.mjs` (9: asistente, vista Informe frente a preliminar, filtro, periodo e intervalo en el diseño, salto de página, Vista Presentación, eventos con cancelación, copia para PDF con el PDF del navegador de pruebas y aviso fuera de Windows).
 - **Sin hacer:** eventos `OnPage`/`OnError` y de sección, subinformes anidados, filtro por selección en la vista Informe, ejecutar `print_to_pdf` en la aplicación de Windows, y comparar el aspecto con una captura de Access.
+
+### Fase 7 — Plantillas e inicio (2026-12-15)
+
+- **Comparado con Access 16 real:** propiedades de inicio (`StartupForm`, `AppTitle`, `StartupShowDBWindow`) y macro `AutoExec`; el orden de arranque no se pudo medir por automatización (ver LIMITACIONES).
+- **Qué se hizo:** `templates.ts` (4 plantillas y `applyTemplate`/`templateConflicts`), `startup.ts` (opciones y `AutoExec`), `import-spec.ts` (importaciones guardadas) y `importRows(..., {append})`; en la aplicación `dlg-app.tsx` (plantillas, inicio, importaciones guardadas), `import-run.ts`, `ctl.runStartup()`/`navVisible`/`autoExecPending`, y los comandos `base.template`, `base.startup`, `base.import.saved` y F11.
+- **Pruebas:** `templates.test.ts` (9), `import-spec.test.ts` (5) y `scripts/e2e-base-app.mjs` (9: plantilla y formulario de inicio, F11, informe y consulta de la plantilla, conflicto de nombres, opciones guardadas y aviso de formulario perdido, AutoExec con y sin contenido habilitado, fallo de AutoExec, inicio desactivado, importación guardada anexando y ejecutada de nuevo, y su borrado).
+- **Sin hacer:** ver LIMITACIONES («Plantillas, inicio y importaciones guardadas»).

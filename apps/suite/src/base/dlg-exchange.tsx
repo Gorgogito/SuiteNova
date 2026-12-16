@@ -1,6 +1,6 @@
 import { Button } from '@fluentui/react-components';
 import { Workbook } from '@suitenova/calc-engine';
-import { parseCsv, parseJson, toCsv, toHtml, toJson, toXml } from '@suitenova/base-core';
+import { parseCsv, parseJson, saveImportSpec, type ImportSpec, toCsv, toHtml, toJson, toXml } from '@suitenova/base-core';
 import { t } from '@suitenova/core-ui';
 import { writeXlsx } from '@suitenova/xlsx-io';
 import { useMemo, useState } from 'react';
@@ -196,6 +196,11 @@ export function ImportDialog({ ctl, start }: { ctl: BaseCtl; start?: 'file' | 'p
   const [msg, setMsg] = useState('');
   const [done, setDone] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
+  const [pasted, setPasted] = useState(false);
+  const [append, setAppend] = useState(false);
+  const [target, setTarget] = useState('');
+  const [saveName, setSaveName] = useState('');
+  const [srcPath, setSrcPath] = useState<string | null>(null);
 
   const load = async (kind: 'file' | 'paste') => {
     setMsg('');
@@ -204,13 +209,17 @@ export function ImportDialog({ ctl, start }: { ctl: BaseCtl; start?: 'file' | 'p
         const text = await navigator.clipboard.readText();
         if (!text.trim()) throw new Error(t('El portapapeles no tiene texto.'));
         setSrc({ kind: 'text', name: 'Datos pegados', text });
+        setSrcPath(null);
         setName('Datos_pegados');
+        setPasted(true);
         return;
       }
       const f = await pickAndRead([{ name: 'Texto, JSON o base de datos', extensions: ['csv', 'tsv', 'txt', 'json', 'ndjson', 'sqlite', 'sqlite3', 'db'] }]);
       if (!f) return;
       const base = f.name.replace(/\.[^.]+$/, '');
       setName(base);
+      setSrcPath(f.path ?? null);
+      setPasted(false);
       if (/\.(sqlite3?|db)$/i.test(f.name)) {
         const tables = (await import('@suitenova/base-core')).BaseDb.peek(db.SQL, f.data);
         setSrc({ kind: 'db', name: f.name, bytes: f.data, tables });
@@ -240,18 +249,22 @@ export function ImportDialog({ ctl, start }: { ctl: BaseCtl; start?: 'file' | 'p
   const rows: string[][] | null = src?.kind === 'text' ? text : src?.kind === 'json' ? [src.columns, ...src.rows] : null;
   const run = () => {
     try {
+      const sourceOf = (kind: 'text' | 'json' | 'db'): ImportSpec['source'] => (pasted ? { kind: 'paste' } : { kind, file: src!.name, ...(srcPath ? { path: srcPath } : {}) });
       if (src?.kind === 'db') {
         const r = db.importDatabase(src.bytes, [...pick], { data });
+        if (saveName.trim()) saveImportSpec(db, saveName, { source: sourceOf('db'), table: '', mode: 'new', tables: [...pick], data });
         ctl.touch();
         if (r.tables[0]) ctl.openTable(r.tables[0]);
         setDone([t('Se importaron {n} tablas y {r} registros.', { n: r.tables.length, r: r.rows }), ...Object.entries(r.renamed).map(([a, b]) => t('«{a}» ya existía: se llama «{b}».', { a, b })), ...r.notes].join(' '));
         return;
       }
       if (!rows) return;
-      const r = db.importRows(name || 'Datos', rows, { header });
+      const dest = append ? target || db.tableNames()[0] || '' : name || 'Datos';
+      const r = db.importRows(dest, rows, { header, append });
+      if (saveName.trim()) saveImportSpec(db, saveName, { source: sourceOf(src!.kind === 'json' ? 'json' : 'text'), delim: src!.kind === 'text' ? delim : undefined, header, table: dest, mode: append ? 'append' : 'new' });
       ctl.touch();
       ctl.openTable(r.table);
-      setDone(t('Se importaron {n} registros en «{table}».', { n: r.rows, table: r.table }));
+      setDone(append ? t('Se anexaron {n} registros a «{table}».', { n: r.rows, table: r.table }) + ('ignored' in r && r.ignored?.length ? ' ' + t('No se usaron las columnas: {c}.', { c: r.ignored.join(', ') }) : '') : t('Se importaron {n} registros en «{table}».', { n: r.rows, table: r.table }));
     } catch (e) {
       setMsg((e as Error).message);
     }
@@ -294,10 +307,24 @@ export function ImportDialog({ ctl, start }: { ctl: BaseCtl; start?: 'file' | 'p
             <label className="bs-check">
               <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> {t('La primera fila tiene los nombres de campo')}
             </label>
-            <label>
-              {t('Nombre de la tabla')}
-              <input aria-label={t('Nombre de la tabla nueva')} value={name} onChange={(e) => setName(e.target.value)} />
+            <label className="bs-check">
+              <input type="checkbox" checked={append} disabled={!db.tableNames().length} onChange={(e) => (setAppend(e.target.checked), e.target.checked && !target && setTarget(db.tableNames()[0] ?? ''))} /> {t('Anexar los registros a una tabla que ya existe')}
             </label>
+            {append ? (
+              <label>
+                {t('Tabla de destino')}
+                <select aria-label={t('Tabla donde anexar')} value={target || db.tableNames()[0]} onChange={(e) => setTarget(e.target.value)}>
+                  {db.tableNames().map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label>
+                {t('Nombre de la tabla')}
+                <input aria-label={t('Nombre de la tabla nueva')} value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+            )}
             <div style={{ maxHeight: 180, overflow: 'auto' }}>
               <table className="bs-idxlist" aria-label={t('Vista previa')}>
                 <tbody>
@@ -327,6 +354,12 @@ export function ImportDialog({ ctl, start }: { ctl: BaseCtl; start?: 'file' | 'p
               <input type="checkbox" checked={data} onChange={(e) => setData(e.target.checked)} /> {t('Importar también los datos (si no, solo la estructura)')}
             </label>
           </>
+        )}
+        {src && !done && (
+          <label>
+            {t('Guardar los pasos de la importación como')}
+            <input aria-label={t('Nombre de la importación guardada')} value={saveName} placeholder={t('(no guardar)')} onChange={(e) => setSaveName(e.target.value)} />
+          </label>
         )}
         <p className="bs-note" role="alert">{msg}</p>
         {done && <p role="status" aria-live="polite">{done}</p>}

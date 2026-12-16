@@ -181,6 +181,7 @@ export function baseTabs(): RibbonTab[] {
           { kind: 'button', command: 'base.import.xlsx', size: 'large', keytip: 'IX' },
           { kind: 'button', command: 'base.import.file', size: 'large', keytip: 'IO' },
           { kind: 'button', command: 'base.import.paste', size: 'large', keytip: 'IG' },
+          ib('base.import.saved', 'IS'),
         ],
       },
       {
